@@ -1,0 +1,20 @@
+{
+  "name": "krokopata",
+  "version": "1.0.0",
+  "private": true,
+  "description": "КРОКОПАТА — мультяшный 3D-симулятор уборки вольера с крокодилами. Лопата, песок и очень плохие решения.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1"
+  },
+  "dependencies": {
+    "@fontsource/rubik": "^5.2.5",
+    "@fontsource/russo-one": "^5.2.5",
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "vite": "^6.4.6"
+  }
+}

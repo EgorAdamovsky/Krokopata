@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#1b110d" />
+    <meta
+      name="description"
+      content="КРОКОПАТА — мультяшный 3D-симулятор зоолога-мстителя. Загоняй крокодилов в бассейн лопатой и песком, пока они не загнали тебя."
+    />
+    <title>КРОКОПАТА — симулятор зоолога-мстителя</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game" aria-label="Игровое поле КРОКОПАТА"></canvas>
+
+      <div id="vignette" aria-hidden="true"></div>
+      <div id="lowHealth" aria-hidden="true"></div>
+      <div id="damageFlash" aria-hidden="true"></div>
+      <div id="deathShade" aria-hidden="true"></div>
+
+      <div id="crocLabels" aria-hidden="true"></div>
+      <div id="popups" aria-hidden="true"></div>
+
+      <!-- HUD -->
+      <div id="hud" class="hud hidden">
+        <div class="hud-top-left">
+          <div class="shift-chip">
+            <span id="hudShift" class="shift-chip__num">СМЕНА 01</span>
+            <span id="hudShiftName" class="shift-chip__name">Утренняя уборка</span>
+          </div>
+          <div class="score-box">
+            <span class="score-box__label">Очки</span>
+            <span id="hudScore" class="score-box__value">0</span>
+            <span id="hudCombo" class="combo-badge">×2</span>
+          </div>
+        </div>
+
+        <div class="objective">
+          <div class="objective__label">Загони в бассейн</div>
+          <div class="objective__count">
+            <span class="objective__word">на суше</span>
+            <span id="hudRemaining" class="objective__left">5</span>
+            <span id="hudTotal" class="objective__total">/ 5</span>
+          </div>
+          <div class="objective__bar"><i id="hudProgressFill"></i></div>
+        </div>
+
+        <div class="hud-bottom-left">
+          <div id="hpPanel" class="stat-panel stat-panel--hp">
+            <div class="stat-panel__head">
+              <span class="stat-panel__icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+              </span>
+              <span class="stat-panel__label">Здоровье</span>
+              <span id="hpValue" class="stat-panel__value">100</span>
+            </div>
+            <div class="bar bar--hp"><i id="hpFill"></i></div>
+          </div>
+
+          <div id="dodgePanel" class="stat-panel stat-panel--small">
+            <div class="stat-panel__head">
+              <span class="stat-panel__icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></svg>
+              </span>
+              <span class="stat-panel__label">Рывок</span>
+              <span id="dodgeValue" class="stat-panel__value">ГОТОВ</span>
+            </div>
+            <div class="bar bar--dodge"><i id="dodgeFill"></i></div>
+          </div>
+        </div>
+
+        <div class="hud-bottom-right">
+          <div id="sandPanel" class="stat-panel stat-panel--small stat-panel--sand">
+            <div class="stat-panel__head">
+              <span class="stat-panel__icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M2 20h20l-5.2-8-2.2 3.2L11 8l-9 12zm5.6-8.4a1.1 1.1 0 1 1 0-2.2 1.1 1.1 0 0 1 0 2.2zm4.6-5.8a.9.9 0 1 1 0-1.8.9.9 0 0 1 0 1.8zm5.3 3.1a1 1 0 1 1 0-2 1 1 0 0 1 0 2z"/></svg>
+              </span>
+              <span class="stat-panel__label">Песок · ПКМ</span>
+              <span id="sandValue" class="stat-panel__value">ГОТОВ</span>
+            </div>
+            <div class="bar bar--sand"><i id="sandFill"></i></div>
+          </div>
+          <div class="hud-hints">
+            <kbd>ЛКМ</kbd> хлопнуть <span>·</span> <kbd>ПКМ</kbd> песок <span>·</span> <kbd>ПРОБЕЛ</kbd> рывок
+          </div>
+        </div>
+
+        <div id="lockHint" class="lock-hint hidden">Кликни по полю, чтобы захватить мышь</div>
+      </div>
+
+      <!-- Crosshair -->
+      <div id="crosshair" class="crosshair hidden" data-state="idle" aria-hidden="true">
+        <span class="crosshair__line crosshair__line--t"></span>
+        <span class="crosshair__line crosshair__line--b"></span>
+        <span class="crosshair__line crosshair__line--l"></span>
+        <span class="crosshair__line crosshair__line--r"></span>
+        <span class="crosshair__dot"></span>
+        <span id="aimHint" class="aim-hint"></span>
+      </div>
+
+      <div id="announcer" class="announcer" aria-live="polite">
+        <div id="announcerTitle" class="announcer__title"></div>
+        <div id="announcerSub" class="announcer__sub"></div>
+      </div>
+
+      <button id="muteBtn" class="mute-btn" type="button" title="Переключить звук (M)">ЗВУК: ВКЛ</button>
+
+      <!-- TITLE -->
+      <section id="screenTitle" class="screen screen--title">
+        <div class="title-content">
+          <div class="title-kicker">Симулятор зоолога-мстителя</div>
+
+          <div class="logo" aria-label="КРОКОПАТА">
+            <span class="logo__line logo__line--top">КРОКО</span>
+            <span class="logo__line logo__line--bottom">ПАТА</span>
+            <span class="logo__sticker">лопата уже в руках</span>
+          </div>
+
+          <p class="title-lead">
+            Ты пришёл убирать вольер. Крокодилы решили, что ты — обед.<br />
+            <strong>Лопата решила иначе.</strong>
+          </p>
+
+          <div class="title-cta">
+            <button id="btnStart" class="btn btn--primary btn--xl" type="button">
+              ВЫЙТИ В СМЕНУ
+              <span class="btn__sub">Enter или клик</span>
+            </button>
+          </div>
+
+          <div class="controls-grid" aria-label="Управление">
+            <div class="control-card"><kbd>WASD</kbd><span>ходить по вольеру</span></div>
+            <div class="control-card"><kbd>МЫШЬ</kbd><span>смотреть и целиться</span></div>
+            <div class="control-card control-card--hot"><kbd>ЛКМ</kbd><span>хлопнуть лопатой</span></div>
+            <div class="control-card control-card--cool"><kbd>ПКМ</kbd><span>песок в открытую пасть</span></div>
+            <div class="control-card"><kbd>ПРОБЕЛ</kbd><span>рывок от зубов</span></div>
+            <div class="control-card"><kbd>ESC / M</kbd><span>пауза / звук</span></div>
+          </div>
+
+          <p class="title-howto">
+            <strong>Цель смены:</strong> загнать всех крокодилов в бассейн. Два хлопка лопатой — и он плывёт.
+            Один меткий песок в открытую пасть — и он плывёт сразу. Закрытая пасть означает «кусь».
+          </p>
+
+          <div id="titleBest" class="title-best">Лучший результат: <strong>пока никакого</strong></div>
+        </div>
+
+        <div class="title-foot">
+          <span>v1.0 · Three.js</span>
+          <span>Ни один настоящий крокодил не пострадал. Почти.</span>
+        </div>
+      </section>
+
+      <!-- PAUSE -->
+      <section id="screenPause" class="screen screen--modal hidden">
+        <div class="modal modal--narrow">
+          <div class="modal__kicker">Перекур</div>
+          <h2 class="modal__title">ПАУЗА</h2>
+          <p class="modal__lead">Крокодилы тоже взяли паузу. Но они не расслабляются.</p>
+          <div class="btn-row btn-row--center">
+            <button id="btnResume" class="btn btn--primary" type="button">ПРОДОЛЖИТЬ <span class="btn__key">Enter</span></button>
+            <button id="btnPauseRestart" class="btn btn--ghost" type="button">НАЧАТЬ ЗАНОВО</button>
+            <button id="btnPauseMenu" class="btn btn--ghost" type="button">В МЕНЮ</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- RESULT -->
+      <section id="screenResult" class="screen screen--modal hidden">
+        <div class="modal modal--result">
+          <div class="stamp" id="resStamp">ПРЕМИЯ НАЧИСЛЕНА</div>
+          <div class="modal__kicker">Отчёт старшего зоолога</div>
+          <h2 class="modal__title">СМЕНА ЗАКРЫТА!</h2>
+          <p class="modal__lead" id="resLead">Вольер чист, бассейн полон, лопата довольна.</p>
+          <div id="resBadge" class="badge hidden">ЛЕГЕНДА КРОКОПАРКА</div>
+
+          <div class="stats-grid">
+            <div class="stat-tile"><span class="stat-tile__label">Время смены</span><span id="resTime" class="stat-tile__value">00:00</span></div>
+            <div class="stat-tile stat-tile--gold"><span class="stat-tile__label">Очки за смену</span><span id="resScore" class="stat-tile__value">0</span></div>
+            <div class="stat-tile"><span class="stat-tile__label">Хлопки лопатой</span><span id="resBonks" class="stat-tile__value">0</span></div>
+            <div class="stat-tile"><span class="stat-tile__label">Песок в пасть</span><span id="resSand" class="stat-tile__value">0</span></div>
+            <div class="stat-tile"><span class="stat-tile__label">Макс. комбо</span><span id="resCombo" class="stat-tile__value">×1</span></div>
+            <div class="stat-tile"><span class="stat-tile__label">Премия за здоровье</span><span id="resBonus" class="stat-tile__value">+0</span></div>
+          </div>
+
+          <div class="result-total">
+            <span>Всего за карьеру</span>
+            <strong id="resTotal">0</strong>
+          </div>
+
+          <div class="btn-row btn-row--center">
+            <button id="btnNext" class="btn btn--primary btn--wide" type="button">СЛЕДУЮЩАЯ СМЕНА → <span class="btn__key">Enter</span></button>
+            <button id="btnMenu" class="btn btn--ghost" type="button">В МЕНЮ</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- GAME OVER -->
+      <section id="screenGameover" class="screen screen--modal hidden">
+        <div class="modal modal--gameover">
+          <div class="modal__kicker modal__kicker--danger">Кадровая катастрофа</div>
+          <h2 class="modal__title modal__title--danger">ТЕБЯ СЪЕЛИ.</h2>
+          <p id="goSub" class="modal__lead">Профсоюз уже подыскивает нового стажёра. Лопата переходит по наследству.</p>
+
+          <div class="stats-grid stats-grid--five">
+            <div class="stat-tile"><span class="stat-tile__label">Смена</span><span id="goShift" class="stat-tile__value">1</span></div>
+            <div class="stat-tile stat-tile--gold"><span class="stat-tile__label">Итого очков</span><span id="goScore" class="stat-tile__value">0</span></div>
+            <div class="stat-tile"><span class="stat-tile__label">Хлопков лопатой</span><span id="goBonks" class="stat-tile__value">0</span></div>
+            <div class="stat-tile"><span class="stat-tile__label">Песка в пасть</span><span id="goSand" class="stat-tile__value">0</span></div>
+            <div class="stat-tile"><span class="stat-tile__label">Отправлено в воду</span><span id="goSent" class="stat-tile__value">0</span></div>
+            <div class="stat-tile"><span class="stat-tile__label">Лучшее комбо</span><span id="goCombo" class="stat-tile__value">×1</span></div>
+          </div>
+
+          <div class="btn-row btn-row--center">
+            <button id="btnRetry" class="btn btn--primary btn--wide" type="button">ПОПРОБОВАТЬ СНОВА <span class="btn__key">Enter</span></button>
+            <button id="btnGoMenu" class="btn btn--ghost" type="button">В МЕНЮ</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
