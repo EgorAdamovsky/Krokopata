@@ -19,8 +19,8 @@ const SFX_DEFS = {
 };
 
 const LOOP_DEFS = {
-  ambience: { file: 'ambience.mp3', vol: 0.3 },
-  music: { file: 'music.mp3', vol: 0.24 },
+  ambience: { file: 'ambience.mp3', vol: 0.19 },
+  music: { file: 'music.mp3', vol: 0.12 },
 };
 
 export class AudioManager {

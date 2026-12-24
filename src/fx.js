@@ -157,6 +157,15 @@ export class FX {
     this.burst(PARTICLE_COLORS.gold, pos, { count: 11, speed: 7.5, speedMin: 3.0, up: 3.8, upVar: 3.0, size: [0.035, 0.075], life: [0.3, 0.6], gravity: 7.5, dir, bounce: false, drag: 0.9 });
   }
 
+  critBurst(pos, towardCam) {
+    const dir = _v.copy(towardCam).sub(pos).normalize();
+    dir.y = Math.abs(dir.y) * 0.4 + 0.35;
+    dir.normalize();
+    this.burst(PARTICLE_COLORS.sand, pos, { count: 24, speed: 7.2, speedMin: 2.0, up: 3.6, upVar: 3.0, size: [0.055, 0.14], life: [0.6, 1.1], dir, bounce: true });
+    this.burst(PARTICLE_COLORS.gold, pos, { count: 22, speed: 9.5, speedMin: 3.5, up: 4.4, upVar: 3.2, size: [0.04, 0.095], life: [0.35, 0.7], gravity: 7.5, dir, bounce: false, drag: 0.9 });
+    this.burst([0xffffff, 0xfff3d6, 0xffd166], pos, { count: 10, speed: 11, speedMin: 5.0, up: 5.0, upVar: 2.6, size: [0.03, 0.06], life: [0.25, 0.45], gravity: 5.5, dir, bounce: false, drag: 1.2, spread: 0.4 });
+  }
+
   sandBurst(pos, { count = 22, power = 3.8, dir = null } = {}) {
     const d = dir ? _v.copy(dir).normalize() : null;
     this.burst(PARTICLE_COLORS.sand, pos, { count, speed: power * 1.3, speedMin: 0.5, up: 1.6 + power * 0.25, upVar: power, size: [0.045, 0.12], life: [0.5, 1.05], dir: d, bounce: true });
@@ -190,15 +199,15 @@ export class FX {
       const dx = end.x - start.x;
       const dy = end.y - start.y;
       const dz = end.z - start.z;
-      const vx = dx / travel + rand(-0.45, 0.45);
-      const vy = dy / travel + 0.5 * gravity * travel + rand(-0.25, 0.45);
-      const vz = dz / travel + rand(-0.45, 0.45);
-      this.spawn(start.x + rand(-0.07, 0.07), start.y + rand(-0.07, 0.07), start.z + rand(-0.07, 0.07), vx, vy, vz, {
+      const vx = dx / travel + rand(-0.38, 0.38);
+      const vy = dy / travel + 0.5 * gravity * travel + rand(-0.22, 0.4);
+      const vz = dz / travel + rand(-0.38, 0.38);
+      this.spawn(start.x + rand(-0.06, 0.06), start.y + rand(-0.06, 0.06), start.z + rand(-0.06, 0.06), vx, vy, vz, {
         color: pick(PARTICLE_COLORS.sand),
         gravity,
         drag: 0,
         life: travel + 0.03,
-        size: rand(0.045, 0.095),
+        size: rand(0.028, 0.062),
         bounce: false,
       });
     }

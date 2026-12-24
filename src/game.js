@@ -10,6 +10,7 @@ import {
   SAND,
   DODGE,
   BONK_WORDS,
+  CRIT_WORDS,
   SAND_WORDS,
   MISS_WORDS,
   WATER_WORDS,
@@ -83,6 +84,7 @@ export class Game {
       announcer: document.getElementById('announcer'),
       announcerTitle: document.getElementById('announcerTitle'),
       announcerSub: document.getElementById('announcerSub'),
+      tutorial: document.getElementById('tutorial'),
       damageFlash: document.getElementById('damageFlash'),
       lowHealth: document.getElementById('lowHealth'),
       deathShade: document.getElementById('deathShade'),
@@ -126,9 +128,9 @@ export class Game {
     this.combo = 0;
     this.comboTimer = 0;
     this.maxCombo = 0;
-    this.run = { bonks: 0, sandHits: 0, sent: 0, hitsTaken: 0, bestCombo: 0, time: 0, shifts: 0 };
+    this.run = { bonks: 0, crits: 0, sandHits: 0, sent: 0, hitsTaken: 0, bestCombo: 0, time: 0, shifts: 0 };
     this.runBest = false;
-    this.stats = { time: 0, bonks: 0, sandHits: 0, sent: 0, hitsTaken: 0, maxCombo: 0, bonus: 0, score: 0 };
+    this.stats = { time: 0, bonks: 0, crits: 0, sandHits: 0, sent: 0, hitsTaken: 0, maxCombo: 0, bonus: 0, score: 0 };
     this.best = this.loadBest();
 
     this.player = this.makePlayer();
@@ -283,7 +285,7 @@ export class Game {
     }
 
     const names = shuffled(CROC_NAMES);
-    const baseHp = 2 + Math.floor((n - 1) / 2);
+    const baseHp = 3 + Math.floor((n - 1) / 2);
     const bossIndex = !demo && n >= 3 ? 0 : -1;
 
     const hooks = {
@@ -298,12 +300,13 @@ export class Game {
       onSnap: (c) => {
         if (this.mode === 'playing') this.sound.play('snap', { vol: 0.95, minGap: 0 });
       },
+      onLungeMiss: (c) => this.handleLungeMiss(c),
     };
 
     for (let i = 0; i < count; i++) {
       const p = points[i];
       const isBoss = i === bossIndex;
-      const hp = isBoss ? baseHp + 2 : baseHp;
+      const hp = isBoss ? baseHp + 3 : baseHp;
       const name = isBoss ? 'Гена Геннадьевич' : names[i % names.length];
       const yaw = Math.atan2(ARENA.playerStart.x - p.x, ARENA.playerStart.z - p.z) + rand(-0.25, 0.25);
 
@@ -316,11 +319,16 @@ export class Game {
         z: p.z,
         yaw,
         color: isBoss ? 0x4b652f : CROC_PALETTE[i % CROC_PALETTE.length],
-        chaseSpeed: 2.85 + n * 0.17 + (isBoss ? 0.15 : 0),
-        fleeSpeed: 4.85 + n * 0.1,
-        windupTime: Math.max(0.55, 0.96 - (n - 1) * 0.055),
-        recoverTime: Math.max(0.55, 0.86 - (n - 1) * 0.04),
-        biteDamage: Math.min(42, 26 + n * 2),
+        chaseSpeed: 2.05 + n * 0.09,
+        fleeSpeed: 4.5 + n * 0.08,
+        turnSpeed: 1.8 + n * 0.035,
+        windupTime: Math.max(0.68, 1.04 - (n - 1) * 0.035),
+        recoverTime: Math.max(0.78, 1.08 - (n - 1) * 0.03),
+        lungeDur: 0.3,
+        lungeSpeed: 12.1 + n * 0.16,
+        biteDamage: Math.min(46, 30 + (n - 1) * 1.6),
+        aggroRadius: Math.min(10.5, 8.2 + (n - 1) * 0.25),
+        openMouth: i === 1 || isBoss ? false : i === 0 ? true : undefined,
         hooks,
       });
 
@@ -539,7 +547,7 @@ export class Game {
   // ============================================================
 
   startNewGame() {
-    this.run = { bonks: 0, sandHits: 0, sent: 0, hitsTaken: 0, bestCombo: 0, time: 0, shifts: 0 };
+    this.run = { bonks: 0, crits: 0, sandHits: 0, sent: 0, hitsTaken: 0, bestCombo: 0, time: 0, shifts: 0 };
     this.score = 0;
     this.runBest = false;
     this.startShift(1);
@@ -570,7 +578,7 @@ export class Game {
 
     this.player = this.makePlayer();
     this.shiftStartScore = this.score;
-    this.stats = { time: 0, bonks: 0, sandHits: 0, sent: 0, hitsTaken: 0, maxCombo: 0, bonus: 0, score: 0 };
+    this.stats = { time: 0, bonks: 0, crits: 0, sandHits: 0, sent: 0, hitsTaken: 0, maxCombo: 0, bonus: 0, score: 0 };
 
     this.populateShift(n, false);
 
@@ -586,6 +594,7 @@ export class Game {
 
     this.showScreen(null);
     this.setHudVisible(true);
+    this.dom.tutorial?.classList.toggle('hidden', n !== 1);
     this.sound.setDuck(1);
 
     this.camera.fov = ARENA.baseFov;
@@ -644,6 +653,7 @@ export class Game {
     this.viewmodel.setVisible(false);
     this.fx.reset();
     this.dom.announcer.classList.remove('show');
+    this.hideTutorial();
     this.dom.damageFlash.style.opacity = '0';
     this.dom.lowHealth.style.opacity = '0';
     this.dom.deathShade.style.opacity = '0';
@@ -657,6 +667,7 @@ export class Game {
 
   commitShiftStats(completed) {
     this.run.bonks += this.stats.bonks;
+    this.run.crits += this.stats.crits;
     this.run.sandHits += this.stats.sandHits;
     this.run.sent += this.stats.sent;
     this.run.hitsTaken += this.stats.hitsTaken;
@@ -675,6 +686,7 @@ export class Game {
     this.viewmodel.setVisible(false);
     this.dom.crocLabels.classList.add('hidden');
     this.setHudVisible(false);
+    this.hideTutorial();
 
     const bonus = Math.round(this.player.hp) * 10;
     this.score += bonus;
@@ -698,10 +710,17 @@ export class Game {
     d.resStamp.classList.toggle('is-record', this.runBest);
 
     let lead;
-    if (this.stats.hitsTaken === 0) lead = 'Ни одного укуса! Профсоюз в восторге, крокодилы в бассейне.';
-    else if (this.stats.sandHits > 0 && this.stats.bonks > 0) lead = 'Лопата и песок сработали как часы. Крокодилы плывут и не спорят.';
-    else if (this.stats.sandHits === 0) lead = 'Лопата сделала всю грязную работу. Песок обиделся.';
-    else lead = 'Только песок и дипломатия. Крокодилы уважают.';
+    if (this.stats.hitsTaken === 0) {
+      lead = this.stats.crits > 0 ? 'Ни одного укуса! Чистая работа по открытой пасти — профсоюз в восторге.' : 'Ни одного укуса! Профсоюз в восторге, крокодилы в бассейне.';
+    } else if (this.stats.crits >= 2) {
+      lead = 'Криты по пасти решают: крокодилы плывут и не спорят.';
+    } else if (this.stats.sandHits > 0 && this.stats.bonks > 0) {
+      lead = 'Лопата и песок сработали как часы. Крокодилы плывут и не спорят.';
+    } else if (this.stats.sandHits === 0) {
+      lead = 'Лопата сделала всю грязную работу. Песок обиделся.';
+    } else {
+      lead = 'Только песок и дипломатия. Крокодилы уважают.';
+    }
     if (this.stats.hitsTaken > 0 && this.stats.hitsTaken < 2) lead += ' Пара синяков — производственная травма.';
     d.resLead.textContent = lead;
 
@@ -729,6 +748,7 @@ export class Game {
     this.dom.crocLabels.classList.add('hidden');
     this.dom.deathShade.classList.remove('hidden');
 
+    this.hideTutorial();
     this.commitShiftStats(false);
     this.runBest = this.recordBest();
     this.sound.setDuck(0.4);
@@ -755,6 +775,18 @@ export class Game {
   // ============================================================
   //  БОЙ: ЛОПАТА И ПЕСОК
   // ============================================================
+
+  hideTutorial() {
+    if (this.dom.tutorial) this.dom.tutorial.classList.add('hidden');
+  }
+
+  punchScore() {
+    const box = this.dom.hudScore.parentElement;
+    if (!box) return;
+    box.classList.remove('is-bump');
+    void box.offsetWidth;
+    box.classList.add('is-bump');
+  }
 
   registerCombo() {
     this.combo = this.comboTimer > 0 ? this.combo + 1 : 1;
@@ -834,32 +866,51 @@ export class Game {
     dirX /= dl;
     dirZ /= dl;
 
-    const result = target.takeShovelHit(dirX, dirZ);
+    // Критическое окно: замах или промах с открытой пастью
+    const crit = target.isVulnerable();
+    const result = target.takeShovelHit(dirX, dirZ, { crit, dmg: crit ? SHOVEL.critDamage : 1 });
     const impact = target.getImpactWorld(new THREE.Vector3());
 
     const mult = this.registerCombo();
-    const pts = SHOVEL.score * mult;
+    const pts = (crit ? SHOVEL.critScore : SHOVEL.score) * mult;
     this.score += pts;
     this.stats.bonks += 1;
+    if (crit) {
+      this.stats.crits += 1;
+      this.hideTutorial();
+    }
 
-    this.fx.bonkBurst(impact, this.camera.position);
-    this.fx.ring(impact, 0xffe066, 1.1, 0.24);
+    if (crit) this.fx.critBurst(impact, this.camera.position);
+    else this.fx.bonkBurst(impact, this.camera.position);
+    this.fx.ring(impact, crit ? 0xfff3b0 : 0xffe066, crit ? 1.65 : 1.1, crit ? 0.3 : 0.24);
+    this.fx.sandPuff(new THREE.Vector3(target.x, 0.07, target.z), crit ? 10 : 5);
 
     let sub = `+${formatScore(pts)}${mult > 1 ? `  ×${mult}` : ''}`;
+    if (crit) sub += '  КРИТ ×2';
     if (result.fled && target.isBoss) sub += '  БОСС УХОДИТ!';
-    this.popup(impact, pick(BONK_WORDS), 'bonk', sub);
+    this.popup(impact, pick(crit ? CRIT_WORDS : BONK_WORDS), crit ? 'crit' : 'bonk', sub);
 
-    this.viewmodel.onHit();
-    this.sound.play('bonk', { minGap: 0 });
-    this.trauma = Math.min(1, this.trauma + 0.42);
-    this.fovPunch += 5.5;
-    this.hitStop = Math.max(this.hitStop, 0.065);
+    this.viewmodel.onHit(crit);
+    // Двойной слой: звонкий хлоп и низкий «бум» для веса
+    this.sound.play('bonk', { vol: crit ? 1.0 : 0.95, rate: crit ? 0.86 : undefined, minGap: 0 });
+    this.sound.play('bonk', { vol: crit ? 0.5 : 0.32, rate: crit ? 0.6 : 0.68, variant: 1, minGap: 0 });
+    this.trauma = Math.min(1, this.trauma + (crit ? 0.62 : 0.46));
+    this.fovPunch += crit ? 8.5 : 5.5;
+    this.hitStop = Math.max(this.hitStop, crit ? 0.105 : 0.075);
+    this.punchScore();
+
+    if (crit) {
+      this.sound.play('grunt', { vol: 1.0, rate: rand(1.08, 1.22), minGap: 0 });
+    } else if (result.fled) {
+      this.sound.play('grunt', { vol: 0.9, rate: rand(0.92, 1.04), minGap: 0 });
+    } else if (result.hpLeft === 1) {
+      this.sound.play('grunt', { vol: 0.42, rate: rand(1.08, 1.2), minGap: 0 });
+    }
 
     if (result.fled) {
-      this.sound.play('grunt', { vol: 0.9, rate: rand(0.92, 1.04), minGap: 0 });
-      this.alertNearby(target, 6.2, 0.26);
-    } else if (result.hpLeft === 1) {
-      this.sound.play('grunt', { vol: 0.38, rate: rand(1.08, 1.2), minGap: 0 });
+      this.alertNearby(target, crit ? 9 : 7.5, crit ? 0.45 : 0.36);
+    } else if (crit) {
+      this.alertNearby(target, 8, 0.32);
     }
   }
 
@@ -879,14 +930,11 @@ export class Game {
     const dirX = -sy * cp;
     const dirY = sp;
     const dirZ = -cy * cp;
-    const rightX = cy;
-    const rightZ = -sy;
 
-    const origin = new THREE.Vector3(
-      p.x + dirX * 0.55 - rightX * 0.25,
-      EYE - 0.2 + dirY * 0.55,
-      p.z + dirZ * 0.55 - rightZ * 0.25,
-    );
+    // Песок сходит прямо со штыка лопаты
+    this.camera.updateMatrixWorld(true);
+    const origin = this.viewmodel.getSandOrigin(new THREE.Vector3());
+    this.fx.sandPuff(origin, 5);
 
     const target = this.getAimedCroc('sand');
     let end;
@@ -912,7 +960,7 @@ export class Game {
       }
     }
 
-    this.fx.sandStream(origin, end, SAND.travel, 24);
+    this.fx.sandStream(origin, end, SAND.travel, 46);
     this.projectiles.push({ t: SAND.travel, croc, point: end.clone(), aimedAtMouth });
     this.fovPunch += 1.2;
   }
@@ -946,11 +994,13 @@ export class Game {
   resolveSandInMouth(c) {
     const mouth = c.getMouthWorld(new THREE.Vector3());
     c.sandInMouth();
+    this.hideTutorial();
 
     const mult = this.registerCombo();
     const pts = SAND.score * mult;
     this.score += pts;
     this.stats.sandHits += 1;
+    this.punchScore();
 
     this.fx.sandBurst(mouth, { count: 30, power: 4.4 });
     this.fx.ring(mouth, 0xffd166, 1.35, 0.28);
@@ -960,10 +1010,10 @@ export class Game {
     this.popup(mouth, pick(SAND_WORDS), 'sand', sub);
 
     this.sound.play('sandHit', { vol: 1.0, minGap: 0 });
-    this.trauma = Math.min(1, this.trauma + 0.25);
-    this.fovPunch += 2.8;
-    this.hitStop = Math.max(this.hitStop, 0.05);
-    this.alertNearby(c, 5.5, 0.18);
+    this.trauma = Math.min(1, this.trauma + 0.3);
+    this.fovPunch += 3.2;
+    this.hitStop = Math.max(this.hitStop, 0.06);
+    this.alertNearby(c, 8, 0.3);
   }
 
   resolveSandMiss(c) {
@@ -984,18 +1034,34 @@ export class Game {
 
   handleDive(croc) {
     if (this.mode !== 'playing') return;
-    const edge = new THREE.Vector3(croc.x, 0.22, croc.z);
-    this.fx.splash(edge, 40);
-    const ringPos = edge.clone();
-    ringPos.y = 0.55;
-    this.fx.ring(ringPos, 0xbffcf4, 1.9, 0.36);
-    this.sound.play('splash', { vol: 0.9, minGap: 0 });
-    this.trauma = Math.min(1, this.trauma + 0.22);
+    const landing = new THREE.Vector3(croc.x, 0.08, croc.z);
+    this.fx.splash(landing, 58);
+    const ringPos = new THREE.Vector3(croc.x, 0.4, croc.z);
+    this.fx.ring(ringPos, 0xbffcf4, 2.2, 0.42);
+    this.sound.play('splash', { vol: 0.9, minGap: 60 });
+    this.trauma = Math.min(1, this.trauma + 0.26);
+    this.punchScore();
 
     const pts = 250;
     this.score += pts;
     this.stats.sent += 1;
-    this.popup(new THREE.Vector3(croc.x, 1.1, croc.z), pick(WATER_WORDS), 'water', `+${pts}  в бассейн`);
+    this.popup(new THREE.Vector3(croc.x, 1.25, croc.z), pick(WATER_WORDS), 'water', `+${pts}  в бассейн`);
+  }
+
+  frontPopupPos(dist = 2.2) {
+    const p = this.player;
+    const cp = Math.cos(p.pitch);
+    return new THREE.Vector3(
+      p.x - Math.sin(p.yaw) * cp * dist,
+      EYE + Math.sin(p.pitch) * dist - 0.12,
+      p.z - Math.cos(p.yaw) * cp * dist,
+    );
+  }
+
+  handleLungeMiss(croc) {
+    if (this.mode !== 'playing') return;
+    this.popup(this.frontPopupPos(2.2), pick(DODGE_WORDS), 'dodge', 'ПРОЗЕВАЛ — БЕЙ!');
+    this.sound.play('dodge', { vol: 0.35, rate: 1.08, minGap: 120 });
   }
 
   handleBite(croc, damage) {
@@ -1005,7 +1071,7 @@ export class Game {
 
     if (p.invuln > 0) {
       this.fx.ring(mouth, 0x9cecff, 1.0, 0.2);
-      this.popup(new THREE.Vector3(p.x, 1.55, p.z), pick(DODGE_WORDS), 'dodge', '');
+      this.popup(this.frontPopupPos(2.2), pick(DODGE_WORDS), 'dodge', '');
       this.trauma = Math.min(1, this.trauma + 0.08);
       return;
     }
@@ -1017,13 +1083,14 @@ export class Game {
     this.comboTimer = 0;
     this.stats.hitsTaken += 1;
 
-    this.trauma = Math.min(1, this.trauma + 0.82);
+    this.viewmodel.onHurt();
+    this.trauma = Math.min(1, this.trauma + 0.85);
     this.fovPunch += 7;
-    this.hitStop = Math.max(this.hitStop, 0.085);
+    this.hitStop = Math.max(this.hitStop, 0.095);
 
     this.fx.ring(mouth, 0xff4b3b, 1.2, 0.26);
     this.fx.sandBurst(mouth, { count: 12, power: 3.6 });
-    this.popup(new THREE.Vector3(p.x, 1.55, p.z), 'КУСЬ!', 'hurt', `−${damage} здоровья`);
+    this.popup(this.frontPopupPos(2.2), 'КУСЬ!', 'hurt', `−${damage} здоровья`);
     this.sound.play('hurt', { vol: 1, minGap: 0 });
 
     let dx = p.x - croc.x;
@@ -1094,6 +1161,7 @@ export class Game {
     this.sound.play('dodge', { vol: 0.6, minGap: 0 });
     this.fovPunch += 7;
     this.fx.sandPuff(new THREE.Vector3(p.x, 0.07, p.z), 7);
+    this.viewmodel.onDodge();
   }
 
   updatePlayer(dt) {
@@ -1125,7 +1193,7 @@ export class Game {
     if (p.dodgeT > 0) {
       p.dodgeT -= dt;
       const k = clamp(p.dodgeT / DODGE.duration, 0, 1);
-      const speed = DODGE.speed * (0.35 + 0.65 * k);
+      const speed = DODGE.speed * (0.5 + 0.5 * k);
       p.x += p.dodgeDirX * speed * dt;
       p.z += p.dodgeDirZ * speed * dt;
       if (p.dodgeT <= 0) {
@@ -1135,8 +1203,8 @@ export class Game {
       }
     } else {
       const accel = 1 - Math.exp(-13 * dt);
-      p.vx += (dirX * 5.25 - p.vx) * accel;
-      p.vz += (dirZ * 5.25 - p.vz) * accel;
+      p.vx += (dirX * 4.6 - p.vx) * accel;
+      p.vz += (dirZ * 4.6 - p.vz) * accel;
       if (Math.abs(p.vx) < 0.008) p.vx = 0;
       if (Math.abs(p.vz) < 0.008) p.vz = 0;
       p.x += p.vx * dt;
@@ -1155,7 +1223,7 @@ export class Game {
       }
     }
     const curSpeed = dt > 0 ? moved / dt : 0;
-    p.speedFactor += (clamp(curSpeed / 5.25, 0, 1) - p.speedFactor) * (1 - Math.exp(-dt * 10));
+    p.speedFactor += (clamp(curSpeed / 4.6, 0, 1) - p.speedFactor) * (1 - Math.exp(-dt * 10));
 
     // Замах и удар
     if (this.attackHeld && this.swingT < 0) this.startSwing();
@@ -1181,7 +1249,7 @@ export class Game {
   separatePlayerFromCrocs() {
     const p = this.player;
     for (const c of this.crocs) {
-      if (c.inPool) continue;
+      if (c.inPool || c.state === 'dive') continue;
       let dx = p.x - c.x;
       let dz = p.z - c.z;
       let d = Math.hypot(dx, dz);
@@ -1202,10 +1270,10 @@ export class Game {
   separateCrocs() {
     for (let i = 0; i < this.crocs.length; i++) {
       const a = this.crocs[i];
-      if (a.inPool || a.state === 'flee' || a.state === 'swim') continue;
+      if (a.inPool || a.state === 'flee' || a.state === 'swim' || a.state === 'dive') continue;
       for (let j = i + 1; j < this.crocs.length; j++) {
         const b = this.crocs[j];
-        if (b.inPool || b.state === 'flee' || b.state === 'swim') continue;
+        if (b.inPool || b.state === 'flee' || b.state === 'swim' || b.state === 'dive') continue;
         let dx = b.x - a.x;
         let dz = b.z - a.z;
         let d = Math.hypot(dx, dz);
@@ -1227,7 +1295,7 @@ export class Game {
       }
     }
     for (const c of this.crocs) {
-      if (c.inPool || c.state === 'swim') continue;
+      if (c.inPool || c.state === 'swim' || c.state === 'dive') continue;
       c.clampLand(c.state === 'flee');
     }
   }
@@ -1309,8 +1377,13 @@ export class Game {
     let state = 'idle';
     let hint = '';
     if (sandT && sandT.isMouthOpen()) {
-      state = sandReady ? 'mouth' : 'mouth-wait';
-      hint = sandReady ? 'ПКМ — ПЕСОК В ПАСТЬ!' : 'ПАСТЬ ОТКРЫТА · ПЕСОК ОСТЫВАЕТ';
+      if (shovelT === sandT && sandT.isVulnerable()) {
+        state = sandReady ? 'crit' : 'crit-wait';
+        hint = sandReady ? 'ЛКМ — КРИТ-БОНК!  ПКМ — ПЕСОК!' : 'ЛКМ — КРИТ-БОНК В ПАСТЬ!';
+      } else {
+        state = sandReady ? 'mouth' : 'mouth-wait';
+        hint = sandReady ? 'ПКМ — ПЕСОК С ЛОПАТЫ В ПАСТЬ!' : 'ПАСТЬ ОТКРЫТА · ПЕСОК ОСТЫВАЕТ';
+      }
     } else if (shovelT) {
       state = 'hit';
       hint = this.swingT < 0 ? 'ЛКМ — ХЛОБЫСЬ!' : '';
@@ -1398,12 +1471,12 @@ export class Game {
     for (const c of this.crocs) {
       const el = c.labelEl;
       if (!el) continue;
-      if (c.inPool) {
+      if (c.inPool || c.state === 'dive') {
         if (el.style.display !== 'none') el.style.display = 'none';
         continue;
       }
 
-      const y = 2.45 * c.worldScale + (c.isBoss ? 0.08 : 0);
+      const y = 2.55 * c.worldScale + (c.isBoss ? 0.08 : 0);
       _v2.set(c.x, y, c.z).project(this.camera);
       if (_v2.z > 1 || _v2.z < -1 || Math.abs(_v2.x) > 1.08 || Math.abs(_v2.y) > 1.12) {
         if (el.style.display !== 'none') el.style.display = 'none';
@@ -1425,12 +1498,15 @@ export class Game {
       } else if (c.state === 'lunge') {
         cls += ' is-danger';
         status = 'КУСЬ!';
+      } else if (c.state === 'recover') {
+        cls += ' is-window';
+        status = 'ПРОЗЕВАЛ — БЕЙ!';
       } else if (c.state === 'chase') {
         cls += ' is-chase';
         status = 'ЗЛИТСЯ';
       } else if (c.state === 'stunned') {
         cls += ' is-stunned';
-        status = 'В АУТЕ';
+        status = c.stunOpen && c.mouthOpen > 0.3 ? 'В АУТЕ · ПАСТЬ ОТКРЫТА' : 'В АУТЕ';
       } else if (c.state === 'flee') {
         cls += ' is-flee';
         status = 'УХОДИТ В ВОДУ';
@@ -1562,6 +1638,7 @@ export class Game {
       swayX: this.swayX,
       swayY: this.swayY,
       sandCooldown: this.player.sandCooldown,
+      lowHealth: this.player.hp <= 30 && this.player.hp > 0 ? 1 : 0,
     });
 
     this.camera.updateMatrixWorld(true);

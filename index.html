@@ -46,6 +46,15 @@
           <div class="objective__bar"><i id="hudProgressFill"></i></div>
         </div>
 
+        <div id="tutorial" class="tutorial hidden">
+          <div class="tutorial__title">Кор-приём: окно пасти</div>
+          <div class="tutorial__steps">
+            <span><kbd>1</kbd> Дождись замаха — пасть откроется.</span>
+            <span><kbd>ПКМ</kbd> Песок с лопаты в пасть — сразу в воду.</span>
+            <span><kbd>ЛКМ</kbd> Крит-бонк по открытой пасти.</span>
+          </div>
+        </div>
+
         <div class="hud-bottom-left">
           <div id="hpPanel" class="stat-panel stat-panel--hp">
             <div class="stat-panel__head">
@@ -76,13 +85,13 @@
               <span class="stat-panel__icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24"><path d="M2 20h20l-5.2-8-2.2 3.2L11 8l-9 12zm5.6-8.4a1.1 1.1 0 1 1 0-2.2 1.1 1.1 0 0 1 0 2.2zm4.6-5.8a.9.9 0 1 1 0-1.8.9.9 0 0 1 0 1.8zm5.3 3.1a1 1 0 1 1 0-2 1 1 0 0 1 0 2z"/></svg>
               </span>
-              <span class="stat-panel__label">Песок · ПКМ</span>
+              <span class="stat-panel__label">Песок с лопаты · ПКМ</span>
               <span id="sandValue" class="stat-panel__value">ГОТОВ</span>
             </div>
             <div class="bar bar--sand"><i id="sandFill"></i></div>
           </div>
           <div class="hud-hints">
-            <kbd>ЛКМ</kbd> хлопнуть <span>·</span> <kbd>ПКМ</kbd> песок <span>·</span> <kbd>ПРОБЕЛ</kbd> рывок
+            <kbd>ЛКМ</kbd> бонк <span>·</span> <kbd>ПКМ</kbd> песок с лопаты <span>·</span> <kbd>ПРОБЕЛ</kbd> рывок
           </div>
         </div>
 
@@ -132,15 +141,15 @@
           <div class="controls-grid" aria-label="Управление">
             <div class="control-card"><kbd>WASD</kbd><span>ходить по вольеру</span></div>
             <div class="control-card"><kbd>МЫШЬ</kbd><span>смотреть и целиться</span></div>
-            <div class="control-card control-card--hot"><kbd>ЛКМ</kbd><span>хлопнуть лопатой</span></div>
-            <div class="control-card control-card--cool"><kbd>ПКМ</kbd><span>песок в открытую пасть</span></div>
+            <div class="control-card control-card--hot"><kbd>ЛКМ</kbd><span>бонк лопатой, крит по пасти</span></div>
+            <div class="control-card control-card--cool"><kbd>ПКМ</kbd><span>песок с лопаты в пасть</span></div>
             <div class="control-card"><kbd>ПРОБЕЛ</kbd><span>рывок от зубов</span></div>
             <div class="control-card"><kbd>ESC / M</kbd><span>пауза / звук</span></div>
           </div>
 
           <p class="title-howto">
-            <strong>Цель смены:</strong> загнать всех крокодилов в бассейн. Два хлопка лопатой — и он плывёт.
-            Один меткий песок в открытую пасть — и он плывёт сразу. Закрытая пасть означает «кусь».
+            <strong>Цель смены:</strong> загнать всех крокодилов в бассейн. Крокодил открывает пасть только в замахе и после промаха — это твоё окно.
+            ПКМ — песок с лопаты в пасть: сразу в воду. ЛКМ по открытой пасти — критический БОНК. Закрытая пасть — обычный БОНК, но крокодил не ждёт.
           </p>
 
           <div id="titleBest" class="title-best">Лучший результат: <strong>пока никакого</strong></div>

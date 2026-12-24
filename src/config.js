@@ -57,31 +57,34 @@ export const SPAWN_POINTS = [
 export const CROC_PALETTE = [0x537d3a, 0x4a7440, 0x5c8540, 0x486b36, 0x638843, 0x4f7a48];
 
 export const SHOVEL = {
-  duration: 0.5,
-  hitTime: 0.255,
-  range: 4.3,
+  duration: 0.4,
+  hitTime: 0.175,
+  range: 4.4,
   yawTol: 0.46,
-  pitchTol: 0.66,
+  pitchTol: 0.7,
   score: 100,
+  critScore: 220,
+  critDamage: 2,
 };
 
 export const SAND = {
-  cooldown: 1.05,
-  travel: 0.27,
-  range: 20,
-  yawTol: 0.23,
-  pitchTol: 0.5,
-  score: 300,
+  cooldown: 1.35,
+  travel: 0.34,
+  range: 18,
+  yawTol: 0.17,
+  pitchTol: 0.42,
+  score: 400,
 };
 
 export const DODGE = {
-  duration: 0.23,
-  cooldown: 0.95,
-  speed: 15.5,
+  duration: 0.22,
+  cooldown: 1.15,
+  speed: 18.5,
   iframes: 0.34,
 };
 
-export const BONK_WORDS = ['ХЛОБЫСЬ!', 'БОНК!', 'ХРЯСЬ!', 'ШЛЁП!', 'ХЛОП!', 'БАМ!'];
+export const BONK_WORDS = ['ХЛОБЫСЬ!', 'БОНК!', 'ХРЯСЬ!', 'ШЛЁП!', 'БАМ!', 'БОНЬК!', 'ЧПОК!', 'ХЛОБ!'];
+export const CRIT_WORDS = ['БОНК В ЧЕЛЮСТЬ!', 'КРИТ-БОНК!', 'БОНК-БОНК!', 'ХЛОБЫСЬ ПО ПАСТИ!'];
 export const SAND_WORDS = ['ПЕСОК В ПАСТЬ!', 'ПЕСОЧНЫЙ ОБЕД!', 'ХРУМ-ХРУМ!', 'ПОЛНЫЙ РОТ!'];
 export const MISS_WORDS = ['ПЫХ!', 'МИМО!', 'В ГЛАЗА!', 'ПЕСОЧНАЯ АТАКА!'];
 export const WATER_WORDS = ['БУЛЬК!', 'В ВОДУ!', 'ПЛЮХ!'];
