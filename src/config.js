@@ -10,17 +10,17 @@ export const ARENA = {
 };
 
 export const SHIFT_NAMES = [
-  'Утренняя уборка',
-  'Ночной обход',
-  'Плановая дезинфекция',
-  'Тихий час',
-  'Генеральная уборка',
+  'Залаз в вольер',
+  'Ночной стрим',
+  'Босс на связи',
+  'Сонный час',
+  'Хайп в вольере',
   'Свет выключили',
-  'Корпоратив в вольере',
-  'Сверхурочные',
+  'Вольер в огне',
+  'Последний дубль',
 ];
 
-/** Чётные смены, ночные: темно, крокодилы спят, работает стелс. */
+/** Чётные ролики, ночные: темно, крокодилы спят, работает стелс. */
 export const isNightShift = (n) => n % 2 === 0;
 
 export const CROC_NAMES = [
@@ -53,8 +53,8 @@ export const CROC_PALETTE = [
 ];
 
 export const SHOVEL = {
-  duration: 0.4,
-  hitTime: 0.175,
+  duration: 0.46,
+  hitTime: 0.19,
   range: 4.4,
   yawTol: 0.46,
   pitchTol: 0.7,
@@ -84,9 +84,12 @@ export const DODGE = {
   iframes: 0.34,
 };
 
-// Ночной стелс: Shift, красться. Тихий бонк спящего, двойной урон и мало шума.
+// Стелс: Shift, присесть и красться. Ночью тихий бонк спящего даёт двойной урон.
 export const NIGHT = {
   sneakSpeed: 1.9,
+  crouchEye: 0.54,
+  crouchFov: 5,
+  crouchLerp: 13,
   wakeSneak: 1.5,
   wakeNormal: 6.2,
   behindFactor: 0.5,
@@ -123,13 +126,20 @@ export const POOP = {
   spawnEvery: 9,
 };
 
-// Замедление в момент броска крокодила: время почти встаёт, камера наезжает.
+// Замедление в момент броска крокодила: время почти встаёт, камера наезжает,
+// на экране появляется QTE на уворот. Успел нажать: рывок и контратака лопатой.
 export const SLOWMO = {
-  duration: 0.95,
+  duration: 1.08,
   cooldown: 1.1,
-  scale: 0.17,
+  scale: 0.14,
   triggerDist: 11,
-  fov: 13,
+  fov: 15,
+  qteDelay: 0.06,
+  qteWindow: 0.66,
+  qteBonus: 520,
+  counterDamage: 1,
+  counterStun: 1.25,
+  counterKnock: 7.4,
 };
 
 export const BONK_WORDS = ['ХЛОБЫСЬ!', 'БОНК!', 'ХРЯСЬ!', 'ШЛЁП!', 'БАМ!', 'БОНЬК!', 'ЧПОК!', 'ХЛОБ!'];
@@ -139,8 +149,9 @@ export const MISS_WORDS = ['ПЫХ!', 'МИМО!', 'В ГЛАЗА!', 'ПЕСОЧ
 export const WATER_WORDS = ['БУЛЬК!', 'В ВОДУ!', 'ПЛЮХ!'];
 export const DODGE_WORDS = ['МИМО!', 'УВЕРНУЛСЯ!', 'НЕ СЕГОДНЯ!', 'ЗУБЫ В ВОЗДУХЕ!'];
 export const SNEAK_WORDS = ['ТИХИЙ БОНК!', 'ШЁПОТОМ ПО МОРДЕ!', 'СПЯЩИЙ НЕ ПОНЯЛ!'];
-export const SCOOP_WORDS = ['ПОДДЕТО!', 'КУЧА НА ЛОПАТЕ!', 'УБОРКА ПО ГРАФИКУ!'];
+export const SCOOP_WORDS = ['ПОДДЕТО!', 'КУЧА НА ЛОПАТЕ!', 'ЧЕРПНУЛ!'];
 export const POOP_WORDS = ['ГОВНО-БОНК!', 'ВОНЮЧИЙ ХЛОБЫСЬ!', 'ФУУУ! ОТБИРАЕТ!'];
+export const COUNTER_WORDS = ['КОНТРАТАКА!', 'ОБРАТКА!', 'ПОЛУЧИ!', 'НА ЛОПАТЕ!'];
 
 export const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
 export const lerp = (a, b, t) => a + (b - a) * t;

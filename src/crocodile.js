@@ -121,6 +121,7 @@ export class Crocodile {
 
     this.blinkTimer = rand(1.2, 4.0);
     this.blink = 0;
+    this.lidCur = 0;
     this.eyeGlow = 0;
 
     this.swimAngle = 0;
@@ -687,7 +688,7 @@ export class Crocodile {
         this.mouthTarget = this.baskOpen ? 0.56 : 0.02;
 
         if (playerActive && dist < 13) {
-          this.yaw = turnToward(this.yaw, targetYaw, 0.7 * dt);
+          this.yaw = turnToward(this.yaw, targetYaw, 0.5 * dt);
         }
         if (playerActive && dist < this.aggroRadius && this.stateTime > 0.25) {
           this.attackCooldown = rand(0.35, 0.7);
@@ -741,7 +742,7 @@ export class Crocodile {
 
       case 'windup': {
         this.mouthTarget = 0.94;
-        this.yaw = this.stateTime < this.windupTime * 0.55 ? turnToward(this.yaw, targetYaw, this.turnSpeed * 1.15 * dt) : this.yaw;
+        this.yaw = this.stateTime < this.windupTime * 0.55 ? turnToward(this.yaw, targetYaw, this.turnSpeed * 0.85 * dt) : this.yaw;
         if (this.stateTime >= this.windupTime) {
           this.setState('lunge');
         }
@@ -750,7 +751,9 @@ export class Crocodile {
 
       case 'lunge': {
         const k = clamp(this.stateTime / this.lungeDur, 0, 1);
-        const speed = this.lungeSpeed * (1 - 0.45 * k);
+        // Проворный выпад: резкий старт, потом торможение
+        const burst = 1 + 0.8 * Math.exp(-k * 8);
+        const speed = this.lungeSpeed * burst * (1 - 0.34 * k);
         this.x += Math.sin(this.yaw) * speed * dt;
         this.z += Math.cos(this.yaw) * speed * dt;
         this.mouthTarget = 0.008;
@@ -882,7 +885,7 @@ export class Crocodile {
     this.squash = Math.max(0, this.squash - dt * 5.2);
     this.hitWhip = Math.max(0, this.hitWhip - dt * 6.0);
 
-    // Мигание; спящий крокодил держит глаза закрытыми
+    // Мигание; спящий крокодил держит веки плотно закрытыми
     const sleeping = this.isSleeping();
     this.blinkTimer -= dt;
     if (this.blinkTimer <= 0) {
@@ -891,12 +894,16 @@ export class Crocodile {
     }
     if (this.blink > 0) this.blink = Math.max(0, this.blink - dt);
     const lidBase = this.blink > 0 ? Math.sin(clamp(this.blink / 0.16, 0, 1) * Math.PI) : 0;
-    let lid = lidBase;
-    if (sleeping) lid = lerp(lidBase, 0.94, 1 - Math.exp(-dt * 7));
-    else if (state === 'stir') lid = 0.3 + 0.2 * Math.sin(this.stateTime * 20);
+    let lidTarget = lidBase;
+    if (sleeping) lidTarget = 1;
+    else if (state === 'stir') lidTarget = 0.4 + 0.2 * Math.sin(this.stateTime * 20);
+    else if (state === 'windup' || state === 'lunge') lidTarget = this.hitWhip > 0 ? lidBase : Math.max(lidBase, 0.18);
+    this.lidCur += (lidTarget - this.lidCur) * (1 - Math.exp(-dt * 10));
+    if (sleeping && this.lidCur > 0.985) this.lidCur = 1;
+    const lid = this.lidCur;
     for (const e of this.eyes) {
-      e.eye.scale.y = 0.95 * (1 - lid * 0.86);
-      e.pupil.scale.y = 1.05 * (1 - lid * 0.86);
+      e.eye.scale.y = Math.max(0.03, 0.95 * (1 - lid * 0.97));
+      e.pupil.scale.y = Math.max(0.02, 1.05 * (1 - lid * 0.98));
     }
 
     // Свечение материалов при ударе
@@ -905,9 +912,9 @@ export class Crocodile {
     this.mats.dark.emissiveIntensity = emissive;
     this.mats.belly.emissiveIntensity = emissive;
     this.mats.jaw.emissiveIntensity = emissive;
-    const targetGlow = state === 'windup' ? 1 : state === 'lunge' ? 0.85 : state === 'chase' ? 0.3 : state === 'recover' ? 0.2 : 0;
+    const targetGlow = sleeping ? 0 : state === 'windup' ? 1 : state === 'lunge' ? 0.85 : state === 'chase' ? 0.3 : state === 'recover' ? 0.2 : 0;
     this.eyeGlow += (targetGlow - this.eyeGlow) * (1 - Math.exp(-dt * 8));
-    const nightEye = this.night ? (state === 'idle' ? 0.55 : 1.15) : 0;
+    const nightEye = this.night ? (sleeping ? 0.05 : state === 'idle' ? 0.55 : 1.15) : 0;
     this.mats.eye.emissiveIntensity = 0.55 + this.eyeGlow * 1.15 + nightEye;
 
     // Пасть
@@ -939,14 +946,22 @@ export class Crocodile {
     const rig = this.rig;
     const sq = this.squash;
     const breathe = Math.sin(this.animTime * (sleeping ? 1.05 : 1.9) + this.phase) * (sleeping ? 0.024 : 0.012);
-    let rigY = isSwim || isDive ? 0 : Math.abs(Math.sin(this.walkPhase)) * 0.055 * this.walkInt;
+    let rigY = isSwim || isDive ? 0 : Math.abs(Math.sin(this.walkPhase)) * 0.05 * this.walkInt;
+    let rigX = 0;
     let rotX = 0;
     let rotY = 0;
     let rotZ = 0;
-    // Изгиб корпуса при ходьбе, крокодил идёт, переваливаясь
+    // Змеиная волна: фаза бежит по корпусу от головы к хвосту, тело ходит из стороны в сторону
+    const wavePhase = isSwim ? this.animTime * 3.2 : this.walkPhase;
     if (!isSwim && !isDive) {
-      rotY += Math.sin(this.walkPhase) * 0.09 * this.walkInt;
-      rotZ += Math.sin(this.walkPhase * 2) * 0.05 * this.walkInt;
+      const w = this.walkInt;
+      rotY += Math.sin(wavePhase) * 0.21 * w;
+      rotZ += Math.sin(wavePhase * 2) * 0.04 * w;
+      rigX += Math.sin(wavePhase - 0.75) * 0.14 * w;
+    } else if (isSwim) {
+      rigX += Math.sin(wavePhase - 0.75) * 0.06;
+    } else if (isDive) {
+      rotY += Math.sin(diveK * Math.PI) * 0.12 * this.hitSide;
     }
     let sclX = 1 + sq * 0.13;
     let sclY = 1 - sq * 0.17 + breathe;
@@ -999,14 +1014,14 @@ export class Crocodile {
       rotZ += Math.sin(this.animTime * 2.4 + this.phase) * 0.085;
       rotY += Math.sin(this.animTime * 2.8 + this.phase) * 0.06;
     } else if (!isDive) {
-      rotZ += Math.sin(this.walkPhase) * 0.07 * this.walkInt;
-      rotY += Math.sin(this.walkPhase) * 0.03 * this.walkInt;
+      rotZ += Math.sin(this.walkPhase) * 0.035 * this.walkInt;
     }
 
     if (this.hopTime > 0) {
       rigY += Math.sin((1 - this.hopTime / HOP_DUR) * Math.PI) * this.hopAmp;
     }
 
+    rig.position.x = rigX;
     rig.position.y = rigY;
     rig.rotation.set(rotX, rotY, rotZ);
     rig.scale.set(sclX, sclY, sclZ);
@@ -1029,8 +1044,11 @@ export class Crocodile {
       (state === 'recover' ? recK * 0.04 : 0);
     this.headPivot.rotation.x = hx;
 
-    let hy = 0.05 * Math.sin(this.animTime * 0.8 + this.phase);
-    if (isSwim) hy *= 0.4;
+    let hy = 0.04 * Math.sin(this.animTime * 0.8 + this.phase);
+    // Голова опаздывает за волной корпуса и сама чуть покачивается, по-крокодильи
+    if (sleeping) hy = 0.015 * Math.sin(this.animTime * 0.7 + this.phase);
+    else if (isSwim) hy = 0.2 * Math.sin(wavePhase - 1.15);
+    else hy += Math.sin(wavePhase - 1.15) * 0.22 * this.walkInt + 0.07 * Math.sin(this.animTime * 1.2 + this.phase) * (1 - this.walkInt);
     if (state === 'recover') hy += Math.sin(this.animTime * 5.8) * 0.14 * (1 - recK * 0.35);
     if (state === 'stunned') {
       const fadeY = Math.max(0, 1 - stunK);
@@ -1071,13 +1089,14 @@ export class Crocodile {
       }
     }
 
-    // Хвост
-    const tailSway = isSwim ? 0.42 : state === 'lunge' ? 0.35 : state === 'windup' ? 0.12 : state === 'stunned' ? 0.06 : 0.14 + 0.22 * this.walkInt;
-    const tailFreq = isSwim ? 4.2 : isDive ? 0 : 2.2;
+    // Хвост: волна бежит по сегментам, к кончику амплитуда растёт, как у настоящего крокодила
+    const tailSway = isSwim ? 0.44 : state === 'lunge' ? 0.34 : state === 'windup' ? 0.16 : state === 'stunned' ? 0.06 : 0.16 + 0.3 * this.walkInt;
+    const tailPhase = isSwim ? this.animTime * 4.4 : state === 'lunge' ? this.animTime * 1.5 : this.walkPhase * 1.05 + this.animTime * 0.55;
     for (let i = 0; i < this.tail.length; i++) {
       const seg = this.tail[i];
-      const wave = isDive ? 0.04 : Math.sin(this.animTime * tailFreq - i * 0.62 + this.phase) * tailSway;
-      seg.rotation.y = (i === 0 ? 0.07 : 0.04) + wave + (state === 'lunge' ? -this.hitSide * 0.08 * lungeArc : 0);
+      const grow = 0.7 + i * 0.32;
+      const wave = isDive ? 0.04 : Math.sin(tailPhase - i * 0.7 + this.phase * 0.2) * tailSway * grow;
+      seg.rotation.y = (i === 0 ? 0.07 : 0.04) + wave + (state === 'lunge' ? -this.hitSide * 0.09 * lungeArc : 0);
       seg.rotation.x = isSwim ? Math.sin(this.animTime * 4.0 - i * 0.5) * 0.055 : isDive ? -0.1 * diveK : 0;
     }
 

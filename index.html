@@ -33,8 +33,8 @@
       <div id="hud" class="hud hidden">
         <div class="hud-top-left">
           <div class="shift-chip">
-            <span id="hudShift" class="shift-chip__num">СМЕНА 01</span>
-            <span id="hudShiftName" class="shift-chip__name">Утренняя уборка</span>
+            <span id="hudShift" class="shift-chip__num">РОЛИК 01</span>
+            <span id="hudShiftName" class="shift-chip__name">Залаз в вольер</span>
           </div>
           <div class="score-box">
             <span class="score-box__label">Просмотры</span>
@@ -44,7 +44,7 @@
         </div>
 
         <div class="objective">
-          <div class="objective__label">Загони в бассейн</div>
+          <div class="objective__label">🌊 В бассейн</div>
           <div class="objective__count">
             <span class="objective__word">на суше</span>
             <span id="hudRemaining" class="objective__left">5</span>
@@ -54,11 +54,11 @@
         </div>
 
         <div id="tutorial" class="tutorial hidden">
-          <div id="tutorialTitle" class="tutorial__title">Кор-приём: окно пасти</div>
+          <div id="tutorialTitle" class="tutorial__title">🐊 ОКНО ПАСТИ</div>
           <div id="tutorialSteps" class="tutorial__steps">
-            <span><kbd>1</kbd> Дождись замаха, пасть откроется.</span>
-            <span><kbd>ПКМ</kbd> У земли, вскопать песок, в пасть, швырнуть.</span>
-            <span><kbd>ЛКМ</kbd> Крит-бонк по открытой пасти.</span>
+            <span><b>😮</b> пасть открыл → бей</span>
+            <span><kbd>ПКМ</kbd> ⛱️ → 🐊</span>
+            <span><kbd>ЛКМ</kbd> ⛏️ → пасть</span>
           </div>
         </div>
 
@@ -92,20 +92,20 @@
               <span class="stat-panel__icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24"><path d="M2 20h20l-5.2-8-2.2 3.2L11 8l-9 12zm5.6-8.4a1.1 1.1 0 1 1 0-2.2 1.1 1.1 0 0 1 0 2.2zm4.6-5.8a.9.9 0 1 1 0-1.8.9.9 0 0 1 0 1.8zm5.3 3.1a1 1 0 1 1 0-2 1 1 0 0 1 0 2z"/></svg>
               </span>
-              <span class="stat-panel__label">Лопата · ПКМ</span>
+              <span class="stat-panel__label">⛏️ Лопата · ПКМ</span>
               <span id="sandValue" class="stat-panel__value">ГОТОВ</span>
             </div>
             <div class="bar bar--sand"><i id="sandFill"></i></div>
           </div>
           <div class="hud-hints">
-            <span class="hint"><kbd>ЛКМ</kbd> бонк</span>
-            <span class="hint"><kbd>ПКМ</kbd> копать / бросать песок</span>
-            <span class="hint"><kbd>ПРОБЕЛ</kbd> рывок</span>
-            <span class="hint"><kbd>SHIFT</kbd> красться</span>
+            <span class="hint"><kbd>ЛКМ</kbd> ⛏️ бонк</span>
+            <span class="hint"><kbd>ПКМ</kbd> ⛱️ песок / бросок</span>
+            <span class="hint"><kbd>ПРОБЕЛ</kbd> ⚡ рывок</span>
+            <span class="hint"><kbd>SHIFT</kbd> 🤫 присесть</span>
           </div>
         </div>
 
-        <div id="lockHint" class="lock-hint hidden">Кликни по полю, чтобы захватить мышь</div>
+        <div id="lockHint" class="lock-hint hidden">Кликни по полю, чтобы целиться</div>
       </div>
 
       <!-- Crosshair -->
@@ -118,96 +118,100 @@
         <span id="aimHint" class="aim-hint"></span>
       </div>
 
+      <!-- QTE в слоу-мо -->
+      <div id="qteOverlay" class="qte hidden" aria-live="assertive">
+        <div class="qte__ring" id="qteRing"><i class="qte__pulse"></i></div>
+        <div class="qte__key" id="qteKey">⚡</div>
+        <div class="qte__label" id="qteLabel">УВОРОТ!</div>
+        <div class="qte__sub" id="qteSub">ПРОБЕЛ · A/D</div>
+      </div>
+
       <div id="announcer" class="announcer" aria-live="polite">
         <div id="announcerTitle" class="announcer__title"></div>
         <div id="announcerSub" class="announcer__sub"></div>
       </div>
 
-      <button id="muteBtn" class="mute-btn" type="button" title="Переключить звук (M)">ЗВУК: ВКЛ</button>
+      <button id="muteBtn" class="mute-btn" type="button" title="Звук (M)" aria-label="Переключить звук">🔊</button>
 
       <!-- TITLE -->
       <section id="screenTitle" class="screen screen--title">
         <div class="title-content">
-          <div class="title-kicker">Прямой эфир из зоопарка</div>
+          <div class="title-kicker"><span class="tt-live-dot"></span>@krokopata_live <b class="title-live">LIVE</b></div>
 
           <div class="logo" aria-label="КРОКОПАТА">
             <span class="logo__line logo__line--top">КРОКО</span>
             <span class="logo__line logo__line--bottom">ПАТА</span>
           </div>
 
-          <p class="title-lead">Ты проник в зоопарк ради контента. Крокодилы решили, что ты, обед. <strong>Лопата решила иначе.</strong></p>
+          <p class="title-lead">Залез в вольер ради хайпа. <strong>Снимай, пока не съели.</strong></p>
 
           <div class="title-actions">
             <button id="btnStart" class="btn btn--primary btn--xl" type="button">
-              ВЫЙТИ В СМЕНУ
-              <span class="btn__sub">Enter или клик</span>
+              В ЭФИР ▶
+              <span class="btn__sub">Enter</span>
             </button>
-            <button id="btnHelp" class="btn btn--ghost title-help-btn" type="button" aria-expanded="false" aria-controls="controlsPanel">УПРАВЛЕНИЕ</button>
+            <button id="btnHelp" class="btn btn--ghost title-help-btn" type="button" aria-expanded="false" aria-controls="controlsPanel">❓ КНОПКИ</button>
           </div>
 
           <div id="controlsPanel" class="controls-panel hidden">
             <div class="controls-grid" aria-label="Управление">
-              <div class="control-card"><kbd>WASD</kbd><span>ходить</span></div>
-              <div class="control-card"><kbd>МЫШЬ</kbd><span>целиться</span></div>
-              <div class="control-card control-card--hot"><kbd>ЛКМ</kbd><span>бонк</span></div>
-              <div class="control-card control-card--cool"><kbd>ПКМ</kbd><span>копать, черпнуть, бросок</span></div>
-              <div class="control-card"><kbd>ПРОБЕЛ</kbd><span>рывок</span></div>
-              <div class="control-card"><kbd>SHIFT</kbd><span>красться ночью</span></div>
+              <div class="control-card"><b class="control-card__ico">🕹️</b><kbd>WASD</kbd><span>бег</span></div>
+              <div class="control-card"><b class="control-card__ico">👀</b><kbd>МЫШЬ</kbd><span>обзор</span></div>
+              <div class="control-card control-card--hot"><b class="control-card__ico">⛏️</b><kbd>ЛКМ</kbd><span>бонк</span></div>
+              <div class="control-card control-card--cool"><b class="control-card__ico">⛱️</b><kbd>ПКМ</kbd><span>песок · бросок</span></div>
+              <div class="control-card"><b class="control-card__ico">⚡</b><kbd>ПРОБЕЛ</kbd><span>рывок</span></div>
+              <div class="control-card"><b class="control-card__ico">🤫</b><kbd>SHIFT</kbd><span>присесть</span></div>
             </div>
-            <p class="title-howto">
-              <strong>Цель:</strong> загнать крокодилов в бассейн. В замахе и после промаха пасть открыта: туда песок (<strong>ПКМ</strong> у земли, потом <strong>ПКМ</strong> в пасть) или крит-бонк (<strong>ЛКМ</strong>). Кучки на песке: <strong>ПКМ</strong> черпнуть, <strong>ПКМ</strong> в пасть. Ночью <strong>SHIFT</strong> красться, спящего бей первым.
-            </p>
           </div>
 
-          <div id="titleBest" class="title-best">Лучший результат: <strong>пока никакого</strong></div>
+          <div id="titleBest" class="title-best">🏆 Рекорд: <strong>0</strong></div>
         </div>
 
         <div class="title-foot">
-          <span>v2.0 · GitHub Pages</span>
-          <span>Прямой эфир из зоопарка</span>
+          <span>@krokopata_live</span>
+          <span>#крокопата #эфир</span>
         </div>
       </section>
 
       <!-- PAUSE -->
       <section id="screenPause" class="screen screen--modal hidden">
-        <div class="modal modal--narrow">
-          <div class="modal__kicker">Перекур</div>
+        <div class="modal modal--narrow modal--tt">
+          <div class="modal__kicker"><span class="tt-live-dot"></span>@krokopata_live</div>
           <h2 class="modal__title">ПАУЗА</h2>
-          <p class="modal__lead">Крокодилы тоже взяли паузу. Но они не расслабляются.</p>
           <div class="btn-row btn-row--center">
-            <button id="btnResume" class="btn btn--primary" type="button">ПРОДОЛЖИТЬ <span class="btn__key">Enter</span></button>
-            <button id="btnPauseRestart" class="btn btn--ghost" type="button">НАЧАТЬ ЗАНОВО</button>
-            <button id="btnPauseMenu" class="btn btn--ghost" type="button">В МЕНЮ</button>
+            <button id="btnResume" class="btn btn--primary" type="button">▶ СМОТРЕТЬ <span class="btn__key">Enter</span></button>
+            <button id="btnPauseRestart" class="btn btn--ghost" type="button">↻ ЗАНОВО</button>
+            <button id="btnPauseMenu" class="btn btn--ghost" type="button">🏠 МЕНЮ</button>
           </div>
         </div>
       </section>
 
       <!-- RESULT -->
       <section id="screenResult" class="screen screen--modal hidden">
-        <div class="modal modal--result">
-          <div class="stamp" id="resStamp">СТРИМ ЗАВЕРШЁН</div>
-          <div class="modal__kicker">Итоги эфира</div>
-          <h2 class="modal__title">СМЕНА ЗАКРЫТА!</h2>
-          <p class="modal__lead" id="resLead">Контент снят, крокодилы в бассейне, подписчики довольны.</p>
+        <div class="modal modal--result modal--tt">
+          <div class="stamp" id="resStamp">В ТОПЕ!</div>
+          <div class="modal__kicker"><span class="tt-live-dot"></span>@krokopata_live</div>
+          <h2 class="modal__title">ЭФИР ЗАВЕРШЁН!</h2>
+          <p class="modal__lead" id="resLead">Ролик в топе, крокодилы в бассейне.</p>
           <div id="resBadge" class="badge hidden">ЛЕГЕНДА ТИКТОКА</div>
 
           <div class="stats-grid">
-            <div class="stat-tile"><span class="stat-tile__label">Время смены</span><span id="resTime" class="stat-tile__value">00:00</span></div>
-            <div class="stat-tile stat-tile--gold"><span class="stat-tile__label">Просмотры за смену</span><span id="resScore" class="stat-tile__value">0</span></div>
-            <div class="stat-tile"><span class="stat-tile__label">Хлопки лопатой</span><span id="resBonks" class="stat-tile__value">0</span></div>
-            <div class="stat-tile"><span class="stat-tile__label">Песка в пасть</span><span id="resSand" class="stat-tile__value">0</span></div>
-            <div class="stat-tile"><span class="stat-tile__label">Макс. комбо</span><span id="resCombo" class="stat-tile__value">×1</span></div>
-            <div class="stat-tile"><span class="stat-tile__label">Премия за здоровье</span><span id="resBonus" class="stat-tile__value">+0</span></div>
+            <div class="stat-tile"><span class="stat-tile__label">⏱ Время</span><span id="resTime" class="stat-tile__value">00:00</span></div>
+            <div class="stat-tile stat-tile--gold"><span class="stat-tile__label">👁 Просмотры</span><span id="resScore" class="stat-tile__value">0</span></div>
+            <div class="stat-tile"><span class="stat-tile__label">⛏️ Бонки</span><span id="resBonks" class="stat-tile__value">0</span></div>
+            <div class="stat-tile"><span class="stat-tile__label">⛱️ Песок в пасть</span><span id="resSand" class="stat-tile__value">0</span></div>
+            <div class="stat-tile"><span class="stat-tile__label">🔥 Комбо</span><span id="resCombo" class="stat-tile__value">×1</span></div>
+            <div class="stat-tile"><span class="stat-tile__label">❤️ Бонус HP</span><span id="resBonus" class="stat-tile__value">+0</span></div>
           </div>
 
           <div class="result-total">
-            <span>Всего за карьеру</span>
+            <span>Всего просмотров</span>
             <strong id="resTotal">0</strong>
           </div>
 
           <div class="btn-row btn-row--center">
-            <button id="btnNext" class="btn btn--primary btn--wide" type="button">СЛЕДУЮЩАЯ СМЕНА → <span class="btn__key">Enter</span></button>
-            <button id="btnMenu" class="btn btn--ghost" type="button">В МЕНЮ</button>
+            <button id="btnNext" class="btn btn--primary btn--wide" type="button">СЛЕДУЮЩИЙ РОЛИК ▶ <span class="btn__key">Enter</span></button>
+            <button id="btnMenu" class="btn btn--ghost" type="button">🏠 МЕНЮ</button>
           </div>
         </div>
       </section>
@@ -215,18 +219,21 @@
       <!-- CUTSCENE -->
       <section id="screenCutscene" class="cutscene hidden" role="dialog" aria-modal="true">
         <div class="cutscene__top">
-          <span id="csKicker" class="cutscene__kicker">АРХИВ КРОКОПАРКА</span>
-          <button id="csSkip" class="cutscene__skip" type="button">ПРОПУСТИТЬ <kbd>Esc</kbd></button>
+          <div class="cutscene__who">
+            <span class="cutscene__avatar">⛏️</span>
+            <span class="cutscene__nick">@krokopata_live</span>
+            <span class="cutscene__live">LIVE</span>
+          </div>
+          <div id="csDots" class="cutscene__dots" aria-hidden="true"></div>
+          <button id="csSkip" class="cutscene__skip" type="button" aria-label="Пропустить">✕</button>
         </div>
         <div class="cutscene__card">
-          <div class="cutscene__num" id="csNum">01</div>
           <div class="cutscene__body">
-            <div class="cutscene__chapter" id="csChapter">СМЕНА 01</div>
+            <div class="cutscene__chapter"><span id="csChapter" class="cutscene__chapter-main">РОЛИК 01</span><span id="csKicker" class="cutscene__kicker">LIVE</span></div>
             <h2 class="cutscene__title" id="csTitle"></h2>
             <p class="cutscene__text" id="csText"></p>
             <div class="cutscene__foot">
-              <div id="csDots" class="cutscene__dots" aria-hidden="true"></div>
-              <button id="csNext" class="btn btn--primary cutscene__next" type="button">ДАЛЬШЕ <span class="btn__key">Enter</span></button>
+              <button id="csNext" class="btn btn--primary cutscene__next" type="button">ДАЛЬШЕ ▶ <span class="btn__key">Enter</span></button>
             </div>
           </div>
         </div>
@@ -234,23 +241,23 @@
 
       <!-- GAME OVER -->
       <section id="screenGameover" class="screen screen--modal hidden">
-        <div class="modal modal--gameover">
-          <div class="modal__kicker modal__kicker--danger">БАН НА СТРИМЕ</div>
-          <h2 class="modal__title modal__title--danger">ТЕБЯ СЪЕЛИ.</h2>
-          <p id="goSub" class="modal__lead">Чат просит повтор. Лопата переходит по наследству.</p>
+        <div class="modal modal--gameover modal--tt">
+          <div class="modal__kicker modal__kicker--danger"><span class="tt-live-dot"></span>@krokopata_live · эфир прерван</div>
+          <h2 class="modal__title modal__title--danger">ТЕБЯ СЪЕЛИ</h2>
+          <p id="goSub" class="modal__lead">Чат требует продолжения.</p>
 
           <div class="stats-grid stats-grid--five">
-            <div class="stat-tile"><span class="stat-tile__label">Смена</span><span id="goShift" class="stat-tile__value">1</span></div>
-            <div class="stat-tile stat-tile--gold"><span class="stat-tile__label">Итого просмотров</span><span id="goScore" class="stat-tile__value">0</span></div>
-            <div class="stat-tile"><span class="stat-tile__label">Хлопков лопатой</span><span id="goBonks" class="stat-tile__value">0</span></div>
-            <div class="stat-tile"><span class="stat-tile__label">Песка в пасть</span><span id="goSand" class="stat-tile__value">0</span></div>
-            <div class="stat-tile"><span class="stat-tile__label">Отправлено в воду</span><span id="goSent" class="stat-tile__value">0</span></div>
-            <div class="stat-tile"><span class="stat-tile__label">Лучшее комбо</span><span id="goCombo" class="stat-tile__value">×1</span></div>
+            <div class="stat-tile"><span class="stat-tile__label">🎬 Ролик</span><span id="goShift" class="stat-tile__value">1</span></div>
+            <div class="stat-tile stat-tile--gold"><span class="stat-tile__label">👁 Просмотры</span><span id="goScore" class="stat-tile__value">0</span></div>
+            <div class="stat-tile"><span class="stat-tile__label">⛏️ Бонки</span><span id="goBonks" class="stat-tile__value">0</span></div>
+            <div class="stat-tile"><span class="stat-tile__label">⛱️ Песок в пасть</span><span id="goSand" class="stat-tile__value">0</span></div>
+            <div class="stat-tile"><span class="stat-tile__label">🌊 В бассейн</span><span id="goSent" class="stat-tile__value">0</span></div>
+            <div class="stat-tile"><span class="stat-tile__label">🔥 Комбо</span><span id="goCombo" class="stat-tile__value">×1</span></div>
           </div>
 
           <div class="btn-row btn-row--center">
-            <button id="btnRetry" class="btn btn--primary btn--wide" type="button">ПОПРОБОВАТЬ СНОВА <span class="btn__key">Enter</span></button>
-            <button id="btnGoMenu" class="btn btn--ghost" type="button">В МЕНЮ</button>
+            <button id="btnRetry" class="btn btn--primary btn--wide" type="button">ЕЩЁ ДУБЛЬ ▶ <span class="btn__key">Enter</span></button>
+            <button id="btnGoMenu" class="btn btn--ghost" type="button">🏠 МЕНЮ</button>
           </div>
         </div>
       </section>
@@ -258,17 +265,17 @@
       <div id="mobileControls" class="mobile-controls hidden" aria-hidden="true">
         <div id="joyBase" class="joy-base"><div id="joyKnob" class="joy-knob"></div></div>
         <div class="mobile-buttons">
-          <button id="btnSwing" class="mobile-btn mobile-btn--swing" type="button">БОНК</button>
-          <button id="btnSand" class="mobile-btn mobile-btn--sand" type="button">КОПАТЬ</button>
-          <button id="btnDodge" class="mobile-btn mobile-btn--dodge" type="button">РЫВОК</button>
-          <button id="btnSneak" class="mobile-btn mobile-btn--sneak" type="button">ТИХО</button>
+          <button id="btnSwing" class="mobile-btn mobile-btn--swing" type="button" aria-label="Бонк лопатой">⛏️</button>
+          <button id="btnSand" class="mobile-btn mobile-btn--sand" type="button" aria-label="Песок" data-label="⛱️">⛱️</button>
+          <button id="btnDodge" class="mobile-btn mobile-btn--dodge" type="button" aria-label="Рывок">⚡</button>
+          <button id="btnSneak" class="mobile-btn mobile-btn--sneak" type="button" aria-label="Присесть">🤫</button>
         </div>
       </div>
 
       <!-- TikTok full UI: декор поверх игры, клики не ловит -->
       <div id="tiktokOverlay" class="tiktok-ui hidden" aria-hidden="true">
         <div class="tt-top">
-          <div id="ttAvatar" class="tt-avatar"><span>🪏</span></div>
+          <div id="ttAvatar" class="tt-avatar"><span>⛏️</span></div>
           <div class="tt-top__info">
             <div class="tt-top__live"><i></i>LIVE</div>
             <div class="tt-top__views"><span id="ttViews">0</span> зрителей</div>
@@ -300,7 +307,7 @@
 
         <div class="tt-bottom">
           <div class="tt-bottom__nick">@krokopata_live <span class="tt-bottom__follow">Подписаться</span></div>
-          <div class="tt-bottom__desc">проник в зоопарк ради контента 🪏🐊 <b>#крокопата</b> <b>#стрим</b> <b>#зоопарк</b></div>
+          <div class="tt-bottom__desc">залез в вольер ради хайпа ⛏️🐊 <b>#крокопата</b> <b>#эфир</b></div>
           <div class="tt-bottom__sound"><span class="tt-bottom__note">♪</span><span id="ttSoundTitle">оригинальный звук</span></div>
         </div>
       </div>

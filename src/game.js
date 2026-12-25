@@ -23,6 +23,7 @@ import {
   SNEAK_WORDS,
   SCOOP_WORDS,
   POOP_WORDS,
+  COUNTER_WORDS,
   clamp,
   lerp,
   rand,
@@ -101,7 +102,6 @@ export class Game {
       controlsPanel: document.getElementById('controlsPanel'),
       screenCutscene: document.getElementById('screenCutscene'),
       csKicker: document.getElementById('csKicker'),
-      csNum: document.getElementById('csNum'),
       csChapter: document.getElementById('csChapter'),
       csTitle: document.getElementById('csTitle'),
       csText: document.getElementById('csText'),
@@ -127,6 +127,11 @@ export class Game {
       sandValue: document.getElementById('sandValue'),
       crosshair: document.getElementById('crosshair'),
       aimHint: document.getElementById('aimHint'),
+      qteOverlay: document.getElementById('qteOverlay'),
+      qteRing: document.getElementById('qteRing'),
+      qteKey: document.getElementById('qteKey'),
+      qteLabel: document.getElementById('qteLabel'),
+      qteSub: document.getElementById('qteSub'),
       lockHint: document.getElementById('lockHint'),
       crocLabels: document.getElementById('crocLabels'),
       popups: document.getElementById('popups'),
@@ -219,6 +224,8 @@ export class Game {
     this.slowmoCd = 0;
     this.slowZoom = 0;
     this.noiseT = 0;
+    this.qte = null;
+    this.counterT = 0;
     this._bossCutsceneSeen = false;
     this._nightCutsceneSeen = false;
 
@@ -240,6 +247,9 @@ export class Game {
     this.everLocked = false;
     this.mobile = typeof window !== 'undefined' && ('ontouchstart' in window || (navigator.maxTouchPoints || 0) > 0);
     if (this.app) this.app.classList.toggle('is-mobile', this.mobile);
+    // На телефоне нет ПКМ: у панели лопаты подпись без мыши
+    const sandLabel = this.dom?.sandPanel?.querySelector('.stat-panel__label');
+    if (sandLabel && this.mobile) sandLabel.textContent = '⛏️ Лопата';
     this.lockAcquiredAt = 0;
     this._hudCache = {};
     this._announceTimer = 0;
@@ -285,6 +295,7 @@ export class Game {
       bobPhase: 0,
       speedFactor: 0,
       stepAcc: 0,
+      crouch: 0,
       dead: false,
     };
   }
@@ -323,11 +334,8 @@ export class Game {
   }
 
   updateBestUI() {
-    if (this.best.score > 0) {
-      this.dom.titleBest.innerHTML = `Лучший результат: <strong>${formatScore(this.best.score)}</strong> · смена ${this.best.shift}`;
-    } else {
-      this.dom.titleBest.innerHTML = 'Лучший результат: <strong>пока никакого</strong>';
-    }
+    const best = this.best.score > 0 ? formatScore(this.best.score) : '0';
+    this.dom.titleBest.innerHTML = `🏆 Рекорд: <strong>${best}</strong>`;
   }
 
   // ============================================================
@@ -513,13 +521,13 @@ export class Game {
         hasHorns: Math.random() < 0.4,
         scuteRows: Math.random() < 0.5 ? 1 : 2,
         hueShift: rand(-0.08, 0.08),
-        chaseSpeed: 2.05 + n * 0.09,
+        chaseSpeed: 2.0 + n * 0.08,
         fleeSpeed: 4.5 + n * 0.08,
-        turnSpeed: 1.8 + n * 0.035,
-        windupTime: Math.max(0.68, 1.04 - (n - 1) * 0.035),
+        turnSpeed: 1.2 + n * 0.03,
+        windupTime: Math.max(0.72, 1.08 - (n - 1) * 0.035),
         recoverTime: Math.max(0.78, 1.08 - (n - 1) * 0.03),
-        lungeDur: 0.3,
-        lungeSpeed: 12.1 + n * 0.16,
+        lungeDur: 0.28,
+        lungeSpeed: 12.6 + n * 0.16,
         biteDamage: Math.min(46, 30 + (n - 1) * 1.6),
         aggroRadius: Math.min(10.5, 8.2 + (n - 1) * 0.25),
         night: this.night,
@@ -592,7 +600,8 @@ export class Game {
 
   toggleMute() {
     const muted = this.sound.toggleMute();
-    this.dom.muteBtn.textContent = muted ? 'ЗВУК: ВЫКЛ' : 'ЗВУК: ВКЛ';
+    this.dom.muteBtn.textContent = muted ? '🔇' : '🔊';
+    this.dom.muteBtn.setAttribute('aria-label', muted ? 'Включить звук' : 'Выключить звук');
     this.dom.muteBtn.classList.toggle('is-muted', muted);
   }
 
@@ -606,6 +615,7 @@ export class Game {
     d.btnHelp.addEventListener('click', () => {
       const open = d.controlsPanel.classList.toggle('hidden') === false;
       d.btnHelp.setAttribute('aria-expanded', open ? 'true' : 'false');
+      d.controlsPanel.closest('.screen')?.classList.toggle('is-controls-open', open);
     });
     d.csNext.addEventListener('click', () => this.advanceCutscene());
     d.csSkip.addEventListener('click', () => this.endCutscene(true));
@@ -923,11 +933,11 @@ export class Game {
 
   announceShift() {
     const n = this.shift;
-    const num = `СМЕНА ${String(n).padStart(2, '0')}`;
+    const num = `РОЛИК ${String(n).padStart(2, '0')}`;
     if (this.night) {
-      this.announce(`${num} · НОЧЬ`, 'Shift красться · спящих бить первым', 'night');
+      this.announce(`${num} · НОЧЬ`, '🤫 SHIFT присесть · 😴 спящих бить первым', 'night');
     } else {
-      this.announce(num, `${SHIFT_NAMES[(n - 1) % SHIFT_NAMES.length]} · крокодилов: ${this.crocs.length}`);
+      this.announce(num, `${SHIFT_NAMES[(n - 1) % SHIFT_NAMES.length]} · 🐊 ${this.crocs.length}`);
     }
   }
 
@@ -935,17 +945,17 @@ export class Game {
     const d = this.dom;
     if (!d.tutorialTitle || !d.tutorialSteps) return;
     if (night) {
-      d.tutorialTitle.textContent = 'Ночь: тихо и в два раза больнее';
+      d.tutorialTitle.textContent = '🤫 НОЧЬ: ТИХО = ×2';
       d.tutorialSteps.innerHTML =
-        '<span><kbd>SHIFT</kbd> красться</span>' +
-        '<span><kbd>ЛКМ</kbd> спящему: тихий крит</span>' +
-        '<span><kbd>ШУМ</kbd> будит соседей</span>';
+        '<span><kbd>SHIFT</kbd> 🤫 присесть</span>' +
+        '<span><kbd>ЛКМ</kbd> 😴 спящему → ×2</span>' +
+        '<span>🔊 шум будит</span>';
     } else {
-      d.tutorialTitle.textContent = 'Секрет: пасть и песок';
+      d.tutorialTitle.textContent = '🐊 ОКНО ПАСТИ';
       d.tutorialSteps.innerHTML =
-        '<span><kbd>ЛКМ</kbd> бонк, в замахе крит</span>' +
-        '<span><kbd>ПКМ</kbd> у земли копать, потом в пасть</span>' +
-        '<span><kbd>КУЧА</kbd> ПКМ черпнуть, ПКМ в пасть</span>';
+        '<span><b>😮</b> пасть открыл → бей</span>' +
+        '<span><kbd>ПКМ</kbd> ⛱️ → 🐊</span>' +
+        '<span><kbd>ЛКМ</kbd> ⛏️ → пасть</span>';
     }
   }
 
@@ -961,6 +971,8 @@ export class Game {
     this.slowmoCd = 0;
     this.slowZoom = 0;
     this.noiseT = 0;
+    this.counterT = 0;
+    this.clearQte();
     this.attackHeld = false;
     this.sandHeld = false;
     clearKeys(this.keys);
@@ -1048,6 +1060,7 @@ export class Game {
     if (this.app) this.app.classList.remove('is-slowmo');
     this.slowmoT = 0;
     this.slowZoom = 0;
+    this.clearQte();
     this.dom.stealthHud.classList.add('hidden');
     this.showScreen('pause');
     this.exitPointerLock();
@@ -1077,6 +1090,8 @@ export class Game {
     this.slowmoCd = 0;
     this.slowZoom = 0;
     this.noiseT = 0;
+    this.counterT = 0;
+    this.clearQte();
     this.attackHeld = false;
     this.sandHeld = false;
     clearKeys(this.keys);
@@ -1160,27 +1175,27 @@ export class Game {
     d.resCombo.textContent = `×${Math.max(1, this.stats.maxCombo)}`;
     d.resBonus.textContent = `+${formatScore(bonus)}`;
     d.resTotal.textContent = formatScore(this.score);
-    d.resStamp.textContent = this.runBest ? 'НОВЫЙ РЕКОРД!' : 'ПРЕМИЯ НАЧИСЛЕНА';
+    d.resStamp.textContent = this.runBest ? 'НОВЫЙ РЕКОРД!' : 'В ТОПЕ!';
     d.resStamp.classList.toggle('is-record', this.runBest);
 
     let lead;
     if (this.stats.hitsTaken === 0) {
-      lead = this.stats.crits > 0 ? 'Ни одного укуса! Чистая работа по открытой пасти, профсоюз в восторге.' : 'Ни одного укуса! Профсоюз в восторге, крокодилы в бассейне.';
+      lead = this.stats.crits > 0 ? 'Чисто! Крокодилы не поняли, что стрим уже в топе.' : 'Ни царапины. Чат в восторге, алгоритм в шоке.';
     } else if (this.stats.crits >= 2) {
-      lead = 'Криты по пасти решают: крокодилы плывут и не спорят.';
+      lead = 'Криты по пасти решают: чат сходит с ума.';
     } else if (this.stats.sandHits > 0 && this.stats.bonks > 0) {
-      lead = 'Лопата и песок сработали как часы. Крокодилы плывут и не спорят.';
+      lead = 'Лопата и песок, идеальный дуэт. Видос разлетится.';
     } else if (this.stats.sandHits === 0) {
-      lead = 'Лопата сделала всю грязную работу. Песок обиделся.';
+      lead = 'Одна лопата против всех. Жёстко.';
     } else {
-      lead = 'Только песок и дипломатия. Крокодилы уважают.';
+      lead = 'Песок и дипломатия. Крокодилы уважают.';
     }
-    if (this.stats.hitsTaken > 0 && this.stats.hitsTaken < 2) lead += ' Пара синяков, производственная травма.';
-    if (this.stats.poops > 0) lead += ` Куч подобрано: ${this.stats.poops}.`;
+    if (this.stats.hitsTaken === 1) lead += ' Один укус для драмы.';
+    if (this.stats.poops > 0) lead += ` Говно-бонков: ${this.stats.poops}.`;
     d.resLead.textContent = lead;
 
     d.resBadge.classList.toggle('hidden', this.shift < 5);
-    d.btnNext.innerHTML = `СМЕНА ${String(this.shift + 1).padStart(2, '0')} → <span class="btn__key">Enter</span>`;
+    d.btnNext.innerHTML = `СЛЕДУЮЩИЙ РОЛИК ${String(this.shift + 1).padStart(2, '0')} ▶ <span class="btn__key">Enter</span>`;
 
     this.showScreen('result');
   }
@@ -1202,6 +1217,7 @@ export class Game {
     this.player.poopProgress = 0;
     this.viewmodel.setPoopLoaded(false);
     this.dom.stealthHud.classList.add('hidden');
+    this.clearQte();
     this.deathT = 0;
     this.deathRollSign = Math.random() < 0.5 ? 1 : -1;
     this.pendingGameoverSound = 0.42;
@@ -1227,7 +1243,7 @@ export class Game {
     this.dom.lowHealth.style.opacity = '0';
 
     const d = this.dom;
-    d.goSub.textContent = `Смена ${this.shift} · «${SHIFT_NAMES[(this.shift - 1) % SHIFT_NAMES.length]}». ${this.run.poops > 0 ? `Куч подобрано: ${this.run.poops}. ` : ''}Профсоюз уже подыскивает нового стажёра, лопата переходит по наследству.`;
+    d.goSub.textContent = `Ролик ${this.shift} · «${SHIFT_NAMES[(this.shift - 1) % SHIFT_NAMES.length]}». ${this.run.poops > 0 ? `Говно-бонков: ${this.run.poops}. ` : ''}Чат требует ещё дубль.`;
     d.goShift.textContent = String(this.shift);
     d.goScore.textContent = formatScore(this.score);
     d.goBonks.textContent = formatScore(this.run.bonks);
@@ -1332,7 +1348,7 @@ export class Game {
     this.score += pts;
     this.stats.poops += 1;
     this.punchScore();
-    this.pushChat('Куча на лопате! 🪏');
+    this.pushChat('Куча на лопате! ⛏️');
     this.popup(pos, pick(SCOOP_WORDS), 'poop', `+${pts}  жми ПКМ ещё раз`);
     this.viewmodel.onHit(false);
     this.trauma = Math.min(1, this.trauma + 0.12);
@@ -1522,7 +1538,7 @@ export class Game {
     this.fovPunch += isCrit || stink ? 12 : 8;
     this.hitStop = Math.max(this.hitStop, isCrit || stink ? 0.105 : 0.075);
     this.punchScore();
-    this.pushChat(stink ? 'ГОВНО-БОНК! 💩' : isCrit ? 'КРИТ! 🔥' : 'БОНК! 🪏', isCrit || stink);
+    this.pushChat(stink ? 'ГОВНО-БОНК! 💩' : isCrit ? 'КРИТ! 🔥' : 'БОНК! ⛏️', isCrit || stink);
 
     if (sneak) {
       this.sound.play('grunt', { vol: 0.5, rate: rand(0.8, 0.9), minGap: 0 });
@@ -1783,10 +1799,154 @@ export class Game {
     const face = croc.getFaceWorld(new THREE.Vector3());
     this.fx.ring(face, 0xfff3b0, 2.1, 0.55);
     this.fx.ring(face, 0x9cecff, 1.35, 0.38);
+    this.fx.ring(face, 0xff5d47, 0.85, 0.5);
     this.fx.sandBurst(face, { count: 16, power: 2.2 });
-    this.popup(face, 'СЛОУ-МО', 'dodge', 'УВЕРНИСЬ И БЕЙ!');
     this.sound.play('hiss', { vol: 0.78, rate: 0.58, minGap: 0 });
     this.sound.play('swing', { vol: 0.4, rate: 0.5, minGap: 0 });
+    this.startQte(croc);
+  }
+
+  /** QTE в слоу-мо: кольцо сжимается, надо успеть нажать рывок (Пробел или ⚡ на телефоне). */
+  startQte(croc) {
+    const d = this.dom;
+    if (!d.qteOverlay) return;
+    this.qte = {
+      croc,
+      t: 0,
+      delay: SLOWMO.qteDelay,
+      window: SLOWMO.qteWindow,
+      side: Math.random() < 0.5 ? -1 : 1,
+      finishing: 0,
+    };
+    d.qteLabel.textContent = 'УВОРОТ!';
+    d.qteKey.textContent = '⚡';
+    d.qteSub.textContent = this.mobile ? 'ЖМИ ⚡' : 'ПРОБЕЛ';
+    d.qteOverlay.classList.remove('hidden', 'is-live', 'is-success', 'is-fail', 'is-urgent');
+    d.qteOverlay.style.setProperty('--p', '0');
+    if (this.app) this.app.classList.add('is-qte');
+    void d.qteOverlay.offsetWidth;
+    d.qteOverlay.classList.add('is-live');
+  }
+
+  clearQte() {
+    this.qte = null;
+    if (this.app) this.app.classList.remove('is-qte');
+    const o = this.dom.qteOverlay;
+    if (!o) return;
+    o.classList.add('hidden');
+    o.classList.remove('is-live', 'is-success', 'is-fail', 'is-urgent');
+  }
+
+  updateQte(realDt) {
+    const q = this.qte;
+    if (!q) return;
+    const d = this.dom;
+    if (q.finishing > 0) {
+      q.finishing -= realDt;
+      if (q.finishing <= 0) this.clearQte();
+      return;
+    }
+    if (!q.croc || q.croc.state !== 'lunge') {
+      this.clearQte();
+      return;
+    }
+    q.t += realDt;
+    const k = clamp((q.t - q.delay) / q.window, 0, 1);
+    d.qteOverlay.style.setProperty('--p', k.toFixed(3));
+    d.qteOverlay.classList.toggle('is-urgent', k > 0.62);
+    if (q.t >= q.delay + q.window) {
+      // Не успел: слоу-мо отпускает, крокодил доводит бросок
+      q.finishing = 0.34;
+      d.qteOverlay.classList.add('is-fail');
+      d.qteOverlay.classList.remove('is-live');
+      d.qteLabel.textContent = 'ПОЗДНО!';
+      d.qteKey.textContent = '💥';
+      d.qteSub.textContent = 'НЕ УСПЕЛ';
+      this.popup(this.frontPopupPos(2.2), 'ПОЗДНО!', 'miss', '');
+      this.sound.play('dodge', { vol: 0.3, rate: 0.7, minGap: 0 });
+    }
+  }
+
+  /** Успел на QTE: уход с линии укуса и контратака лопатой с бонусом и комбо. */
+  qteSuccess() {
+    const q = this.qte;
+    if (!q || q.finishing > 0) return false;
+    const croc = q.croc;
+    if (!croc || croc.state !== 'lunge' || croc.inPool) {
+      this.clearQte();
+      return false;
+    }
+    const d = this.dom;
+    q.finishing = 0.34;
+    d.qteOverlay.classList.add('is-success');
+    d.qteOverlay.classList.remove('is-live', 'is-urgent');
+    d.qteLabel.textContent = 'КОНТРАТАКА!';
+    d.qteKey.textContent = '⛏️';
+    d.qteSub.textContent = 'ЧИСТО!';
+
+    const p = this.player;
+    // Рывок в сторону от пасти и короткая неуязвимость
+    const rx = Math.cos(p.yaw);
+    const rz = -Math.sin(p.yaw);
+    p.x += rx * 0.6 * q.side;
+    p.z += rz * 0.6 * q.side;
+    this.clampPlayer();
+    p.invuln = Math.max(p.invuln, 1.05);
+    p.dodgeT = 0;
+    p.vx = 0;
+    p.vz = 0;
+    p.digT = -1;
+    p.digProgress = 0;
+    p.poopDigT = -1;
+    p.poopProgress = 0;
+    this.fx.sandPuff(new THREE.Vector3(p.x, 0.07, p.z), 10);
+
+    let dirX = croc.x - p.x;
+    let dirZ = croc.z - p.z;
+    const dl = Math.hypot(dirX, dirZ) || 1;
+    dirX /= dl;
+    dirZ /= dl;
+    const result = croc.takeShovelHit(dirX, dirZ, {
+      crit: true,
+      dmg: SLOWMO.counterDamage,
+      stunTime: SLOWMO.counterStun,
+    });
+    const impact = croc.getImpactWorld(new THREE.Vector3());
+    const mult = this.registerCombo();
+    const pts = SLOWMO.qteBonus * mult;
+    this.score += pts;
+    this.stats.bonks += 1;
+    this.stats.crits += 1;
+    this.hideTutorial();
+    this.punchScore();
+
+    this.fx.critBurst(impact, this.camera.position);
+    this.fx.ring(impact, 0xfff3b0, 2.2, 0.42);
+    this.fx.ring(impact, 0x9cecff, 1.5, 0.34);
+    this.fx.sandPuff(new THREE.Vector3(croc.x, 0.07, croc.z), 14);
+    const sub = `+${formatScore(pts)}${mult > 1 ? `  ×${mult}` : ''}  ⚡ КОНТРАТАКА`;
+    this.popup(impact, pick(COUNTER_WORDS), 'crit', sub);
+
+    this.viewmodel.onHit(true);
+    this.viewmodel.onDodge();
+    this.sound.play('dodge', { vol: 0.8, rate: 1.15, minGap: 0 });
+    this.sound.play('bonk', { vol: 1.0, rate: 0.84, minGap: 0 });
+    this.sound.play('bonk', { vol: 0.55, rate: 0.58, variant: 1, minGap: 0 });
+    if (result.fled) this.sound.play('grunt', { vol: 0.95, rate: rand(0.92, 1.04), minGap: 0 });
+    this.trauma = Math.min(1, this.trauma + 0.9);
+    this.fovPunch += 16;
+    this.hitStop = Math.max(this.hitStop, 0.12);
+    this.counterT = 0.5;
+    this.pushChat('КОНТРАТАКА! ⚡⛏️', true);
+
+    if (this.night) {
+      this.emitNoise(croc.x, croc.z, NIGHT.noiseBonk, croc);
+    } else if (result.fled) {
+      this.alertNearby(croc, 9.5, 0.45);
+    } else {
+      this.alertNearby(croc, 8, 0.3);
+    }
+    return true;
   }
 
   handleBite(croc, damage) {
@@ -1861,6 +2021,7 @@ export class Game {
 
   attemptDodge() {
     if (this.mode !== 'playing') return;
+    if (this.qte && this.qte.finishing <= 0 && this.qteSuccess()) return;
     const p = this.player;
     if (p.dodgeCooldown > 0 || p.dodgeT > 0) return;
 
@@ -1926,6 +2087,9 @@ export class Game {
     const prevZ = p.z;
     const sneaking = !!this.keys.sneak && p.dodgeT <= 0;
     const moveSpeed = sneaking ? NIGHT.sneakSpeed : 4.6;
+    // Приседание плавное: камера и лопата опускаются вместе с игроком
+    p.crouch += ((sneaking ? 1 : 0) - p.crouch) * (1 - Math.exp(-dt * NIGHT.crouchLerp));
+    if (Math.abs(p.crouch - (sneaking ? 1 : 0)) < 0.002) p.crouch = sneaking ? 1 : 0;
 
     if (p.dodgeT > 0) {
       p.dodgeT -= dt;
@@ -2097,15 +2261,16 @@ export class Game {
   updateCamera(realDt, time, dying = false) {
     const p = this.player;
     const cam = this.camera;
-    cam.fov = ARENA.baseFov + this.fovPunch - this.slowZoom * SLOWMO.fov;
+    const crouchK = dying ? 0 : clamp(p.crouch || 0, 0, 1);
+    cam.fov = ARENA.baseFov + this.fovPunch - this.slowZoom * SLOWMO.fov - crouchK * NIGHT.crouchFov;
     cam.updateProjectionMatrix();
 
     // Слоу-мо: камера чуть приседает, наклоняется и подъезжает вперёд, как в кино
     const sz = dying ? 0 : this.slowZoom;
-    let eye = EYE + Math.sin(p.bobPhase * 2) * 0.032 * p.speedFactor - sz * 0.05;
-    let roll = Math.cos(p.bobPhase) * 0.006 * p.speedFactor + sz * 0.05 * Math.sin(time * 2.4);
+    let eye = EYE - crouchK * NIGHT.crouchEye + Math.sin(p.bobPhase * 2) * 0.032 * p.speedFactor - sz * 0.05;
+    let roll = Math.cos(p.bobPhase) * 0.006 * p.speedFactor + sz * 0.05 * Math.sin(time * 2.4) + crouchK * 0.035;
     let yaw = p.yaw;
-    let pitch = p.pitch + sz * 0.022;
+    let pitch = p.pitch + sz * 0.022 + crouchK * 0.03;
 
     if (dying) {
       const k = easeInOut(clamp(this.deathT / 0.85, 0, 1));
@@ -2224,11 +2389,11 @@ export class Game {
     // Контекстная подпись мобильной кнопки ПКМ
     const btnSand = this.dom.btnSand;
     if (btnSand) {
-      let label = 'КОПАТЬ';
-      if (throwReady) label = poopReady ? 'БРОСИТЬ 💩' : 'БРОСИТЬ';
-      else if (scooping) label = 'ЧЕРПАЮ';
-      else if (pile) label = 'ЧЕРПНУТЬ';
-      else if (poopLoaded) label = 'ПАХНЕТ';
+      let label = '⛱️';
+      if (throwReady) label = poopReady ? '💩' : '🎯';
+      else if (scooping) label = '…';
+      else if (pile) label = '🥄';
+      else if (poopLoaded) label = '💩';
       if (btnSand.dataset.label !== label) {
         btnSand.dataset.label = label;
         btnSand.textContent = label;
@@ -2379,7 +2544,7 @@ export class Game {
     };
 
     set('shift', this.shift, (v) => {
-      d.hudShift.textContent = `СМЕНА ${String(v).padStart(2, '0')}`;
+      d.hudShift.textContent = `РОЛИК ${String(v).padStart(2, '0')}`;
       d.hudShiftName.textContent = SHIFT_NAMES[(v - 1) % SHIFT_NAMES.length];
     });
     set('score', this.score, (v) => {
@@ -2452,14 +2617,17 @@ export class Game {
     });
 
     const sneaking = !!this.keys.sneak;
-    const stealthWord = sneaking ? 'ТИХО' : this.noiseT > 0 ? 'ШУМНО!' : 'ГРОМКО';
-    const stealthKey = this.night && this.mode === 'playing' ? `${stealthWord}|${sneaking ? 1 : 0}` : '';
+    const noise = this.noiseT > 0;
+    const stealthWord = sneaking ? '🤫 ТИХО: ×2' : noise ? '🔊 ШУМНО!' : this.night ? '🚶 ГРОМКО' : '';
+    const showStealth = this.mode === 'playing' && (this.night || sneaking || noise);
+    const stealthKey = showStealth ? `${stealthWord}|${sneaking ? 1 : 0}|${this.night ? 1 : 0}` : '';
     set('stealth', stealthKey, (v) => {
       d.stealthHud.classList.toggle('hidden', !v);
       if (!v) return;
       d.stealthText.textContent = stealthWord;
-      d.stealthHud.classList.toggle('is-sneak', v.endsWith('|1'));
-      d.stealthHud.classList.toggle('is-noise', v.startsWith('ШУМНО'));
+      d.stealthHud.classList.toggle('is-sneak', sneaking);
+      d.stealthHud.classList.toggle('is-noise', !sneaking && noise);
+      d.stealthHud.classList.toggle('is-night', this.night && !sneaking && !noise);
     });
 
     d.lockHint.classList.toggle('hidden', this.mode !== 'playing' || this.isLocked());
@@ -2557,17 +2725,17 @@ export class Game {
       return [
         {
           shot: 'intro1',
-          kicker: 'КРОКОПАРК «ЗУБАСТИК» · 06:40',
-          chapter: 'СМЕНА 01',
-          title: 'ТЫ ВЫШЕЛ НА РАБОТУ',
-          text: 'Лопата в руках, камера включена. Крокодилы уже недовольны.',
+          kicker: '06:40 · LIVE',
+          chapter: 'РОЛИК 01',
+          title: 'ЗАЛЕЗ В ВОЛЬЕР',
+          text: 'Камера включена. Чат уже смотрит.',
         },
         {
           shot: 'intro2',
-          kicker: 'ПРАВИЛО ЭФИРА',
-          chapter: 'БЕЙ ПЕРВЫМ',
+          kicker: 'ПРАВИЛА ХАЙПА',
+          chapter: 'ЭКШЕН!',
           title: 'СНИМАЙ ВСЁ',
-          text: 'ЛКМ бонк. ПКМ песок и кучки. Пробел рывок. Алгоритм любит экшен.',
+          text: '⛏️ ЛКМ · ⛱️ ПКМ · ⚡ ПРОБЕЛ · 🤫 SHIFT',
         },
       ];
     }
@@ -2575,21 +2743,21 @@ export class Game {
       return [
         {
           shot: 'boss1',
-          kicker: 'СТАРШИЙ ПО ВОЛЬЕРУ',
-          chapter: 'СМЕНА 03',
+          kicker: 'ТОП-КРОКОДИЛ',
+          chapter: 'РОЛИК 03',
           title: 'ГЕНА ГЕННАДЬЕВИЧ',
-          text: 'Семь хитов. Не спит. В замахе открывает пасть: бей туда песком или критом.',
+          text: 'Толстая шкура. Открывает пасть: туда ⛱️ или ⛏️.',
         },
       ];
     }
-    // Ночная смена
+    // Ночной стрим
     return [
       {
         shot: 'night1',
-        kicker: '23:40 · СВЕТ ВЫКЛЮЧИЛИ',
-        chapter: 'НОЧНАЯ СМЕНА',
-        title: 'КРОКОДИЛЫ СПЯТ. ТЫ, НЕТ',
-        text: 'Shift красться. Спящего бей первым: тихий двойной бонк. Шум будит соседей.',
+        kicker: '23:40 · LIVE',
+        chapter: 'НОЧНОЙ СТРИМ',
+        title: 'ОНИ СПЯТ. ТЫ НЕТ',
+        text: '🤫 SHIFT присесть · 😴 спящего бей первым · 🔊 шум будит',
       },
     ];
   }
@@ -2637,6 +2805,7 @@ export class Game {
     this.slowmoT = 0;
     this.slowmoCd = 0;
     this.slowZoom = 0;
+    this.clearQte();
     this.viewmodel.setVisible(false);
     this.setHudVisible(false);
     this.dom.crocLabels.classList.add('hidden');
@@ -2657,9 +2826,8 @@ export class Game {
     if (!c) return;
     const s = c.slides[c.index];
     const d = this.dom;
-    d.csKicker.textContent = s.kicker || 'АРХИВ КРОКОПАРКА';
-    d.csNum.textContent = String(c.index + 1).padStart(2, '0');
-    d.csChapter.textContent = s.chapter || '';
+    d.csChapter.textContent = s.chapter || `РОЛИК ${String(c.n).padStart(2, '0')}`;
+    d.csKicker.textContent = s.kicker || 'LIVE';
     d.csTitle.textContent = s.title;
     d.csText.textContent = s.text;
     d.csDots.replaceChildren();
@@ -2668,7 +2836,7 @@ export class Game {
       dot.className = i === c.index ? 'is-on' : i < c.index ? 'is-done' : '';
       d.csDots.appendChild(dot);
     }
-    d.csNext.innerHTML = `${c.index === c.slides.length - 1 ? 'ПОШЛИ!' : 'ДАЛЬШЕ'} <span class="btn__key">Enter</span>`;
+    d.csNext.innerHTML = `${c.index === c.slides.length - 1 ? 'ПОШЛИ! ▶' : 'ДАЛЬШЕ ▶'} <span class="btn__key">Enter</span>`;
     d.screenCutscene.classList.remove('is-entering');
     void d.screenCutscene.offsetWidth;
     d.screenCutscene.classList.add('is-entering');
@@ -2819,6 +2987,8 @@ export class Game {
       }
     }
     this.slowZoom += ((slowActive ? 1 : 0) - this.slowZoom) * (1 - Math.exp(-realDt * 14));
+    if (this.counterT > 0) this.counterT = Math.max(0, this.counterT - realDt);
+    this.updateQte(realDt);
 
     let simDt = realDt * (slowActive ? SLOWMO.scale : 1);
     if (this.hitStop > 0) {
@@ -2866,6 +3036,8 @@ export class Game {
       sandLoad: this.player.sandLoaded ? 1 : this.player.digT >= 0 ? this.player.digProgress : this.player.poopDigT >= 0 ? this.player.poopProgress : 0,
       lowHealth: this.player.hp <= 30 && this.player.hp > 0 ? 1 : 0,
       sneaking: this.keys.sneak ? 1 : 0,
+      crouch: this.player.crouch || 0,
+      counter: this.counterT > 0 ? 1 : 0,
     });
 
     this.camera.updateMatrixWorld(true);
