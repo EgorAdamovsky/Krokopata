@@ -100,16 +100,16 @@ export function createViewmodel(camera) {
   step.position.set(0, 0.89, 0);
   shovel.add(step);
 
-  // Штык классической штыковой лопаты: широкие плечи, туповатый округлый носок
+  // Обычная штыковая лопата: узкое длинное лезвие, закруглённый носок
   const bladeShape = new THREE.Shape();
-  bladeShape.moveTo(-0.2, 0);
-  bladeShape.lineTo(0.2, 0);
-  bladeShape.quadraticCurveTo(0.24, 0.08, 0.25, 0.22);
-  bladeShape.quadraticCurveTo(0.255, 0.44, 0.17, 0.57);
-  bladeShape.quadraticCurveTo(0.09, 0.665, 0, 0.71);
-  bladeShape.quadraticCurveTo(-0.09, 0.665, -0.17, 0.57);
-  bladeShape.quadraticCurveTo(-0.255, 0.44, -0.25, 0.22);
-  bladeShape.quadraticCurveTo(-0.24, 0.08, -0.2, 0);
+  bladeShape.moveTo(-0.11, 0);
+  bladeShape.lineTo(0.11, 0);
+  bladeShape.quadraticCurveTo(0.13, 0.06, 0.14, 0.18);
+  bladeShape.quadraticCurveTo(0.145, 0.42, 0.09, 0.58);
+  bladeShape.quadraticCurveTo(0.05, 0.7, 0, 0.76);
+  bladeShape.quadraticCurveTo(-0.05, 0.7, -0.09, 0.58);
+  bladeShape.quadraticCurveTo(-0.145, 0.42, -0.14, 0.18);
+  bladeShape.quadraticCurveTo(-0.13, 0.06, -0.11, 0);
   const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, {
     depth: 0.026,
     bevelEnabled: true,
@@ -431,29 +431,29 @@ export function createViewmodel(camera) {
         const t = swingT;
         if (t < 0.11) {
           const k = easeInOut(t / 0.11);
-          rz += -0.72 * k;
-          rx += -0.22 * k;
-          ry += 0.28 * k;
-          px += 0.12 * k;
-          py += 0.12 * k;
-          pz += 0.04 * k;
+          rz += -0.78 * k;
+          rx += -0.26 * k;
+          ry += 0.32 * k;
+          px += 0.14 * k;
+          py += 0.14 * k;
+          pz += 0.05 * k;
         } else if (t < 0.255) {
           const k = easeInOut((t - 0.11) / 0.145);
-          rz += lerp(-0.72, 1.18, k);
-          rx += lerp(-0.22, 0.5, k);
-          ry += lerp(0.28, -0.2, k);
-          px += lerp(0.12, -0.72, k);
-          py += lerp(0.12, -0.3, k);
-          pz += lerp(0.04, -0.26, k);
+          rz += lerp(-0.78, 1.28, k);
+          rx += lerp(-0.26, 0.58, k);
+          ry += lerp(0.32, -0.24, k);
+          px += lerp(0.14, -0.82, k);
+          py += lerp(0.14, -0.34, k);
+          pz += lerp(0.05, -0.3, k);
           smearK = clamp((t - 0.11) / 0.145, 0, 1);
         } else {
           const k = easeInOut(clamp((t - 0.255) / (SHOVEL.duration - 0.255), 0, 1));
-          rz += lerp(1.18, -0.07, k);
-          rx += lerp(0.5, 0, k);
-          ry += lerp(-0.2, 0, k);
-          px += lerp(-0.72, 0.03, k);
-          py += lerp(-0.3, 0.02, k);
-          pz += lerp(-0.26, 0, k);
+          rz += lerp(1.28, -0.08, k);
+          rx += lerp(0.58, 0, k);
+          ry += lerp(-0.24, 0, k);
+          px += lerp(-0.82, 0.03, k);
+          py += lerp(-0.34, 0.02, k);
+          pz += lerp(-0.3, 0, k);
           if (k > 0.55) {
             const back = Math.sin(((k - 0.55) / 0.45) * Math.PI);
             rz += -0.035 * back;
@@ -493,24 +493,24 @@ export function createViewmodel(camera) {
         const d = digAnimT / SAND.digTime;
         if (d < 0.28) {
           const k = easeInOut(d / 0.28);
-          py += 0.14 * k;
-          rx -= 0.24 * k;
-          rz += 0.1 * k;
-          px += 0.05 * k;
+          py += 0.18 * k;
+          rx -= 0.3 * k;
+          rz += 0.14 * k;
+          px += 0.07 * k;
         } else if (d < 0.68) {
           const k = easeInOut((d - 0.28) / 0.4);
-          py += lerp(0.14, -0.26, k);
-          pz += lerp(0, -0.2, k);
-          rx += lerp(-0.24, 0.46, k);
-          rz += lerp(0.1, -0.14, k);
-          px += lerp(0.05, -0.12, k);
+          py += lerp(0.18, -0.34, k);
+          pz += lerp(0, -0.26, k);
+          rx += lerp(-0.3, 0.58, k);
+          rz += lerp(0.14, -0.2, k);
+          px += lerp(0.07, -0.16, k);
         } else {
           const k = easeInOut((d - 0.68) / 0.32);
-          py += lerp(-0.26, 0, k);
-          pz += lerp(-0.2, 0, k);
-          rx += lerp(0.46, 0, k);
-          rz += lerp(-0.14, 0, k);
-          px += lerp(-0.12, 0, k);
+          py += lerp(-0.34, 0, k);
+          pz += lerp(-0.26, 0, k);
+          rx += lerp(0.58, 0, k);
+          rz += lerp(-0.2, 0, k);
+          px += lerp(-0.16, 0, k);
         }
       }
 

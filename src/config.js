@@ -93,19 +93,19 @@ export const DODGE = {
 
 // Ночной стелс: Shift — красться. Тихий бонк спящего — двойной урон и мало шума.
 export const NIGHT = {
-  sneakSpeed: 2.15,
-  wakeSneak: 1.95,
-  wakeNormal: 5.4,
-  behindFactor: 0.62,
-  stirTime: 0.55,
-  noiseStep: 2.9,
-  noiseSwing: 1.5,
-  noiseBonk: 6.8,
-  noiseSneakBonk: 2.1,
-  noiseDodge: 2.4,
-  noiseDive: 6.5,
-  noiseSand: 1.4,
-  sneakScore: 260,
+  sneakSpeed: 1.9,
+  wakeSneak: 1.5,
+  wakeNormal: 6.2,
+  behindFactor: 0.5,
+  stirTime: 0.7,
+  noiseStep: 3.4,
+  noiseSwing: 2.0,
+  noiseBonk: 8.0,
+  noiseSneakBonk: 1.6,
+  noiseDodge: 3.0,
+  noiseDive: 7.5,
+  noiseSand: 1.8,
+  sneakScore: 320,
 };
 
 // Кучки, которые крокодилы оставляют на песке. Лопатой поддеваются, а потом можно сделать говно-бонк.
@@ -113,13 +113,14 @@ export const POOP = {
   range: 3.5,
   yawTol: 0.42,
   pitchTol: 0.62,
-  scoopScore: 120,
-  hitScore: 180,
-  hitDamage: 1,
-  stun: 0.95,
+  scoopScore: 180,
+  hitScore: 260,
+  hitDamage: 2,
+  stun: 1.4,
+  throwScore: 600,
   countBase: 2,
   maxPiles: 5,
-  spawnEvery: 11,
+  spawnEvery: 9,
 };
 
 // Замедление в момент броска крокодила.

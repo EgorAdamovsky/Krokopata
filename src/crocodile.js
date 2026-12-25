@@ -891,6 +891,11 @@ export class Crocodile {
     let rotX = 0;
     let rotY = 0;
     let rotZ = 0;
+    // Изгиб корпуса при ходьбе — крокодил идёт, переваливаясь
+    if (!isSwim && !isDive) {
+      rotY += Math.sin(this.walkPhase) * 0.09 * this.walkInt;
+      rotZ += Math.sin(this.walkPhase * 2) * 0.05 * this.walkInt;
+    }
     let sclX = 1 + sq * 0.13;
     let sclY = 1 - sq * 0.17 + breathe;
     let sclZ = 1 + sq * 0.11;
@@ -980,7 +985,7 @@ export class Crocodile {
         leg.group.rotation.z = leg.side * 0.32;
         leg.group.position.y = leg.baseY;
       } else {
-        const stride = state === 'flee' ? 0.72 : state === 'lunge' ? 0.3 : 0.5;
+        const stride = state === 'flee' ? 0.85 : state === 'lunge' ? 0.4 : 0.65;
         leg.group.rotation.x = Math.sin(this.walkPhase + leg.phase) * stride * this.walkInt - (state === 'windup' ? 0.2 * rear : 0);
         leg.group.rotation.z = 0;
         leg.group.position.y = leg.baseY + Math.max(0, Math.cos(this.walkPhase + leg.phase)) * 0.055 * this.walkInt;
@@ -988,7 +993,7 @@ export class Crocodile {
     }
 
     // Хвост
-    const tailSway = isSwim ? 0.36 : state === 'lunge' ? 0.3 : state === 'windup' ? 0.12 : state === 'stunned' ? 0.06 : 0.09 + 0.16 * this.walkInt;
+    const tailSway = isSwim ? 0.42 : state === 'lunge' ? 0.35 : state === 'windup' ? 0.12 : state === 'stunned' ? 0.06 : 0.14 + 0.22 * this.walkInt;
     const tailFreq = isSwim ? 4.2 : isDive ? 0 : 2.2;
     for (let i = 0; i < this.tail.length; i++) {
       const seg = this.tail[i];

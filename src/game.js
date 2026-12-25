@@ -1253,16 +1253,22 @@ export class Game {
   throwSand() {
     if (this.mode !== 'playing') return;
     const p = this.player;
-    if (p.sandCooldown > 0 || !p.sandLoaded) return;
+    if (p.sandCooldown > 0) return;
+    const isPoop = this.pooped && !p.sandLoaded;
+    if (!p.sandLoaded && !isPoop) return;
 
     p.sandCooldown = SAND.cooldown;
     p.sandLoaded = false;
     p.sandNeedRelease = false;
     p.digT = -1;
     p.digProgress = 0;
+    if (isPoop) {
+      this.pooped = false;
+      this.viewmodel.setPoopLoaded(false);
+    }
     this.viewmodel.startSand();
-    this.sound.play('sandThrow', { vol: 0.85, minGap: 0 });
-    if (this.night) this.emitNoise(p.x, p.z, SAND.throwNoise);
+    this.sound.play('sandThrow', { vol: 0.85, minGap: 0, rate: isPoop ? 0.62 : 1 });
+    if (this.night) this.emitNoise(p.x, p.z, isPoop ? NIGHT.noiseBonk : SAND.throwNoise);
 
     const cp = Math.cos(p.pitch);
     const sp = Math.sin(p.pitch);
@@ -1302,7 +1308,7 @@ export class Game {
     }
 
     this.fx.sandStream(origin, end, SAND.travel, 46);
-    this.projectiles.push({ t: SAND.travel, croc, point: end.clone(), aimedAtMouth });
+    this.projectiles.push({ t: SAND.travel, croc, point: end.clone(), aimedAtMouth, poop: isPoop });
     this.fovPunch += 1.2;
   }
 
@@ -1324,41 +1330,50 @@ export class Game {
       }
 
       if (c.isMouthOpen()) {
-        this.resolveSandInMouth(c);
+        this.resolveSandInMouth(c, !!pr.poop);
       } else {
-        this.resolveSandMiss(c);
+        this.resolveSandMiss(c, !!pr.poop);
       }
     }
     this.projectiles = remaining;
   }
 
-  resolveSandInMouth(c) {
+  resolveSandInMouth(c, isPoop = false) {
     const mouth = c.getMouthWorld(new THREE.Vector3());
     c.sandInMouth();
     this.hideTutorial();
 
     const mult = this.registerCombo();
-    const pts = SAND.score * mult;
+    const baseScore = isPoop ? POOP.throwScore : SAND.score;
+    const pts = baseScore * mult;
     this.score += pts;
     this.stats.sandHits += 1;
+    if (isPoop) this.stats.poops += 1;
     this.punchScore();
 
-    this.fx.sandBurst(mouth, { count: 30, power: 4.4 });
-    this.fx.ring(mouth, 0xffd166, 1.35, 0.28);
+    if (isPoop) {
+      this.fx.poopBurst(mouth, this.camera.position);
+      this.fx.stinkPuff(mouth, 14);
+      this.fx.ring(mouth, 0x8a6b2f, 1.6, 0.32);
+    } else {
+      this.fx.sandBurst(mouth, { count: 30, power: 4.4 });
+      this.fx.ring(mouth, 0xffd166, 1.35, 0.28);
+    }
 
     let sub = `+${formatScore(pts)}${mult > 1 ? `  ×${mult}` : ''}`;
-    if (c.isBoss) sub += '  БОСС ПОВЕРЖЕН ПЕСКОМ!';
-    this.popup(mouth, pick(SAND_WORDS), 'sand', sub);
+    if (isPoop) sub += '  ГОВНО В ПАСТЬ!';
+    if (c.isBoss) sub += '  БОСС ПОВЕРЖЕН!';
+    this.popup(mouth, isPoop ? pick(POOP_WORDS) : pick(SAND_WORDS), isPoop ? 'poop' : 'sand', sub);
 
-    this.sound.play('sandHit', { vol: 1.0, minGap: 0 });
-    this.trauma = Math.min(1, this.trauma + 0.3);
-    this.fovPunch += 3.2;
-    this.hitStop = Math.max(this.hitStop, 0.06);
+    this.sound.play(isPoop ? 'sandHit' : 'sandHit', { vol: 1.0, minGap: 0, rate: isPoop ? 0.7 : 1 });
+    this.trauma = Math.min(1, this.trauma + (isPoop ? 0.42 : 0.3));
+    this.fovPunch += isPoop ? 4.4 : 3.2;
+    this.hitStop = Math.max(this.hitStop, isPoop ? 0.09 : 0.06);
     if (this.night) this.emitNoise(c.x, c.z, NIGHT.noiseDive * 0.75, c);
     else this.alertNearby(c, 8, 0.3);
   }
 
-  resolveSandMiss(c) {
+  resolveSandMiss(c, isPoop = false) {
     const face = c.getFaceWorld(new THREE.Vector3());
     let dirX = c.x - this.player.x;
     let dirZ = c.z - this.player.z;
@@ -1367,11 +1382,17 @@ export class Game {
     dirZ /= dl;
     const stunned = c.sandFace(dirX, dirZ);
 
-    this.fx.sandBurst(face, { count: 16, power: 3.1 });
-    this.fx.ring(face, 0xffffff, 0.75, 0.18);
-    this.popup(face, pick(MISS_WORDS), 'miss', stunned ? 'нужна открытая пасть' : '');
-    this.trauma = Math.min(1, this.trauma + 0.07);
-    this.sound.play('sandThrow', { vol: 0.55, rate: 1.25, minGap: 0 });
+    if (isPoop) {
+      this.fx.poopBurst(face, this.camera.position);
+      this.fx.ring(face, 0x8a6b2f, 1.0, 0.22);
+      this.popup(face, pick(POOP_WORDS), 'poop', 'ГОВНО МИМО!');
+    } else {
+      this.fx.sandBurst(face, { count: 16, power: 3.1 });
+      this.fx.ring(face, 0xffffff, 0.75, 0.18);
+      this.popup(face, pick(MISS_WORDS), 'miss', stunned ? 'нужна открытая пасть' : '');
+    }
+    this.trauma = Math.min(1, this.trauma + (isPoop ? 0.12 : 0.07));
+    this.sound.play('sandThrow', { vol: 0.55, rate: isPoop ? 0.9 : 1.25, minGap: 0 });
     if (this.night) this.emitNoise(c.x, c.z, 2.4, c);
   }
 
@@ -2012,14 +2033,14 @@ export class Game {
           kicker: 'КРОКОПАРК «ЗУБАСТИК» · 06:40',
           chapter: 'СМЕНА 01 · ПЕРВЫЙ ДЕНЬ',
           title: 'ТЫ ВЫШЕЛ НА РАБОТУ',
-          text: 'В должностной инструкции написано: «убирать вольер, не спорить с крокодилами». В графе «опыт» — прочерк. В руках — лопата.',
+          text: 'В должностной инструкции написано: «убирать вольер, не спорить с крокодилами». В графе «опыт» — прочерк. В руках — лопата. Начали!',
         },
         {
           shot: 'intro2',
           kicker: 'ПЛАН НА ДЕНЬ',
           chapter: 'ПУНКТ 1 · ПРЕМИЯ',
           title: 'ДИРЕКТОР ОБЕЩАЛ ПРЕМИЮ',
-          text: '«Подчистишь за ребятами — выпишу триста рублей и банку майонеза». Ребята — это крокодилы. Майонез — это мотивация.',
+          text: '«Подчистишь за ребятами — выпишу триста рублей и банку майонеза». Ребята — крокодилы. Майонез — мотивация.'
         },
         {
           shot: 'intro3',
@@ -2204,9 +2225,13 @@ export class Game {
     if (!c) return;
     c.t += dt;
     const slide = c.slides[c.index];
-    const k = easeInOut(clamp(c.t / 6.5, 0, 1));
+    const k = easeInOut(clamp(c.t / 7.0, 0, 1));
     this.cutsceneShot(slide.shot, k);
     this.camera.position.lerpVectors(_csFrom, _csTo, k);
+    // Лёгкий облёт камеры вокруг цели — катсцена выглядит как кино, а не как слайд
+    const orbit = 0.18 * Math.sin(c.t * 0.55);
+    this.camera.position.x += Math.cos(c.t * 0.55) * orbit * 0.4;
+    this.camera.position.z += Math.sin(c.t * 0.55) * orbit * 0.4;
     this.camera.position.y += Math.sin(time * 0.5) * 0.035;
     _csLookFrom.lerp(_csLookTo, k);
     this.camera.lookAt(_csLookFrom);
