@@ -209,6 +209,8 @@
             <strong id="resTotal">0</strong>
           </div>
 
+          <button id="btnWatchRes" class="btn btn--video hidden" type="button">📹 ВИДЕО ДЛЯ TIKTOK</button>
+
           <div class="btn-row btn-row--center">
             <button id="btnNext" class="btn btn--primary btn--wide" type="button">СЛЕДУЮЩИЙ РОЛИК ▶ <span class="btn__key">Enter</span></button>
             <button id="btnMenu" class="btn btn--ghost" type="button">🏠 МЕНЮ</button>
@@ -255,9 +257,27 @@
             <div class="stat-tile"><span class="stat-tile__label">🔥 Комбо</span><span id="goCombo" class="stat-tile__value">×1</span></div>
           </div>
 
+          <button id="btnWatchGo" class="btn btn--video hidden" type="button">📹 ВИДЕО ДЛЯ TIKTOK</button>
+
           <div class="btn-row btn-row--center">
             <button id="btnRetry" class="btn btn--primary btn--wide" type="button">ЕЩЁ ДУБЛЬ ▶ <span class="btn__key">Enter</span></button>
             <button id="btnGoMenu" class="btn btn--ghost" type="button">🏠 МЕНЮ</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- CLIP: видео для TikTok, снятое другом-оператором -->
+      <section id="screenClip" class="screen screen--modal hidden">
+        <div class="modal modal--clip modal--tt">
+          <div class="modal__kicker"><span class="tt-live-dot"></span>@krokopata_live · эфир</div>
+          <h2 class="modal__title">ТВОЙ РОЛИК</h2>
+          <div class="clip-player">
+            <video id="clipVideo" controls playsinline preload="auto"></video>
+          </div>
+          <div id="clipMeta" class="clip-meta">Собираем ролик...</div>
+          <div class="btn-row btn-row--center clip-actions">
+            <a id="btnClipDownload" class="btn btn--primary btn--wide hidden" download="krokopata-rolik.webm" href="#">⬇ СКАЧАТЬ ДЛЯ TIKTOK</a>
+            <button id="btnClipClose" class="btn btn--ghost" type="button">← НАЗАД</button>
           </div>
         </div>
       </section>

@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { ARENA, clamp } from './config.js';
 import { buildWorld } from './world.js';
 import { createViewmodel } from './viewmodel.js';
+import { createFriend, createAvatar } from './friend.js';
+import { ClipRecorder } from './clip.js';
 import { FX } from './fx.js';
 import { AudioManager } from './audio.js';
 import { Game } from './game.js';
@@ -42,7 +44,11 @@ async function boot() {
   const fx = new FX(scene, camera, document.getElementById('popups'));
   const viewmodel = createViewmodel(camera);
   const sound = new AudioManager();
-  const game = new Game({ scene, camera, renderer, world, fx, viewmodel, sound });
+  // Друг-оператор снимает игрока со стороны, а модель игрока нужна только в его кадре
+  const friend = createFriend(scene);
+  const avatar = createAvatar(scene);
+  const recorder = new ClipRecorder({ renderer, scene, camera, friend, avatar, viewmodel });
+  const game = new Game({ scene, camera, renderer, world, fx, viewmodel, sound, friend, avatar, recorder });
 
   window.addEventListener('resize', () => {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
@@ -58,11 +64,16 @@ async function boot() {
   window.__krokopata = {
     game,
     // Прокрутить симуляцию вручную (например, в фоновой вкладке, где requestAnimationFrame спит)
+    recorder,
+    friend,
+    avatar,
     advance(frames = 1, dt = 1 / 60) {
       for (let i = 0; i < frames; i++) {
         elapsed += dt;
         game.frame(dt, elapsed);
       }
+      // Кадр ролика рисуется до основного вида, иначе в записи оказался бы вид от первого лица
+      recorder.capture(dt);
       renderer.render(scene, camera);
       return { elapsed: +elapsed.toFixed(2), mode: game.mode };
     },
@@ -141,6 +152,7 @@ async function boot() {
     last = now;
     elapsed += dt;
     game.frame(dt, elapsed);
+    recorder.capture(dt);
     renderer.render(scene, camera);
   }
 

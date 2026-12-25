@@ -1,0 +1,629 @@
+import { clamp, formatScore } from './config.js';
+
+// Запись ролика для TikTok: друг-оператор снимает игрока со стороны, кадр
+// обрезается под вертикаль 9:16, поверх дорисовывается интерфейс эфира,
+// а на выходе получается готовый видеофайл со звуком (простой бит).
+const MIME_CANDIDATES = [
+  'video/webm;codecs=vp9,opus',
+  'video/webm;codecs=vp8,opus',
+  'video/webm;codecs=vp9',
+  'video/webm;codecs=vp8',
+  'video/webm',
+  'video/mp4',
+];
+
+function pickMime() {
+  if (typeof MediaRecorder === 'undefined') return '';
+  if (typeof MediaRecorder.isTypeSupported !== 'function') return '';
+  for (const m of MIME_CANDIDATES) {
+    try {
+      if (MediaRecorder.isTypeSupported(m)) return m;
+    } catch {
+      /* проверяем следующий */
+    }
+  }
+  return '';
+}
+
+function compact(n) {
+  const v = Math.max(0, Math.round(n || 0));
+  if (v >= 1000000) return `${(v / 1000000).toFixed(1).replace('.', ',')}M`;
+  if (v >= 10000) return `${(v / 1000).toFixed(0)}K`;
+  return formatScore(v);
+}
+
+function fitText(ctx, text, maxW) {
+  let s = String(text || '');
+  if (ctx.measureText(s).width <= maxW) return s;
+  while (s.length > 1 && ctx.measureText(`${s}...`).width > maxW) s = s.slice(0, -1);
+  return `${s}...`;
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}
+
+export class ClipRecorder {
+  constructor({ renderer, scene, camera, friend, avatar, viewmodel }) {
+    this.renderer = renderer;
+    this.scene = scene;
+    this.camera = camera;
+    this.friend = friend;
+    this.avatar = avatar;
+    this.viewmodel = viewmodel;
+
+    this.supported =
+      typeof MediaRecorder !== 'undefined' &&
+      typeof HTMLCanvasElement !== 'undefined' &&
+      typeof HTMLCanvasElement.prototype.captureStream === 'function';
+    this.mime = pickMime();
+    if (!this.mime) this.supported = false;
+
+    this.w = 540;
+    this.h = 960;
+    this.canvas = document.createElement('canvas');
+    this.canvas.width = this.w;
+    this.canvas.height = this.h;
+    this.ctx = this.canvas.getContext('2d');
+
+    this.recording = false;
+    this.meta = null;
+    this.clip = null;
+    this.chunks = [];
+    this.startedAt = 0;
+    this.duration = 0;
+    this.mediaRecorder = null;
+    this.stream = null;
+    this.audio = null;
+    this._beatAt = 0;
+    this._beatIndex = 0;
+    this._stopPromise = null;
+
+    // Игра подменяет это, чтобы отдать цифры и чат для оверлея
+    this.getUI = null;
+  }
+
+  /** Старт записи ролика. Возвращает true, если запись пошла. */
+  start(meta = {}) {
+    if (!this.supported) return false;
+    if (this.recording) this.cancel();
+    this._revoke();
+    const small = typeof window !== 'undefined' && window.innerWidth < 700;
+    this.w = small ? 360 : 540;
+    this.h = small ? 640 : 960;
+    this.canvas.width = this.w;
+    this.canvas.height = this.h;
+    this.meta = { ...meta };
+    this.chunks = [];
+    this.clip = null;
+    this.startedAt = performance.now();
+    this.duration = 0;
+
+    try {
+      this.stream = this.canvas.captureStream(30);
+    } catch {
+      this.stream = null;
+    }
+    if (!this.stream) return false;
+
+    this._startAudio();
+
+    const options = { mimeType: this.mime, videoBitsPerSecond: 2500000 };
+    if (this.audio) options.audioBitsPerSecond = 128000;
+    try {
+      this.mediaRecorder = new MediaRecorder(this.stream, options);
+    } catch {
+      try {
+        this.mediaRecorder = new MediaRecorder(this.stream);
+      } catch {
+        this._teardown();
+        return false;
+      }
+    }
+
+    const rec = this.mediaRecorder;
+    rec.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) this.chunks.push(e.data);
+    };
+    rec.onstop = () => this._finish(this.mime);
+    rec.onerror = () => {
+      this.recording = false;
+      this._teardown();
+      if (this._stopPromise) {
+        this._stopPromise(null);
+        this._stopPromise = null;
+      }
+    };
+
+    this.recording = true;
+    this._beatAt = 0;
+    this._beatIndex = 0;
+    try {
+      rec.start(250);
+    } catch {
+      this.recording = false;
+      this._teardown();
+      return false;
+    }
+    return true;
+  }
+
+  /** Остановить запись и получить готовый ролик: { url, blob, mime, duration, size, w, h }. */
+  stop() {
+    if (!this.recording || !this.mediaRecorder) {
+      return Promise.resolve(null);
+    }
+    this.recording = false;
+    this.duration = (performance.now() - this.startedAt) / 1000;
+    const rec = this.mediaRecorder;
+    const p = new Promise((resolve) => {
+      this._stopPromise = resolve;
+      // Страховка: если onstop почему-то не придёт, не держим экран в ожидании
+      setTimeout(() => {
+        if (this._stopPromise === resolve) {
+          this._stopPromise = null;
+          this._teardown();
+          resolve(null);
+        }
+      }, 2500);
+    });
+    try {
+      rec.stop();
+    } catch {
+      this._finish(null);
+    }
+    this.mediaRecorder = null;
+    return p;
+  }
+
+  /** Сбросить запись без сохранения (выход в меню, новая игра). */
+  cancel() {
+    if (this.recording && this.mediaRecorder) {
+      try {
+        this.mediaRecorder.onstop = null;
+        this.mediaRecorder.stop();
+      } catch {
+        /* уже остановлен */
+      }
+    }
+    if (this._stopPromise) {
+      this._stopPromise(null);
+      this._stopPromise = null;
+    }
+    this.recording = false;
+    this.mediaRecorder = null;
+    this._teardown();
+  }
+
+  /** Убрать готовый ролик и освободить ссылку. */
+  clear() {
+    this._revoke();
+    this.clip = null;
+  }
+
+  _revoke() {
+    if (this.clip && this.clip.url) {
+      try {
+        URL.revokeObjectURL(this.clip.url);
+      } catch {
+        /* нечего освобождать */
+      }
+    }
+  }
+
+  _finish(mime) {
+    this.recording = false;
+    const resolve = this._stopPromise;
+    this._stopPromise = null;
+    this._teardown();
+
+    if (!mime || !this.chunks.length) {
+      if (resolve) resolve(null);
+      return;
+    }
+    const type = mime.split(';')[0] || 'video/webm';
+    const blob = new Blob(this.chunks, { type });
+    this.chunks = [];
+    const duration = this.duration || Math.max(0, (performance.now() - this.startedAt) / 1000);
+    let url = '';
+    try {
+      url = URL.createObjectURL(blob);
+    } catch {
+      url = '';
+    }
+    const clip = {
+      url,
+      blob,
+      mime: type,
+      ext: type.includes('mp4') ? 'mp4' : 'webm',
+      duration,
+      size: blob.size,
+      w: this.w,
+      h: this.h,
+      meta: this.meta ? { ...this.meta } : {},
+    };
+    // Старый ролик больше не нужен
+    this._revoke();
+    this.clip = clip;
+    if (resolve) resolve(clip);
+  }
+
+  _teardown() {
+    if (this.stream) {
+      try {
+        for (const t of this.stream.getTracks()) t.stop();
+      } catch {
+        /* поток уже закрыт */
+      }
+      this.stream = null;
+    }
+    if (this.audio) {
+      try {
+        if (this.audio.ctx.state !== 'closed') this.audio.ctx.close();
+      } catch {
+        /* контекст уже закрыт */
+      }
+      this.audio = null;
+    }
+  }
+
+  // ============================================================
+  //  ЗВУК РОЛИКА: простой бит в WebAudio, идёт только в запись
+  // ============================================================
+
+  _startAudio() {
+    this.audio = null;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      const ctx = new AC();
+      const dest = ctx.createMediaStreamDestination();
+      const master = ctx.createGain();
+      master.gain.value = 0.5;
+      master.connect(dest);
+
+      const len = Math.floor(ctx.sampleRate * 0.14);
+      const noise = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = noise.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+
+      const tracks = dest.stream.getAudioTracks();
+      if (!tracks.length) {
+        ctx.close();
+        return;
+      }
+      for (const t of tracks) this.stream.addTrack(t);
+      this.audio = { ctx, dest, master, noise };
+      if (ctx.state === 'suspended') {
+        const p = ctx.resume();
+        if (p && p.catch) p.catch(() => {});
+      }
+    } catch {
+      this.audio = null;
+    }
+  }
+
+  _scheduleBeat() {
+    const a = this.audio;
+    if (!a) return;
+    try {
+      const ctx = a.ctx;
+      const elapsed = (performance.now() - this.startedAt) / 1000;
+      const step = 60 / 124 / 2; // восьмые при 124 BPM
+      let guard = 0;
+      while (this._beatAt < elapsed + 0.28 && guard < 8) {
+        const when = ctx.currentTime + Math.max(0, this._beatAt - elapsed);
+        const i = this._beatIndex;
+        if (i % 4 === 0) this._kick(a, when);
+        if (i % 2 === 1) this._hat(a, when, 0.05);
+        else this._hat(a, when, 0.022);
+        if (i % 8 === 4) this._clap(a, when);
+        if (i % 4 === 0) this._bass(a, when, (i / 4) % 4 === 3 ? 73.42 : 55);
+        this._beatAt += step;
+        this._beatIndex += 1;
+        guard += 1;
+      }
+    } catch {
+      this.audio = null;
+    }
+  }
+
+  _kick(a, t) {
+    const ctx = a.ctx;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(150, t);
+    osc.frequency.exponentialRampToValueAtTime(44, t + 0.12);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.55, t + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+    osc.connect(g).connect(a.master);
+    osc.start(t);
+    osc.stop(t + 0.18);
+  }
+
+  _hat(a, t, vol) {
+    const ctx = a.ctx;
+    const src = ctx.createBufferSource();
+    src.buffer = a.noise;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 6500;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.045);
+    src.connect(hp).connect(g).connect(a.master);
+    src.start(t);
+    src.stop(t + 0.06);
+  }
+
+  _clap(a, t) {
+    const ctx = a.ctx;
+    const src = ctx.createBufferSource();
+    src.buffer = a.noise;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 1700;
+    bp.Q.value = 0.9;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.2, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
+    src.connect(bp).connect(g).connect(a.master);
+    src.start(t);
+    src.stop(t + 0.12);
+  }
+
+  _bass(a, t, freq) {
+    const ctx = a.ctx;
+    const osc = ctx.createOscillator();
+    const lp = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(freq, t);
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(260, t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.12, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+    osc.connect(lp).connect(g).connect(a.master);
+    osc.start(t);
+    osc.stop(t + 0.22);
+  }
+
+  // ============================================================
+  //  КАДР РОЛИКА
+  // ============================================================
+
+  /** Отрисовать кадр с камеры друга в вертикальный канвас ролика. Вызывать до основного рендера. */
+  capture(dt) {
+    if (!this.recording) return;
+    const { renderer, scene, friend, avatar, viewmodel } = this;
+    const gl = renderer.domElement;
+    if (!gl.width || !gl.height) return;
+
+    // Кадр со стороны: прячем лопату от первого лица и самого оператора, показываем игрока
+    const vmWas = viewmodel.root.visible;
+    const friendWas = friend.group.visible;
+    viewmodel.root.visible = false;
+    friend.group.visible = false;
+    avatar.group.visible = true;
+    const shadowAuto = renderer.shadowMap.autoUpdate;
+    renderer.shadowMap.autoUpdate = false;
+    // Кадр сначала рисуется в широкий канвас, а в ролик попадает его центральная
+    // вертикальная полоса. Камере нужен aspect канваса, иначе картинка сплющивается
+    // и кроп 9:16 вырезает только узкий кусок по центру.
+    const aspect = gl.width / gl.height;
+    if (Math.abs(friend.camera.aspect - aspect) > 0.0001) {
+      friend.camera.aspect = aspect;
+      friend.camera.updateProjectionMatrix();
+    }
+    friend.camera.updateMatrixWorld(true);
+    renderer.render(scene, friend.camera);
+    renderer.shadowMap.autoUpdate = shadowAuto;
+    avatar.group.visible = false;
+    friend.group.visible = friendWas;
+    viewmodel.root.visible = vmWas;
+
+    const ctx = this.ctx;
+    const w = this.w;
+    const h = this.h;
+    const sw = gl.width;
+    const sh = gl.height;
+    const target = w / h;
+    let cw = sw;
+    let ch = sh;
+    let sx = 0;
+    let sy = 0;
+    if (sw / sh > target) {
+      cw = sh * target;
+      sx = (sw - cw) / 2;
+    } else {
+      ch = sw / target;
+      sy = (sh - ch) / 2;
+    }
+    ctx.drawImage(gl, sx, sy, cw, ch, 0, 0, w, h);
+
+    this._drawOverlay(ctx, w, h);
+    this._scheduleBeat();
+  }
+
+  _drawOverlay(ctx, w, h) {
+    const ui = this.getUI ? this.getUI() : null;
+    const k = w / 540;
+    const S = (v) => v * k;
+    const family = 'Rubik, "Segoe UI", Arial, sans-serif';
+    const display = '"Russo One", Impact, Arial, sans-serif';
+
+    ctx.save();
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.62)';
+    ctx.shadowBlur = S(6);
+    ctx.shadowOffsetY = S(1.5);
+
+    // Лёгкая виньетка сверху и снизу, чтобы белый текст читался на любом фоне
+    const top = ctx.createLinearGradient(0, 0, 0, S(170));
+    top.addColorStop(0, 'rgba(0, 0, 0, 0.48)');
+    top.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = top;
+    ctx.fillRect(0, 0, w, S(170));
+    const bot = ctx.createLinearGradient(0, h - S(330), 0, h);
+    bot.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    bot.addColorStop(0.55, 'rgba(0, 0, 0, 0.42)');
+    bot.addColorStop(1, 'rgba(0, 0, 0, 0.72)');
+    ctx.fillStyle = bot;
+    ctx.fillRect(0, h - S(330), w, S(330));
+
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.62)';
+    ctx.shadowBlur = S(6);
+    ctx.shadowOffsetY = S(1.5);
+
+    // Шапка: аватар, ник, LIVE, зрители
+    const ax = S(44);
+    const ay = S(54);
+    const ar = S(23);
+    const grad = ctx.createLinearGradient(ax - ar, ay - ar, ax + ar, ay + ar);
+    grad.addColorStop(0, '#ff0050');
+    grad.addColorStop(0.55, '#ff8a3d');
+    grad.addColorStop(1, '#00f2ea');
+    ctx.beginPath();
+    ctx.arc(ax, ay, ar + S(2.5), 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(ax, ay, ar, 0, Math.PI * 2);
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `${S(26)}px ${family}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('⛏', ax, ay + S(1));
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.62)';
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `800 ${S(21)}px ${family}`;
+    ctx.fillText('@krokopata_live', S(80), S(44));
+
+    ctx.font = `800 ${S(12.5)}px ${family}`;
+    const liveW = S(46);
+    roundRect(ctx, S(80), S(60), liveW, S(20), S(5));
+    ctx.fillStyle = '#ff2d55';
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.fillText('LIVE', S(80) + liveW / 2, S(70.5));
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.62)';
+    ctx.textAlign = 'left';
+    const views = ui ? ui.views : 0;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.86)';
+    ctx.font = `500 ${S(14)}px ${family}`;
+    ctx.fillText(`${formatScore(views)} зрителей`, S(134), S(70.5));
+
+    // Правая колонка действий
+    const rx = w - S(44);
+    const actions = [
+      ['❤', compact(ui ? ui.likes : 0), '#ff3b5c', S(534)],
+      ['💬', compact(ui ? ui.comments : 0), '#ffffff', S(636)],
+      ['★', compact(ui ? ui.fav : 0), '#ffd23f', S(738)],
+      ['↗', compact(ui ? ui.share : 0), '#ffffff', S(840)],
+    ];
+    ctx.textAlign = 'center';
+    for (const [icon, count, color, y] of actions) {
+      ctx.shadowBlur = S(8);
+      ctx.fillStyle = color;
+      ctx.font = `700 ${icon === '★' || icon === '↗' ? S(46) : S(40)}px ${family}`;
+      ctx.fillText(icon, rx, y);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `700 ${S(16)}px ${family}`;
+      ctx.fillText(count, rx, y + S(34));
+    }
+    // Диск со звуком
+    const dy = S(916);
+    ctx.shadowBlur = S(6);
+    ctx.beginPath();
+    ctx.arc(rx, dy, S(19), 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(20, 20, 24, 0.88)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+    ctx.lineWidth = S(1.5);
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `${S(20)}px ${family}`;
+    ctx.fillText('♪', rx, dy + S(1));
+
+    // Чат: последние строки над нижним блоком (нижняя строка всегда выше ника)
+    const chat = (ui && ui.chat) ? ui.chat.slice(-3) : [];
+    let cy = S(836) - S(30) * Math.max(0, chat.length - 1);
+    ctx.textAlign = 'left';
+    for (let i = 0; i < chat.length; i++) {
+      const m = chat[i];
+      ctx.font = `${m.big ? 800 : 600} ${S(m.big ? 16 : 15)}px ${family}`;
+      const nick = `${m.nick}: `;
+      const nickW = ctx.measureText(nick).width;
+      const maxW = S(340);
+      const body = fitText(ctx, m.text, Math.max(S(60), maxW - nickW));
+      const tw = nickW + ctx.measureText(body).width;
+      ctx.shadowColor = 'transparent';
+      roundRect(ctx, S(18), cy - S(15), tw + S(20), S(27), S(9));
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+      ctx.fill();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.62)';
+      ctx.shadowBlur = S(5);
+      ctx.fillStyle = m.big ? '#ffe066' : (m.color || '#8be9fd');
+      ctx.fillText(nick, S(28), cy);
+      ctx.fillStyle = m.big ? '#fff3c4' : '#ffffff';
+      ctx.fillText(body, S(28) + nickW, cy);
+      cy += S(30);
+    }
+
+    // Низ: ник, описание, звук
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `800 ${S(21)}px ${family}`;
+    ctx.fillText('@krokopata_live', S(22), S(866));
+    ctx.font = `500 ${S(15.5)}px ${family}`;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+    const desc = fitText(ctx, 'залез в вольер ради хайпа ⛏🐊 #крокопата #эфир', S(450));
+    ctx.fillText(desc, S(22), S(894));
+    ctx.font = `500 ${S(14)}px ${family}`;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.82)';
+    const m = this.meta || {};
+    const sound = `♪ ${ui && ui.sound ? ui.sound : 'оригинальный звук'}`;
+    ctx.fillText(fitText(ctx, sound, S(450)), S(22), S(918));
+
+    // Полоска ролика и название дубля
+    const barW = w - S(44);
+    ctx.shadowColor = 'transparent';
+    roundRect(ctx, S(22), h - S(22), barW, S(4), S(2));
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.fill();
+    const dur = Math.max(1, this.duration || (performance.now() - this.startedAt) / 1000);
+    const t = clamp(((performance.now() - this.startedAt) / 1000) / dur, 0, 1);
+    roundRect(ctx, S(22), h - S(22), Math.max(S(6), barW * t), S(4), S(2));
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+
+    if (m.shift) {
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.62)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.font = `${S(15)}px ${display}`;
+      ctx.textAlign = 'right';
+      const label = `РОЛИК ${String(m.shift).padStart(2, '0')}`;
+      ctx.fillText(label, w - S(44), S(70.5));
+    }
+
+    ctx.restore();
+  }
+}

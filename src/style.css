@@ -3704,3 +3704,209 @@ button {
     display: none;
   }
 }
+
+/* --- Видео для TikTok: кнопка и экран ролика --- */
+
+.btn--video {
+  display: flex;
+  width: 100%;
+  margin: 14px auto 0;
+  background: linear-gradient(180deg, #7ff9ef 0%, #1fdfe0 52%, #00a9c4 100%);
+  color: #04222b;
+  border-color: #053440;
+  box-shadow: 0 5px 0 #04576a, 0 12px 22px rgba(0, 0, 0, 0.35), inset 0 2px 0 rgba(255, 255, 255, 0.55);
+}
+
+.modal--clip {
+  width: min(440px, 100%);
+  padding: clamp(18px, 2.4vw, 30px) clamp(18px, 2.6vw, 32px) clamp(18px, 2.2vw, 24px);
+}
+
+.modal--clip .modal__title {
+  margin: 4px 0 6px;
+  font-size: clamp(28px, 3.2vw, 42px);
+  white-space: nowrap;
+}
+
+.clip-player {
+  margin: 8px auto 0;
+  height: min(46vh, 430px);
+  aspect-ratio: 9 / 16;
+  max-width: 100%;
+  border-radius: 18px;
+  overflow: hidden;
+  background: #000;
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.6), 0 0 0 4px rgba(0, 242, 234, 0.14);
+}
+
+.clip-player video {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  background: #000;
+}
+
+.clip-meta {
+  margin: 10px auto 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #cdbfc6;
+  line-height: 1.4;
+}
+
+.modal--clip .btn-row {
+  margin-top: 12px;
+}
+
+@media (max-width: 680px) {
+  .btn--video {
+    margin-top: 10px;
+    padding: 11px 14px 10px;
+    font-size: 16px;
+  }
+
+  .clip-meta {
+    font-size: 12px;
+  }
+}
+
+@media (max-height: 520px) {
+  /* В альбомной ориентации ролик стоит слева, а подписи и кнопки справа */
+  .modal--clip {
+    display: grid;
+    width: min(700px, 100%);
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      'player kicker'
+      'player title'
+      'player meta'
+      'player actions';
+    column-gap: 22px;
+    align-items: center;
+    padding: 16px 24px 16px 22px;
+    text-align: left;
+  }
+
+  .modal--clip .modal__kicker {
+    grid-area: kicker;
+    justify-self: start;
+    align-self: end;
+  }
+
+  .modal--clip .modal__title {
+    grid-area: title;
+    font-size: 30px;
+    margin: 4px 0 2px;
+  }
+
+  .modal--clip .clip-player {
+    grid-area: player;
+    height: min(72vh, 300px);
+    margin: 0;
+  }
+
+  .modal--clip .clip-meta {
+    grid-area: meta;
+    margin: 4px 0 0;
+    font-size: 12px;
+  }
+
+  .modal--clip .btn-row {
+    grid-area: actions;
+    margin-top: 8px;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .modal--clip .btn-row .btn {
+    padding: 9px 16px 8px;
+    font-size: 15px;
+  }
+
+  /* Отчёт и «съели» в низком ландшафте: всё в один экран без прокрутки */
+  .modal--result,
+  .modal--gameover {
+    width: min(860px, 100%);
+    padding: 12px 24px 12px;
+  }
+
+  .modal--result .modal__kicker,
+  .modal--gameover .modal__kicker {
+    padding: 4px 11px 3px;
+    font-size: 10.5px;
+  }
+
+  .modal--result .modal__title,
+  .modal--gameover .modal__title {
+    margin: 3px 0 2px;
+    font-size: clamp(24px, 4vw, 32px);
+    line-height: 1;
+  }
+
+  .modal--result .modal__lead,
+  .modal--gameover .modal__lead {
+    margin: 2px 0 0;
+    font-size: 11.5px;
+    line-height: 1.3;
+  }
+
+  .modal--result .stats-grid,
+  .modal--result .stats-grid--five,
+  .modal--gameover .stats-grid,
+  .modal--gameover .stats-grid--five {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 5px;
+    margin-top: 8px;
+  }
+
+  .modal--result .stat-tile,
+  .modal--gameover .stat-tile {
+    gap: 2px;
+    padding: 5px 6px 4px;
+    border-radius: 10px;
+  }
+
+  .modal--result .stat-tile__label,
+  .modal--gameover .stat-tile__label {
+    font-size: 8px;
+    letter-spacing: 0.06em;
+  }
+
+  .modal--result .stat-tile__value,
+  .modal--gameover .stat-tile__value {
+    font-size: 20px;
+  }
+
+  .modal--result .result-total {
+    margin-top: 6px;
+    padding: 3px 10px;
+    font-size: 10px;
+  }
+
+  .modal--result .result-total strong {
+    font-size: 18px;
+  }
+
+  .modal--result .btn--video,
+  .modal--gameover .btn--video {
+    margin-top: 7px;
+    padding: 7px 14px 6px;
+    font-size: 15px;
+  }
+
+  .modal--result .btn-row,
+  .modal--gameover .btn-row {
+    margin-top: 7px;
+    gap: 8px;
+  }
+
+  .modal--result .btn-row .btn,
+  .modal--gameover .btn-row .btn {
+    padding: 8px 14px 7px;
+    font-size: 14px;
+  }
+}

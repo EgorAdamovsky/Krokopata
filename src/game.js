@@ -83,7 +83,7 @@ function clearKeys(keys) {
 }
 
 export class Game {
-  constructor({ scene, camera, renderer, world, fx, viewmodel, sound }) {
+  constructor({ scene, camera, renderer, world, fx, viewmodel, sound, friend = null, avatar = null, recorder = null }) {
     this.scene = scene;
     this.camera = camera;
     this.renderer = renderer;
@@ -91,6 +91,16 @@ export class Game {
     this.fx = fx;
     this.viewmodel = viewmodel;
     this.sound = sound;
+    this.friend = friend;
+    this.avatar = avatar;
+    this.recorder = recorder;
+    // Чат для оверлея ролика и готовый клип текущего дубля
+    this.chatLines = [];
+    this.clip = null;
+    this.clipFrom = 'result';
+    this.clipOpen = false;
+    this.clipPending = false;
+    if (this.recorder) this.recorder.getUI = () => this.getClipOverlay();
 
     this.dom = {
       app: document.getElementById('app'),
@@ -169,6 +179,13 @@ export class Game {
       screenPause: document.getElementById('screenPause'),
       screenResult: document.getElementById('screenResult'),
       screenGameover: document.getElementById('screenGameover'),
+      screenClip: document.getElementById('screenClip'),
+      btnWatchRes: document.getElementById('btnWatchRes'),
+      btnWatchGo: document.getElementById('btnWatchGo'),
+      btnClipDownload: document.getElementById('btnClipDownload'),
+      btnClipClose: document.getElementById('btnClipClose'),
+      clipVideo: document.getElementById('clipVideo'),
+      clipMeta: document.getElementById('clipMeta'),
       titleBest: document.getElementById('titleBest'),
       btnStart: document.getElementById('btnStart'),
       btnResume: document.getElementById('btnResume'),
@@ -348,6 +365,7 @@ export class Game {
       pause: this.dom.screenPause,
       result: this.dom.screenResult,
       gameover: this.dom.screenGameover,
+      clip: this.dom.screenClip,
     };
     for (const el of Object.values(map)) el.classList.add('hidden');
     if (name && map[name]) map[name].classList.remove('hidden');
@@ -380,6 +398,7 @@ export class Game {
     this.player = this.makePlayer();
     this.populateShift(1, true);
     this.resetTikTok();
+    this.updateFriend(0, 0);
     this.updateTitleCamera(0);
   }
 
@@ -636,6 +655,9 @@ export class Game {
     });
     d.btnMenu.addEventListener('click', () => this.toMenu());
     d.btnGoMenu.addEventListener('click', () => this.toMenu());
+    d.btnWatchRes?.addEventListener('click', () => this.openClip('result'));
+    d.btnWatchGo?.addEventListener('click', () => this.openClip('gameover'));
+    d.btnClipClose?.addEventListener('click', () => this.closeClip());
     d.muteBtn.addEventListener('click', () => {
       this.sound.unlock();
       this.toggleMute();
@@ -710,6 +732,15 @@ export class Game {
         return;
       }
       if (e.repeat) return;
+
+      // Открыт ролик для TikTok: Enter и Пробел не должны перелистывать дубль за спиной
+      if (this.clipOpen) {
+        if (code === 'Escape') {
+          e.preventDefault();
+          this.closeClip();
+        }
+        return;
+      }
 
       if (this.mode === 'cutscene') {
         if (code === 'Enter' || code === 'NumpadEnter' || code === 'Space') {
@@ -923,6 +954,7 @@ export class Game {
   // ============================================================
 
   startNewGame(opts = {}) {
+    this.resetClip();
     this.run = { bonks: 0, crits: 0, sandHits: 0, sent: 0, hitsTaken: 0, bestCombo: 0, time: 0, shifts: 0, poops: 0 };
     this.score = 0;
     this.runBest = false;
@@ -1034,6 +1066,7 @@ export class Game {
       return;
     }
     this.announceShift();
+    this.beginClip();
     this.lockPointer();
   }
 
@@ -1085,6 +1118,7 @@ export class Game {
     this.cutscene = null;
     this.dom.screenCutscene.classList.add('hidden');
     this.dom.muteBtn.classList.remove('hidden');
+    this.resetClip();
     if (this.app) this.app.classList.remove('is-slowmo');
     this.slowmoT = 0;
     this.slowmoCd = 0;
@@ -1120,6 +1154,7 @@ export class Game {
     this.populateShift(1, true);
     this.resetTikTok();
     this.updateBestUI();
+    this.updateFriend(0, 0);
     this.updateTitleCamera(0);
   }
 
@@ -1198,6 +1233,7 @@ export class Game {
     d.btnNext.innerHTML = `СЛЕДУЮЩИЙ РОЛИК ${String(this.shift + 1).padStart(2, '0')} ▶ <span class="btn__key">Enter</span>`;
 
     this.showScreen('result');
+    this.endClip('result');
   }
 
   startDeath() {
@@ -1233,6 +1269,8 @@ export class Game {
     this.runBest = this.recordBest();
     this.sound.setDuck(0.4);
     this.sound.play('hurt', { vol: 1, rate: 0.82, minGap: 0 });
+    // Ролик обрывается на самом укусе, дальше уже экран «ТЕБЯ СЪЕЛИ»
+    this.endClip('gameover');
   }
 
   showGameOver() {
@@ -1250,6 +1288,248 @@ export class Game {
     d.goSand.textContent = formatScore(this.run.sandHits);
     d.goSent.textContent = formatScore(this.run.sent);
     d.goCombo.textContent = `×${Math.max(1, this.run.bestCombo)}`;
+    d.btnWatchGo?.classList.toggle('hidden', !(this.clip && this.clip.url));
+  }
+
+  // ============================================================
+  //  ДРУГ-ОПЕРАТОР И РОЛИК ДЛЯ TIKTOK
+  // ============================================================
+
+  /** Сбросить запись и готовый ролик (выход в меню, новый дубль). */
+  resetClip() {
+    if (this.recorder) {
+      this.recorder.cancel();
+      this.recorder.clear();
+    }
+    this.clip = null;
+    this.clipOpen = false;
+    this.clipPending = false;
+    this.chatLines = [];
+    const v = this.dom.clipVideo;
+    if (v) {
+      try {
+        v.pause();
+      } catch {
+        /* ещё нет источника */
+      }
+      v.removeAttribute('src');
+      if (typeof v.load === 'function') v.load();
+    }
+    this.dom.btnWatchRes?.classList.add('hidden');
+    this.dom.btnWatchGo?.classList.add('hidden');
+    this.dom.btnClipDownload?.classList.add('hidden');
+  }
+
+  /** Начать запись ролика, когда начинается играбельная часть дубля. */
+  beginClip() {
+    this.clip = null;
+    this.clipOpen = false;
+    this.clipPending = false;
+    this.dom.btnWatchRes?.classList.add('hidden');
+    this.dom.btnWatchGo?.classList.add('hidden');
+    this.chatLines = [];
+    const p = this.player;
+    if (this.friend) this.friend.snapTo(p.x, p.z, p.yaw);
+    if (this.avatar) this.avatar.reset();
+    if (this.recorder) {
+      this.recorder.start({
+        shift: this.shift,
+        name: SHIFT_NAMES[(this.shift - 1) % SHIFT_NAMES.length],
+        night: this.night,
+      });
+    }
+    this.pushChat('я сбоку, снимаю! 📹', false, 'оператор');
+  }
+
+  /** Остановить запись и показать кнопку видео, когда ролик будет готов. */
+  endClip(where) {
+    this.clipOpen = false;
+    this.dom.btnWatchRes?.classList.add('hidden');
+    this.dom.btnWatchGo?.classList.add('hidden');
+    if (!this.recorder || !this.recorder.recording) {
+      this.clipPending = false;
+      return;
+    }
+    this.clipPending = true;
+    this.recorder.stop().then((clip) => this.onClipReady(clip, where));
+  }
+
+  onClipReady(clip, where) {
+    this.clipPending = false;
+    if (!clip || !clip.url) return;
+    this.clip = clip;
+    if (where === 'result' && this.mode === 'result') {
+      this.dom.btnWatchRes?.classList.remove('hidden');
+    } else if (where === 'gameover' && this.mode === 'gameover') {
+      this.dom.btnWatchGo?.classList.remove('hidden');
+    }
+    if (this.clipOpen && this.mode === 'clip') this.renderClipScreen();
+  }
+
+  openClip(from) {
+    if (!this.clip && !this.clipPending) return;
+    this.clipFrom = from === 'gameover' ? 'gameover' : 'result';
+    this.clipOpen = true;
+    this.mode = 'clip';
+    this.showScreen('clip');
+    this.renderClipScreen();
+  }
+
+  closeClip() {
+    this.clipOpen = false;
+    const v = this.dom.clipVideo;
+    if (v && !v.paused) {
+      try {
+        v.pause();
+      } catch {
+        /* уже на паузе */
+      }
+    }
+    this.mode = this.clipFrom === 'gameover' ? 'gameover' : 'result';
+    this.showScreen(this.mode);
+    if (this.mode === 'result') this.dom.btnWatchRes?.classList.toggle('hidden', !(this.clip && this.clip.url));
+    else this.dom.btnWatchGo?.classList.toggle('hidden', !(this.clip && this.clip.url));
+  }
+
+  renderClipScreen() {
+    const d = this.dom;
+    const clip = this.clip;
+    const v = d.clipVideo;
+    const meta = d.clipMeta;
+    const link = d.btnClipDownload;
+    if (!clip || !clip.url) {
+      if (v) {
+        try {
+          v.pause();
+        } catch {
+          /* ещё нет источника */
+        }
+        v.removeAttribute('src');
+        if (typeof v.load === 'function') v.load();
+      }
+      if (link) link.classList.add('hidden');
+      if (meta) meta.textContent = this.clipPending ? 'Собираем ролик для TikTok...' : 'Видео не записалось. Попробуй ещё дубль.';
+      return;
+    }
+    if (v) {
+      if (v.getAttribute('src') !== clip.url) {
+        v.setAttribute('src', clip.url);
+        // Первый кадр показываем сразу, не дожидаясь нажатия Play
+        v.addEventListener(
+          'loadeddata',
+          () => {
+            try {
+              if (v.currentTime < 0.02) v.currentTime = 0.06;
+            } catch {
+              /* кадр и так на месте */
+            }
+          },
+          { once: true },
+        );
+        if (typeof v.load === 'function') v.load();
+      }
+    }
+    if (meta) {
+      const name = clip.meta && clip.meta.name ? `«${clip.meta.name}» · ` : '';
+      const sizeMb = (clip.size / (1024 * 1024)).toFixed(1).replace('.', ',');
+      meta.textContent = `${name}${formatTime(clip.duration)} · 9:16 · ${clip.w}×${clip.h} · ${sizeMb} МБ`;
+    }
+    if (link) {
+      const num = String((clip.meta && clip.meta.shift) || this.shift).padStart(2, '0');
+      link.setAttribute('href', clip.url);
+      link.setAttribute('download', `krokopata-rolik-${num}.${clip.ext || 'webm'}`);
+      link.classList.remove('hidden');
+    }
+  }
+
+  /** Цифры и чат для оверлея, который рисуется поверх кадра ролика. */
+  getClipOverlay() {
+    const t = this.tt || {};
+    return {
+      views: Math.floor(t.viewers || 0),
+      likes: Math.floor(t.likes || 0),
+      comments: Math.floor(t.comments || 0),
+      fav: Math.floor(t.fav || 0),
+      share: Math.floor(t.share || 0),
+      chat: this.chatLines.slice(-4),
+      sound: t.sound || 'оригинальный звук',
+      shift: this.shift,
+      night: this.night,
+    };
+  }
+
+  updateFriend(dt, time) {
+    const mode = this.mode;
+    const p = this.player;
+    if (this.friend) {
+      // В покое, когда рядом нет бодрствующих крокодилов, оператор выбегает вперёд снимать лицо.
+      // Угол выбирается по ширине экрана, чтобы он помещался в кадр и на телефоне.
+      let front = false;
+      if (mode === 'playing') {
+        const calm =
+          (p.speedFactor || 0) < 0.2 &&
+          this.swingT < 0 &&
+          !(p.digT >= 0) &&
+          !(p.poopDigT >= 0) &&
+          !(p.dodgeT > 0) &&
+          !this.attackHeld &&
+          !this.sandHeld &&
+          !p.sandLoaded &&
+          !this.pooped &&
+          !this.qte;
+        if (calm) {
+          front = true;
+          for (const c of this.crocs) {
+            if (c.inPool || (c.isSleeping && c.isSleeping())) continue;
+            if (c.state === 'flee' || c.state === 'dive') continue;
+            const dx = c.x - p.x;
+            const dz = c.z - p.z;
+            if (dx * dx + dz * dz < 5.2 * 5.2) {
+              front = false;
+              break;
+            }
+          }
+        }
+      }
+      const cam = this.camera;
+      const aspect = cam && cam.aspect ? cam.aspect : 1.6;
+      const halfH = Math.atan(Math.tan((ARENA.baseFov * Math.PI) / 360) * aspect);
+      const frontAngle = clamp(halfH * 0.66, 0.16, 0.64);
+      this.friend.update(dt, time, {
+        mode,
+        frozen: mode === 'paused' || mode === 'result' || mode === 'gameover' || mode === 'clip',
+        x: p.x,
+        z: p.z,
+        yaw: p.yaw,
+        crouch: p.crouch || 0,
+        recording: mode === 'playing' && !!this.recorder && this.recorder.recording,
+        dead: mode === 'dying' || mode === 'gameover' || mode === 'clip',
+        deathT: this.deathT,
+        deathSide: this.deathRollSign,
+        front,
+        frontAngle,
+      });
+    }
+    if (this.avatar) {
+      const rightDot = (p.dodgeDirX || 0) * Math.cos(p.yaw) - (p.dodgeDirZ || 0) * Math.sin(p.yaw);
+      this.avatar.update(dt, time, {
+        x: p.x,
+        z: p.z,
+        yaw: p.yaw,
+        crouch: p.crouch || 0,
+        speedFactor: p.speedFactor || 0,
+        bobPhase: p.bobPhase || 0,
+        swingT: this.swingT,
+        sandLoaded: !!p.sandLoaded,
+        poopLoaded: !!this.pooped,
+        digT: p.digT,
+        dodgeT: p.dodgeT,
+        dodgeSide: rightDot >= 0 ? 1 : -1,
+        dead: mode === 'dying' || mode === 'gameover' || mode === 'clip',
+        deathT: this.deathT,
+        deathSide: this.deathRollSign,
+      });
+    }
   }
 
   // ============================================================
@@ -2408,6 +2688,7 @@ export class Game {
 
   resetTikTok() {
     const t = this.tt;
+    this.chatLines = [];
     t.likes = 0;
     t.comments = 0;
     t.fav = 0;
@@ -2514,16 +2795,20 @@ export class Game {
     }
   }
 
-  pushChat(text, big = false) {
+  pushChat(text, big = false, overrideNick = null) {
+    const nick = overrideNick || (big ? 'krokopata_live' : pick(TT_VIEWERS));
+    const color = overrideNick ? '#00f2ea' : big ? '#ffe066' : pick(TT_USER_COLORS);
+    // Копия строки для оверлея ролика: DOM к моменту записи может уже очиститься
+    this.chatLines.push({ nick, color, text, big: !!big });
+    while (this.chatLines.length > 8) this.chatLines.shift();
     const chat = this.dom.tiktokChat;
     if (!chat) return;
     const msg = document.createElement('div');
     msg.className = `tt-msg${big ? ' tt-msg--big' : ''}`;
     const user = document.createElement('span');
     user.className = 'tt-msg__user';
-    const nick = big ? 'krokopata_live' : pick(TT_VIEWERS);
     user.textContent = nick;
-    user.style.color = big ? '#ffe066' : pick(TT_USER_COLORS);
+    user.style.color = color;
     const body = document.createElement('span');
     body.className = 'tt-msg__text';
     body.textContent = text;
@@ -2874,6 +3159,8 @@ export class Game {
     this._hudCache = {};
     this.updateHUD(true);
     this.announceShift();
+    // Запись ролика стартует вместе с игрой, а не с катсцены
+    this.beginClip();
     this.lockPointer();
   }
 
@@ -2920,6 +3207,7 @@ export class Game {
       this.world.update(realDt, time);
       this.fx.update(realDt);
       this.updateTitleCamera(time);
+      this.updateFriend(realDt, time);
       return;
     }
 
@@ -2930,17 +3218,20 @@ export class Game {
       this.world.update(realDt, time);
       this.fx.update(realDt);
       this.camera.updateMatrixWorld(true);
+      this.updateFriend(realDt, time);
       return;
     }
 
     if (this.mode === 'paused') {
       this.world.update(realDt, time);
+      this.updateFriend(realDt, time);
       return;
     }
 
-    if (this.mode === 'result' || this.mode === 'gameover') {
+    if (this.mode === 'result' || this.mode === 'gameover' || this.mode === 'clip') {
       this.world.update(realDt, time);
       this.fx.update(realDt);
+      this.updateFriend(realDt, time);
       return;
     }
 
@@ -2958,6 +3249,7 @@ export class Game {
       this.updateCrocs(realDt, false);
       this.updateCamera(realDt, time, true);
       this.camera.updateMatrixWorld(true);
+      this.updateFriend(realDt, time);
       this.updateOverlays();
       if (this.deathT >= 1.0) this.showGameOver();
       return;
@@ -3041,6 +3333,7 @@ export class Game {
     });
 
     this.camera.updateMatrixWorld(true);
+    this.updateFriend(realDt, time);
     this.updateAimUI();
     this.updateLabels();
     this.updateHUD();
