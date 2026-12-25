@@ -1532,7 +1532,7 @@ export class Game {
     if (this.mode !== 'playing') return;
     if (this.night) this.emitNoise(croc.x, croc.z, NIGHT.noiseDive, croc);
     const landing = new THREE.Vector3(croc.x, 0.08, croc.z);
-    this.fx.splash(landing, 58);
+    this.fx.splash(landing, 80);
     const ringPos = new THREE.Vector3(croc.x, 0.4, croc.z);
     this.fx.ring(ringPos, 0xbffcf4, 2.2, 0.42);
     this.sound.play('splash', { vol: 0.9, minGap: 60 });

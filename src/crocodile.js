@@ -483,7 +483,7 @@ export class Crocodile {
   takeShovelHit(dirX, dirZ, opts = {}) {
     const crit = !!opts.crit;
     this.flash = crit ? 1.5 : 1;
-    this.squash = crit ? 1.35 : 1;
+    this.squash = crit ? 1.8 : 1.3;
     this.hitWhip = crit ? 1.3 : 0.8;
     this.hitSide = Math.random() < 0.5 ? 1 : -1;
     this.hopTime = HOP_DUR;
@@ -803,7 +803,7 @@ export class Crocodile {
         const s = k * k * (3 - 2 * k);
         this.x = lerp(this.diveFromX, this.diveToX, s);
         this.z = lerp(this.diveFromZ, this.diveToZ, s);
-        this.y = Math.sin(k * Math.PI) * 1.15 - 0.52 * s;
+        this.y = Math.sin(k * Math.PI) * 1.6 - 0.52 * s;
         this.yaw = turnToward(this.yaw, Math.atan2(this.diveToX - this.diveFromX, this.diveToZ - this.diveFromZ), 7 * dt);
         this.mouthTarget = 0.01;
         if (k >= 1) {
