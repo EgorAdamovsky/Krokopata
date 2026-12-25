@@ -111,6 +111,10 @@ export class Game {
       lockHint: document.getElementById('lockHint'),
       crocLabels: document.getElementById('crocLabels'),
       popups: document.getElementById('popups'),
+      tiktokOverlay: document.getElementById('tiktokOverlay'),
+      ttViews: document.getElementById('ttViews'),
+      ttLikes: document.getElementById('ttLikes'),
+      tiktokChat: document.getElementById('tiktokChat'),
       announcer: document.getElementById('announcer'),
       announcerTitle: document.getElementById('announcerTitle'),
       announcerSub: document.getElementById('announcerSub'),
@@ -292,6 +296,7 @@ export class Game {
   setHudVisible(v) {
     this.dom.hud.classList.toggle('hidden', !v);
     this.dom.crosshair.classList.toggle('hidden', !v);
+    if (this.dom.tiktokOverlay) this.dom.tiktokOverlay.classList.toggle('hidden', !v);
     if (!v) this.dom.stealthHud.classList.add('hidden');
   }
 
@@ -1142,6 +1147,7 @@ export class Game {
         this.score += POOP.scoopScore;
         this.stats.poops += 1;
         this.punchScore();
+        this.pushChat('Поддел кучу! 🪏');
         this.popup(pos, pick(SCOOP_WORDS), 'poop', `+${POOP.scoopScore}  кучка на лопате`);
         this.viewmodel.onHit(false);
         this.trauma = Math.min(1, this.trauma + 0.12);
@@ -1229,6 +1235,7 @@ export class Game {
     this.fovPunch += isCrit || stink ? 8.5 : 5.5;
     this.hitStop = Math.max(this.hitStop, isCrit || stink ? 0.105 : 0.075);
     this.punchScore();
+    this.pushChat(stink ? 'ГОВНО-БОНК! 💩' : isCrit ? 'КРИТ! 🔥' : 'БОНК! 🪏');
 
     if (sneak) {
       this.sound.play('grunt', { vol: 0.5, rate: rand(0.8, 0.9), minGap: 0 });
@@ -1368,6 +1375,7 @@ export class Game {
     this.sound.play(isPoop ? 'sandHit' : 'sandHit', { vol: 1.0, minGap: 0, rate: isPoop ? 0.7 : 1 });
     this.trauma = Math.min(1, this.trauma + (isPoop ? 0.42 : 0.3));
     this.fovPunch += isPoop ? 4.4 : 3.2;
+    this.pushChat(isPoop ? 'ГОВНО В ПАСТЬ! 💩' : 'ПЕСОК В ПАСТЬ! 🏖️');
     this.hitStop = Math.max(this.hitStop, isPoop ? 0.09 : 0.06);
     if (this.night) this.emitNoise(c.x, c.z, NIGHT.noiseDive * 0.75, c);
     else this.alertNearby(c, 8, 0.3);
@@ -1845,6 +1853,16 @@ export class Game {
     if (this.dom.aimHint.textContent !== hint) this.dom.aimHint.textContent = hint;
   }
 
+  pushChat(text) {
+    const chat = this.dom.tiktokChat;
+    if (!chat) return;
+    const msg = document.createElement('div');
+    msg.className = 'tiktok-chat__msg';
+    msg.innerHTML = `<strong>чат:</strong> ${text}`;
+    chat.appendChild(msg);
+    while (chat.children.length > 6) chat.removeChild(chat.firstChild);
+  }
+
   updateHUD(force = false) {
     const d = this.dom;
     const c = this._hudCache;
@@ -1862,6 +1880,8 @@ export class Game {
     });
     set('score', this.score, (v) => {
       d.hudScore.textContent = formatScore(v);
+      if (d.ttViews) d.ttViews.textContent = formatScore(v);
+      if (d.ttLikes) d.ttLikes.textContent = formatScore(Math.floor(v / 8));
     });
 
     const comboOn = this.combo >= 2 && this.comboTimer > 0;
@@ -2033,28 +2053,28 @@ export class Game {
           kicker: 'КРОКОПАРК «ЗУБАСТИК» · 06:40',
           chapter: 'СМЕНА 01 · ПЕРВЫЙ ДЕНЬ',
           title: 'ТЫ ВЫШЕЛ НА РАБОТУ',
-          text: 'В должностной инструкции написано: «убирать вольер, не спорить с крокодилами». В графе «опыт» — прочерк. В руках — лопата. Начали!',
+          text: 'Ты проник в зоопарк ради контента. В руках — лопата. Камера включена. Начали снимать!',
         },
         {
           shot: 'intro2',
           kicker: 'ПЛАН НА ДЕНЬ',
           chapter: 'ПУНКТ 1 · ПРЕМИЯ',
           title: 'ДИРЕКТОР ОБЕЩАЛ ПРЕМИЮ',
-          text: '«Подчистишь за ребятами — выпишу триста рублей и банку майонеза». Ребята — крокодилы. Майонез — мотивация.'
+          text: 'Алгоритм любит экшен. Крокодилы решили, что ты — обед. Лопата решила иначе. Подписчики ждут!'
         },
         {
           shot: 'intro3',
           kicker: 'ТЕМ ВРЕМЕНЕМ В ВОЛЬЕРЕ',
           chapter: 'ПУНКТ 2 · КОНФЛИКТ',
           title: 'КОРОЧЕ, ОНИ ПЕРВЫЕ НАЧАЛИ',
-          text: 'Крокодилы решили, что стажёр — это доставка еды. Лопата решила, что крокодилы — это работа. Директор решил не вмешиваться.',
+          text: 'Крокодилы решили, что тиктокер — это доставка еды. Лопата решила, что крокодилы — это контент. Зрители уже в чате.',
         },
         {
           shot: 'intro4',
           kicker: 'ИНСТРУКТАЖ ПРОЙДЕН',
           chapter: 'ПУНКТ 3 · ЛОПАТА',
           title: 'ЛОПАТА УЖЕ В РУКАХ',
-          text: 'ЛКМ — бонк, в окне пасти — крит. ПКМ у земли — вскопать песок, ПКМ по крокодилу — швырнуть в пасть. Пробел — рывок. Ночью Shift — красться. Кучки на песке поддевай лопатой — пригодится. Начали!',
+          text: 'ЛКМ — бонк, в окне пасти — крит. ПКМ у земли — вскопать песок, ПКМ в пасть — швырнуть. Пробел — рывок. Ночью Shift — красться. Кучки поддевай — говно-бонк в тренды. Начали снимать!',
         },
       ];
     }
@@ -2065,14 +2085,14 @@ export class Game {
           kicker: 'ВНИМАНИЕ · СТАРШИЙ ПО ВОЛЬЕРУ',
           chapter: 'СМЕНА 03',
           title: 'ГЕНА ГЕННАДЬЕВИЧ',
-          text: 'Семь хитов, четыре центнера обиды и личное дело на каждого стажёра. Он не спит. Он ждёт. Он уже знает, как тебя зовут.',
+          text: 'Семь хитов, четыре центнера обиды и личное дело на каждого тиктокера. Он не спит. Он ждёт. Он уже знает твой ник.',
         },
         {
           shot: 'boss2',
           kicker: 'ОСОБЫЕ ПРИМЕТЫ',
           chapter: 'ПАМЯТКА СТАЖЁРУ',
           title: 'ПАСТЬ ОТКРЫВАЕТСЯ В ЗАМАХЕ',
-          text: 'Дождись окна и накажи: песок в пасть (ПКМ) или крит-бонк (ЛКМ). И не смотри ему в глаза. Он это чувствует. И обижается.',
+          text: 'Дождись окна и накажи: песок в пасть (ПКМ) или крит-бонк (ЛКМ). И не смотри ему в глаза. Он это чувствует. И обижается. Зрители в восторге.',
         },
       ];
     }
@@ -2083,14 +2103,14 @@ export class Game {
         kicker: '23:40 · СВЕТ ВЫКЛЮЧИЛИ',
         chapter: 'НОЧНАЯ СМЕНА',
         title: 'КРОКОДИЛЫ СПЯТ. ТЫ — НЕТ',
-        text: 'Ночью они спят с закрытыми глазами и видят сны про стажёров. Держи Shift, чтобы красться: спящие замечают только вблизи и не слышат тихих шагов.',
+                  text: 'Ночью они спят с закрытыми глазами и видят сны про тиктокеров. Держи Shift, чтобы красться: спящие замечают только вблизи. Тише — больше просмотров.',
       },
       {
         shot: 'night2',
         kicker: 'ПАМЯТКА · ТИХИЙ БОНК',
         chapter: 'СПЯЩИХ БИТЬ ПЕРВЫМ',
         title: 'ПЕРВЫЙ ХЛОПОК — ТИХИЙ И ДВОЙНОЙ',
-        text: 'Пока крокодил спит, удар снимает два хита и почти не шумит. Но бег, взмах, громкий бонк и укус будят соседей. Они храпят. Они не простят.',
+                  text: 'Пока крокодил спит, удар снимает два хита и почти не шумит. Но бег, взмах, громкий бонк будят соседей. Чат просит тишины. Они не простят.',
       },
     ];
   }

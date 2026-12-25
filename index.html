@@ -4,11 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#1b110d" />
-    <meta
+          <meta
       name="description"
-      content="КРОКОПАТА — мультяшный 3D-симулятор зоолога-мстителя. Загоняй крокодилов в бассейн лопатой и песком, пока они не загнали тебя."
+      content="КРОКОПАТА — прямой эфир из зоопарка: тиктокер с лопатой против крокодилов. Набирай просмотры, пока тебя не съели."
     />
-    <title>КРОКОПАТА — симулятор зоолога-мстителя</title>
+    <title>КРОКОПАТА — стрим из зоопарка</title>
   </head>
   <body>
     <div id="app">
@@ -34,7 +34,7 @@
             <span id="hudShiftName" class="shift-chip__name">Утренняя уборка</span>
           </div>
           <div class="score-box">
-            <span class="score-box__label">Очки</span>
+            <span class="score-box__label">Просмотры</span>
             <span id="hudScore" class="score-box__value">0</span>
             <span id="hudCombo" class="combo-badge">×2</span>
           </div>
@@ -122,14 +122,14 @@
       <!-- TITLE -->
       <section id="screenTitle" class="screen screen--title">
         <div class="title-content">
-          <div class="title-kicker">Симулятор зоолога-мстителя</div>
+          <div class="title-kicker">Прямой эфир из зоопарка</div>
 
           <div class="logo" aria-label="КРОКОПАТА">
             <span class="logo__line logo__line--top">КРОКО</span>
             <span class="logo__line logo__line--bottom">ПАТА</span>
           </div>
 
-          <p class="title-lead">Крокодилы решили, что ты — обед. <strong>Лопата решила иначе.</strong></p>
+          <p class="title-lead">Ты проник в зоопарк ради контента. Крокодилы решили, что ты — обед. <strong>Лопата решила иначе.</strong></p>
 
           <div class="title-actions">
             <button id="btnStart" class="btn btn--primary btn--xl" type="button">
@@ -180,17 +180,17 @@
       <!-- RESULT -->
       <section id="screenResult" class="screen screen--modal hidden">
         <div class="modal modal--result">
-          <div class="stamp" id="resStamp">ПРЕМИЯ НАЧИСЛЕНА</div>
-          <div class="modal__kicker">Отчёт старшего зоолога</div>
+          <div class="stamp" id="resStamp">СТРИМ ЗАВЕРШЁН</div>
+          <div class="modal__kicker">Итоги эфира</div>
           <h2 class="modal__title">СМЕНА ЗАКРЫТА!</h2>
-          <p class="modal__lead" id="resLead">Вольер чист, бассейн полон, лопата довольна.</p>
-          <div id="resBadge" class="badge hidden">ЛЕГЕНДА КРОКОПАРКА</div>
+          <p class="modal__lead" id="resLead">Контент снят, крокодилы в бассейне, подписчики довольны.</p>
+          <div id="resBadge" class="badge hidden">ЛЕГЕНДА ТИКТОКА</div>
 
           <div class="stats-grid">
             <div class="stat-tile"><span class="stat-tile__label">Время смены</span><span id="resTime" class="stat-tile__value">00:00</span></div>
-            <div class="stat-tile stat-tile--gold"><span class="stat-tile__label">Очки за смену</span><span id="resScore" class="stat-tile__value">0</span></div>
+            <div class="stat-tile stat-tile--gold"><span class="stat-tile__label">Просмотры за смену</span><span id="resScore" class="stat-tile__value">0</span></div>
             <div class="stat-tile"><span class="stat-tile__label">Хлопки лопатой</span><span id="resBonks" class="stat-tile__value">0</span></div>
-            <div class="stat-tile"><span class="stat-tile__label">Песок в пасть</span><span id="resSand" class="stat-tile__value">0</span></div>
+            <div class="stat-tile"><span class="stat-tile__label">Песка в пасть</span><span id="resSand" class="stat-tile__value">0</span></div>
             <div class="stat-tile"><span class="stat-tile__label">Макс. комбо</span><span id="resCombo" class="stat-tile__value">×1</span></div>
             <div class="stat-tile"><span class="stat-tile__label">Премия за здоровье</span><span id="resBonus" class="stat-tile__value">+0</span></div>
           </div>
@@ -230,13 +230,13 @@
       <!-- GAME OVER -->
       <section id="screenGameover" class="screen screen--modal hidden">
         <div class="modal modal--gameover">
-          <div class="modal__kicker modal__kicker--danger">Кадровая катастрофа</div>
+          <div class="modal__kicker modal__kicker--danger">БАН НА СТРИМЕ</div>
           <h2 class="modal__title modal__title--danger">ТЕБЯ СЪЕЛИ.</h2>
-          <p id="goSub" class="modal__lead">Профсоюз уже подыскивает нового стажёра. Лопата переходит по наследству.</p>
+          <p id="goSub" class="modal__lead">Чат просит повтор. Лопата переходит по наследству.</p>
 
           <div class="stats-grid stats-grid--five">
             <div class="stat-tile"><span class="stat-tile__label">Смена</span><span id="goShift" class="stat-tile__value">1</span></div>
-            <div class="stat-tile stat-tile--gold"><span class="stat-tile__label">Итого очков</span><span id="goScore" class="stat-tile__value">0</span></div>
+            <div class="stat-tile stat-tile--gold"><span class="stat-tile__label">Итого просмотров</span><span id="goScore" class="stat-tile__value">0</span></div>
             <div class="stat-tile"><span class="stat-tile__label">Хлопков лопатой</span><span id="goBonks" class="stat-tile__value">0</span></div>
             <div class="stat-tile"><span class="stat-tile__label">Песка в пасть</span><span id="goSand" class="stat-tile__value">0</span></div>
             <div class="stat-tile"><span class="stat-tile__label">Отправлено в воду</span><span id="goSent" class="stat-tile__value">0</span></div>
@@ -249,6 +249,22 @@
           </div>
         </div>
       </section>
+      <!-- TikTok live overlay -->
+      <div id="tiktokOverlay" class="tiktok-overlay hidden" aria-hidden="true">
+        <div class="tiktok-overlay__header">
+          <div class="tiktok-avatar"></div>
+          <div class="tiktok-info">
+            <span class="tiktok-nick">@krokopata_live</span>
+            <span class="tiktok-status">В ЭФИРЕ</span>
+          </div>
+          <div class="tiktok-live-badge">LIVE</div>
+        </div>
+        <div class="tiktok-stats">
+          <div class="tiktok-stat"><span class="tiktok-stat__num" id="ttViews">0</span><span class="tiktok-stat__label">зрителей</span></div>
+          <div class="tiktok-stat"><span class="tiktok-stat__num" id="ttLikes">0</span><span class="tiktok-stat__label">лайков</span></div>
+        </div>
+        <div class="tiktok-chat" id="tiktokChat"></div>
+      </div>
     </div>
 
     <script type="module" src="/src/main.js"></script>
