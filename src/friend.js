@@ -951,29 +951,37 @@ export function createAvatar(scene) {
     return { pos, quat: new THREE.Quaternion().setFromRotationMatrix(m) };
   };
   // Высота в координатах корпуса: ступни на y = -0.82, плечи на y = 0.5
+  // Позы подобраны так, чтобы обе руки физически доставали до черенка: правая всегда на
+  // D-рукояти, левая на черенке на 0.62 ниже неё. Раньше герой махал одной рукой, а вторая
+  // болталась для баланса, и удар выглядел одноручным.
   const AV = {
-    // Покой: держит за D-рукоять перед собой, черенок на правом плече, штык торчит вверх за головой.
-    // Все позы подобраны по кропу 9:16 из-за спины-справа: штык целиком в кадре и не режется краем.
-    rest: avPose(0.5, 0.62, 0.1, 0.5, 0.8, 0.33, 0.15, 0.3, -0.94),
-    // Груз на штыке: лопата стоит рядом на весу, штык вверх лицом к камере, песок не сыплется
-    carry: avPose(0.41, 0.725, -0.38, 0.08, 0.95, -0.28, 0.2, 0.2, -0.95),
-    // Замах: лопата отведена вверх-вправо, как молот над плечом, штык у верхнего края кадра
-    windup: avPose(0.725, 0.932, 0.124, 0.75, 0.55, 0.36, 0.3, 0.55, -0.78),
-    // Удар плашмя сверху вниз: штык всей плоскостью падает справа от героя, чтобы его было
-    // видно со стороны и из-за спины, а не прятало корпусом
-    strike: avPose(0.38, 0.42, -0.25, 0.34, -0.86, -0.38, 0, -0.5, 0.86),
-    // Проводка: штык плашмя уходит ещё ниже и ближе к земле, вбивая цель в песок
-    follow: avPose(0.43, 0.38, -0.22, 0.34, -0.90, -0.26, 0, -0.55, 0.83),
-    // Копание: замах штыком вверх и тычок в песок
-    digUp: avPose(0.30, 0.295, -0.81, 0.0, 0.25, -0.97, 0, 0.97, 0.25),
-    digDown: avPose(0.205, -0.06, -0.77, -0.12, -0.55, -0.83, 0, -0.83, 0.55),
-    // Перелаз через забор: лопата поднята над плечом, чтобы не цеплялась за жерди
+    // Покой: держит лопату перед собой двумя руками, штык торчит вверх перед лицом.
+    rest: avPose(0.225, 0.649, -0.101, 0.22, 0.93, 0.28, 0.15, 0.3, -0.94),
+    // Груз на штыке: лопата на весу перед собой, штык вверх лицом к камере, песок не сыплется.
+    carry: avPose(0.077, 0.669, -0.592, 0.03, 0.72, -0.69, 0.1, 0.8, 0.6),
+    // Замах: лопата занесена над правым плечом вверх-назад, штык целиком в кадре ролика.
+    windup: avPose(0.185, 0.78, 0.316, 0.22, 0.60, 0.77, 0.263, 0.723, -0.639),
+    // Удар сверху вниз: штык всей плоскостью падает перед героем, руки идут за ним.
+    strike: avPose(0.03, -0.086, -0.456, 0.0, -0.72, -0.69, 0, -0.69, 0.72),
+    // Проводка: штык плашмя уходит ещё ниже и ближе к земле, вбивая цель в песок.
+    follow: avPose(0.03, -0.135, -0.434, 0.0, -0.78, -0.63, 0, -0.63, 0.78),
+    // Копание: обе руки на черенке, замах штыком вверх и тычок в песок.
+    digUp: avPose(0.06, 0.494, -0.564, 0.03, 0.45, -0.89, 0, 0.89, 0.45),
+    digDown: avPose(0.05, -0.089, -0.46, 0.0, -0.85, -0.53, 0, -0.53, 0.85),
+    // Перелаз через забор: лопата поднята над плечом, чтобы не цеплялась за жерди.
     climb: avPose(0.42, 0.86, 0.02, 0.42, 0.86, 0.28, 0.2, 0.25, -0.95),
   };
   const AV_GRIP = new THREE.Vector3(0, -1.03, 0);
+  const AV_GRIP_L = new THREE.Vector3(0, -0.62, 0);
   const _avPos = new THREE.Vector3();
   const _avQuat = new THREE.Quaternion();
   const _avHand = new THREE.Vector3();
+  const _avHandL = new THREE.Vector3();
+  const _avIkS = new THREE.Quaternion();
+  const _avIkE = new THREE.Quaternion();
+  const _avProcS = new THREE.Quaternion();
+  const _avProcE = new THREE.Quaternion();
+  const _avEuler = new THREE.Euler();
 
   const avatar = {
     group: root,
@@ -1031,23 +1039,34 @@ export function createAvatar(scene) {
       // Корпус наклоняется вперёд на бегу, в приседе и на перелазе.
       // На замахе герой откидывается чуть назад, на ударе плашмя подаётся вперёд всем телом.
       let swingLean = 0;
+      let swingTwist = 0;
       if (!climbing && st.swingT >= 0) {
         const t = st.swingT;
         const tWind = SHOVEL.hitTime - 0.09;
         const tHit = SHOVEL.hitTime;
         const tFollow = tHit + 0.09;
         if (t < tWind) {
-          swingLean = 0.10 * easeOut(t / tWind);
+          const w = easeOut(t / tWind);
+          swingLean = 0.10 * w;
+          // Замах: корпус доворачивает правое плечо назад, под занесённую лопату
+          swingTwist = -0.28 * w;
         } else if (t < tHit) {
           const k = (t - tWind) / (tHit - tWind);
           swingLean = 0.10 - 0.40 * k * k;
+          // Удар: плечи разворачиваются влево-вперёд, вкладывая вес корпуса в штык
+          swingTwist = -0.28 + 0.50 * k * k;
         } else if (t < tFollow) {
-          swingLean = -0.30 * (1 - 0.3 * ((t - tHit) / (tFollow - tHit)));
+          const k = (t - tHit) / (tFollow - tHit);
+          swingLean = -0.30 * (1 - 0.3 * k);
+          swingTwist = 0.22 * (1 - 0.25 * k);
         } else {
-          swingLean = -0.21 * (1 - easeInOut((t - tFollow) / (SHOVEL.duration - tFollow)));
+          const w = easeInOut(clamp((t - tFollow) / (SHOVEL.duration - tFollow), 0, 1));
+          swingLean = -0.21 * (1 - w);
+          swingTwist = 0.165 * (1 - w);
         }
       }
       upper.rotation.x = -(0.08 * moveK + 0.3 * crEff + 0.34 * ck) + swingLean;
+      upper.rotation.y = swingTwist;
       upper.rotation.z = Math.sin(phase) * 0.04 * moveK + 0.1 * ck;
       head.rotation.x = 0.06 * crEff - 0.04 * moveK - 0.16 * ck;
       head.rotation.y = Math.sin(time * 0.9) * 0.12;
@@ -1105,7 +1124,14 @@ export function createAvatar(scene) {
       _avHand.copy(AV_GRIP).multiplyScalar(SHOVEL_K).applyQuaternion(_avQuat).add(_avPos);
       solveArm(armR, _avHand, 1.0, -0.65, 0.25);
 
-      // Левая рука: мах на бегу, баланс при замахе и ударе, хват забора при перелазе
+      // Левая рука тоже на черенке, выше правой: удар двуручный и в кадре друга.
+      _avHandL.copy(AV_GRIP_L).multiplyScalar(SHOVEL_K).applyQuaternion(_avQuat).add(_avPos);
+      solveArm(armL, _avHandL, -1.0, -0.65, 0.25);
+      _avIkS.copy(armL.shoulder.quaternion);
+      _avIkE.copy(armL.elbow.quaternion);
+
+      // Процедурная левая рука нужна только для перелаза: хват забора и мах для баланса.
+      // На земле обе руки на лопате, поэтому IK-хват плавно уступает ей место по мере перелаза.
       let wantLX = stride * 0.55 - 0.04;
       let wantLZ = -0.1;
       let wantLE = 0.42 + 0.25 * Math.abs(stride);
@@ -1113,24 +1139,19 @@ export function createAvatar(scene) {
         wantLX = -2.35 * ck - 0.1;
         wantLZ = 0.18 * ck - 0.1;
         wantLE = 0.75;
-      } else if (st.swingT >= 0) {
-        const k = clamp(st.swingT / SHOVEL.duration, 0, 1);
-        const hitK = SHOVEL.hitTime / SHOVEL.duration;
-        const w = k < hitK ? k / hitK : 1 - (k - hitK) / (1 - hitK);
-        wantLX = -0.25 - 0.55 * w;
-        wantLZ = -0.1 - 0.62 * w;
-        wantLE = 0.55;
-      } else if (st.digT >= 0) {
-        wantLX = 0.35;
-        wantLZ = -0.2;
-        wantLE = 0.7;
       }
       const armLK = 1 - Math.exp(-stepDt * 14);
       armLX += (wantLX - armLX) * armLK;
       armLZ += (wantLZ - armLZ) * armLK;
       armLE += (wantLE - armLE) * armLK;
-      armL.shoulder.rotation.set(armLX, 0, armLZ);
-      armL.elbow.rotation.x = armLE;
+      if (ck > 0.001) {
+        _avEuler.set(armLX, 0, armLZ);
+        _avProcS.setFromEuler(_avEuler);
+        armL.shoulder.quaternion.slerpQuaternions(_avIkS, _avProcS, ck);
+        _avEuler.set(armLE, 0, 0);
+        _avProcE.setFromEuler(_avEuler);
+        armL.elbow.quaternion.slerpQuaternions(_avIkE, _avProcE, ck);
+      }
 
       loadSand.visible = !!st.sandLoaded && !st.poopLoaded;
       loadPoop.visible = !!st.poopLoaded;
