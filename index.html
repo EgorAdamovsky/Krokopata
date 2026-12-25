@@ -20,6 +20,8 @@
       <div id="damageFlash" aria-hidden="true"></div>
       <div id="deathShade" aria-hidden="true"></div>
       <div id="slowVignette" aria-hidden="true"></div>
+      <div id="slowFlash" aria-hidden="true"></div>
+      <div id="speedLines" aria-hidden="true"></div>
       <div id="cinemaBars" class="cinema-bars" aria-hidden="true"><i></i><i></i></div>
 
       <div id="stealthHud" class="stealth-hud hidden" aria-live="polite"><i></i><span id="stealthText">ТИХО</span></div>
@@ -90,13 +92,16 @@
               <span class="stat-panel__icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24"><path d="M2 20h20l-5.2-8-2.2 3.2L11 8l-9 12zm5.6-8.4a1.1 1.1 0 1 1 0-2.2 1.1 1.1 0 0 1 0 2.2zm4.6-5.8a.9.9 0 1 1 0-1.8.9.9 0 0 1 0 1.8zm5.3 3.1a1 1 0 1 1 0-2 1 1 0 0 1 0 2z"/></svg>
               </span>
-              <span class="stat-panel__label">Песок с лопаты · ПКМ</span>
+              <span class="stat-panel__label">Лопата · ПКМ</span>
               <span id="sandValue" class="stat-panel__value">ГОТОВ</span>
             </div>
             <div class="bar bar--sand"><i id="sandFill"></i></div>
           </div>
           <div class="hud-hints">
-            <kbd>ЛКМ</kbd> бонк <span>·</span> <kbd>ПКМ</kbd> копать / бросать песок <span>·</span> <kbd>ПРОБЕЛ</kbd> рывок <span>·</span> <kbd>SHIFT</kbd> красться
+            <span class="hint"><kbd>ЛКМ</kbd> бонк</span>
+            <span class="hint"><kbd>ПКМ</kbd> копать / бросать песок</span>
+            <span class="hint"><kbd>ПРОБЕЛ</kbd> рывок</span>
+            <span class="hint"><kbd>SHIFT</kbd> красться</span>
           </div>
         </div>
 
@@ -144,14 +149,13 @@
             <div class="controls-grid" aria-label="Управление">
               <div class="control-card"><kbd>WASD</kbd><span>ходить</span></div>
               <div class="control-card"><kbd>МЫШЬ</kbd><span>целиться</span></div>
-              <div class="control-card control-card--hot"><kbd>ЛКМ</kbd><span>бонк, поддеть кучу</span></div>
-              <div class="control-card control-card--cool"><kbd>ПКМ</kbd><span>вскопать песок, швырнуть в пасть</span></div>
+              <div class="control-card control-card--hot"><kbd>ЛКМ</kbd><span>бонк</span></div>
+              <div class="control-card control-card--cool"><kbd>ПКМ</kbd><span>копать, черпнуть, бросок</span></div>
               <div class="control-card"><kbd>ПРОБЕЛ</kbd><span>рывок</span></div>
               <div class="control-card"><kbd>SHIFT</kbd><span>красться ночью</span></div>
             </div>
             <p class="title-howto">
-              <strong>Цель:</strong> загнать всех крокодилов в бассейн. В замахе и после промаха они открывают пасть, это твоё окно: <strong>ПКМ</strong> у земли, вскопать песок, <strong>ПКМ</strong> в пасть, швырнуть, <strong>ЛКМ</strong>, крит-бонк.
-              Ночью крокодилы спят: <strong>SHIFT</strong>, красться, первый тихий удар по спящему, двойной. Кучки на песке поддеваются лопатой: ЛКМ по кучке, потом ЛКМ по крокодилу, говно-бонк.
+              <strong>Цель:</strong> загнать крокодилов в бассейн. В замахе и после промаха пасть открыта: туда песок (<strong>ПКМ</strong> у земли, потом <strong>ПКМ</strong> в пасть) или крит-бонк (<strong>ЛКМ</strong>). Кучки на песке: <strong>ПКМ</strong> черпнуть, <strong>ПКМ</strong> в пасть. Ночью <strong>SHIFT</strong> красться, спящего бей первым.
             </p>
           </div>
 
@@ -160,7 +164,7 @@
 
         <div class="title-foot">
           <span>v2.0 · GitHub Pages</span>
-          <span>Пострадал и ещё как, сука!</span>
+          <span>Прямой эфир из зоопарка</span>
         </div>
       </section>
 
@@ -254,63 +258,51 @@
       <div id="mobileControls" class="mobile-controls hidden" aria-hidden="true">
         <div id="joyBase" class="joy-base"><div id="joyKnob" class="joy-knob"></div></div>
         <div class="mobile-buttons">
-          <button id="btnSwing" class="mobile-btn mobile-btn--swing" type="button">ЛКМ</button>
-          <button id="btnSand" class="mobile-btn mobile-btn--sand" type="button">ПКМ</button>
-          <button id="btnDodge" class="mobile-btn mobile-btn--dodge" type="button">ПРОБЕЛ</button>
-          <button id="btnSneak" class="mobile-btn mobile-btn--sneak" type="button">SHIFT</button>
+          <button id="btnSwing" class="mobile-btn mobile-btn--swing" type="button">БОНК</button>
+          <button id="btnSand" class="mobile-btn mobile-btn--sand" type="button">КОПАТЬ</button>
+          <button id="btnDodge" class="mobile-btn mobile-btn--dodge" type="button">РЫВОК</button>
+          <button id="btnSneak" class="mobile-btn mobile-btn--sneak" type="button">ТИХО</button>
         </div>
       </div>
 
-      <!-- TikTok full UI -->
+      <!-- TikTok full UI: декор поверх игры, клики не ловит -->
       <div id="tiktokOverlay" class="tiktok-ui hidden" aria-hidden="true">
-        <!-- Правая панель действий -->
-        <div class="tiktok-ui__right">
-          <div class="tiktok-ui__avatar">
-            <div class="tiktok-ui__avatar-img"></div>
-            <div class="tiktok-ui__plus">+</div>
-          </div>
-          <button class="tiktok-ui__action" type="button" aria-label="Лайк">
-            <span class="tiktok-ui__icon">❤</span>
-            <span class="tiktok-ui__count" id="ttLikes">0</span>
-          </button>
-          <button class="tiktok-ui__action" type="button" aria-label="Комментарии">
-            <span class="tiktok-ui__icon">💬</span>
-            <span class="tiktok-ui__count">0</span>
-          </button>
-          <button class="tiktok-ui__action" type="button" aria-label="Избранное">
-            <span class="tiktok-ui__icon">★</span>
-            <span class="tiktok-ui__count">0</span>
-          </button>
-          <button class="tiktok-ui__action" type="button" aria-label="Поделиться">
-            <span class="tiktok-ui__icon">↗</span>
-            <span class="tiktok-ui__count">0</span>
-          </button>
-          <div class="tiktok-ui__music">
-            <div class="tiktok-ui__music-disc"></div>
+        <div class="tt-top">
+          <div id="ttAvatar" class="tt-avatar"><span>🪏</span></div>
+          <div class="tt-top__info">
+            <div class="tt-top__live"><i></i>LIVE</div>
+            <div class="tt-top__views"><span id="ttViews">0</span> зрителей</div>
           </div>
         </div>
 
-        <!-- Нижняя часть: описание + хэштеги + звук -->
-        <div class="tiktok-ui__bottom">
-          <div class="tiktok-ui__desc">
-            <span class="tiktok-ui__nick">@krokopata_live</span>
-            <span class="tiktok-ui__text">Проник в зоопарк ради контента 🪏🐊 #крокопата #стрим #зоопарк</span>
+        <div class="tt-actions">
+          <div class="tt-act tt-act--like" id="ttLike">
+            <span class="tt-act__icon">❤</span>
+            <span class="tt-act__count" id="ttLikes">0</span>
           </div>
-          <div class="tiktok-ui__sound">
-            <span class="tiktok-ui__sound-icon">♪</span>
-            <span class="tiktok-ui__sound-text">Оригинальный звук, krokopata_live</span>
+          <div class="tt-act tt-act--comment" id="ttComment">
+            <span class="tt-act__icon">💬</span>
+            <span class="tt-act__count" id="ttComments">0</span>
           </div>
+          <div class="tt-act tt-act--fav" id="ttFav">
+            <span class="tt-act__icon">★</span>
+            <span class="tt-act__count" id="ttFavCount">0</span>
+          </div>
+          <div class="tt-act tt-act--share" id="ttShare">
+            <span class="tt-act__icon">↗</span>
+            <span class="tt-act__count" id="ttShareCount">0</span>
+          </div>
+          <div class="tt-disc" id="ttMusic"><span>♪</span></div>
+          <div id="ttHearts" class="tt-hearts" aria-hidden="true"></div>
         </div>
 
-        <!-- Счётчик просмотров (верхний левый) -->
-        <div class="tiktok-ui__views">
-          <span class="tiktok-ui__live">LIVE</span>
-          <span class="tiktok-ui__views-num" id="ttViews">0</span>
-          <span class="tiktok-ui__views-label">зрителей</span>
-        </div>
+        <div id="tiktokChat" class="tt-chat" aria-hidden="true"></div>
 
-        <!-- Чат (левый нижний) -->
-        <div class="tiktok-ui__chat" id="tiktokChat"></div>
+        <div class="tt-bottom">
+          <div class="tt-bottom__nick">@krokopata_live <span class="tt-bottom__follow">Подписаться</span></div>
+          <div class="tt-bottom__desc">проник в зоопарк ради контента 🪏🐊 <b>#крокопата</b> <b>#стрим</b> <b>#зоопарк</b></div>
+          <div class="tt-bottom__sound"><span class="tt-bottom__note">♪</span><span id="ttSoundTitle">оригинальный звук</span></div>
+        </div>
       </div>
     </div>
 

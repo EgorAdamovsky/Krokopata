@@ -115,6 +115,7 @@ export class Crocodile {
 
     this.stunTime = 0.36;
     this.stunOpen = false;
+    this.stinkTime = 0;
     this.attackCooldown = rand(0.35, 0.75);
     this.biteResolved = false;
 
@@ -414,7 +415,7 @@ export class Crocodile {
         break;
       case 'stunned':
         this.biteResolved = true;
-        this.mouthTarget = this.stunOpen ? 0.42 : 0.015;
+        this.mouthTarget = this.stunOpen ? (this.stinkTime > 0 ? 0.5 : 0.42) : 0.015;
         this.alertRing.visible = false;
         break;
       case 'flee':
@@ -521,16 +522,34 @@ export class Crocodile {
     return true;
   }
 
-  sandFace(dirX = 0, dirZ = 0) {
-    if (this.inPool || this.state === 'flee' || this.state === 'dive') return false;
-    this.flash = 0.55;
-    this.squash = 0.7;
-    this.stunOpen = false;
-    this.knockX += dirX * 2.2;
-    this.knockZ += dirZ * 2.2;
-    this.stunTime = 0.42;
+  /**
+   * Бросок в морду мимо пасти. Песок просто сбивает с толку, а говно бьёт по здоровью,
+   * надолго вырубает с приоткрытой пастью и воняет. Возвращает { hit, fled, hpLeft }.
+   */
+  sandFace(dirX = 0, dirZ = 0, opts = {}) {
+    if (this.inPool || this.state === 'flee' || this.state === 'dive') return { hit: false, fled: false, hpLeft: this.hp };
+    const stink = !!opts.stink;
+    const dmg = opts.dmg ?? 0;
+    this.flash = stink ? 1.25 : 0.55;
+    this.squash = stink ? 1.25 : 0.7;
+    this.hitWhip = stink ? 1.15 : 0.4;
+    this.hitSide = Math.random() < 0.5 ? 1 : -1;
+    this.hopTime = HOP_DUR;
+    this.hopAmp = stink ? 0.24 : 0.1;
+    this.stunOpen = stink;
+    this.knockX += dirX * (stink ? 4.4 : 2.2);
+    this.knockZ += dirZ * (stink ? 4.4 : 2.2);
+
+    this.hp = Math.max(0, this.hp - dmg);
+    if (this.hp <= 0) {
+      this.startFlee();
+      return { hit: true, fled: true, hpLeft: 0 };
+    }
+
+    this.stunTime = opts.stun ?? (stink ? 1.2 : 0.42);
+    this.stinkTime = stink ? this.stunTime : 0;
     this.setState('stunned');
-    return true;
+    return { hit: true, fled: false, hpLeft: this.hp };
   }
 
   getMouthWorld(out) {
@@ -638,6 +657,7 @@ export class Crocodile {
     this.stateTime += dt;
     this.moving = false;
     if (this.hopTime > 0) this.hopTime = Math.max(0, this.hopTime - dt);
+    if (this.stinkTime > 0) this.stinkTime = Math.max(0, this.stinkTime - dt);
 
     switch (this.state) {
       case 'idle': {
@@ -767,10 +787,11 @@ export class Crocodile {
       }
 
       case 'stunned': {
-        this.mouthTarget = this.stunOpen ? 0.42 : 0.015;
+        this.mouthTarget = this.stunOpen ? (this.stinkTime > 0 ? 0.5 : 0.42) : 0.015;
         if (this.stateTime >= this.stunTime) {
           this.attackCooldown = 0.22;
           this.stunOpen = false;
+          this.stinkTime = 0;
           this.setState('chase');
           this.hooks.onAggro?.(this);
         }
@@ -893,8 +914,17 @@ export class Crocodile {
     const mouthSpeed = state === 'lunge' ? 38 : state === 'recover' ? 9 : 11;
     this.mouthOpen += (this.mouthTarget - this.mouthOpen) * (1 - Math.exp(-dt * mouthSpeed));
     let jawAngle = this.mouthOpen;
-    if (state === 'recover') jawAngle += 0.045 * Math.sin(this.animTime * 11);
+    if (state === 'recover') jawAngle += 0.05 * Math.sin(this.animTime * 11);
     if ((state === 'idle') && this.baskOpen) jawAngle += 0.02 * Math.sin(this.animTime * 3.1 + this.phase);
+    if (state === 'windup') {
+      // Пасть раскрывается всё шире, челюсти мелко трясутся перед броском
+      const wk = clamp(this.stateTime / this.windupTime, 0, 1);
+      jawAngle += 0.035 * Math.sin(this.animTime * 54) * wk;
+      if (wk > 0.7) jawAngle = Math.min(1.04, jawAngle + (wk - 0.7) * 0.38);
+    }
+    if (state === 'stunned' && this.stinkTime > 0) {
+      jawAngle += 0.055 * Math.sin(this.animTime * 15);
+    }
     this.jawPivot.rotation.x = jawAngle;
 
     const windK = state === 'windup' ? clamp(this.stateTime / this.windupTime, 0, 1) : 0;
@@ -923,29 +953,42 @@ export class Crocodile {
     let sclZ = 1 + sq * 0.11;
 
     if (state === 'windup') {
-      rotX -= 0.19 * rear;
-      rigY += 0.07 * rear;
-      sclY += 0.035 * rear;
-      sclZ -= 0.025 * rear;
-      rotZ += Math.sin(this.animTime * 44) * 0.012 * windK;
+      // Приседает и сжимается, как пружина, корпус отъезжает назад, трясётся от нетерпения
+      rotX -= 0.27 * rear;
+      rigY -= 0.065 * rear;
+      sclY += -0.035 * rear;
+      sclZ -= 0.075 * rear;
+      rotZ += Math.sin(this.animTime * 44) * 0.022 * windK;
+      rigY += Math.sin(this.animTime * 30) * 0.012 * windK;
     } else if (state === 'lunge') {
-      rotX += 0.16 * lungeArc;
-      sclZ += 0.11 * lungeArc;
-      rigY += 0.16 * lungeArc;
+      // Рывок всем телом: корпус вытягивается и подпрыгивает вперёд
+      rotX += 0.27 * lungeArc;
+      sclZ += 0.18 * lungeArc;
+      rigY += 0.1 * lungeArc;
+      rotZ += Math.sin(lungeK * Math.PI * 2) * 0.05 * lungeArc;
     } else if (state === 'stir') {
-      rotZ += 0.08 * Math.sin(this.stateTime * 26) * (1 - this.stateTime / this.stirTime);
-      rigY += 0.02 * Math.abs(Math.sin(this.stateTime * 18));
+      rotZ += 0.12 * Math.sin(this.stateTime * 26) * (1 - this.stateTime / this.stirTime);
+      rigY += 0.03 * Math.abs(Math.sin(this.stateTime * 18));
+      rotX += 0.06 * Math.sin(clamp(this.stateTime / this.stirTime, 0, 1) * Math.PI);
     } else if (state === 'recover') {
+      // Тяжело дышит, оседает на брюхо и пошатывается
       const pant = Math.sin(this.animTime * 11);
-      rigY -= 0.03 * (1 - recK * 0.35);
-      sclY += -0.025 + 0.02 * pant;
-      rotX += 0.025 * pant;
+      rigY -= 0.055 * (1 - recK * 0.3);
+      sclY += -0.04 + 0.036 * pant;
+      rotX += 0.035 * pant + 0.05 * (1 - recK * 0.4);
+      rotZ += Math.sin(this.animTime * 3.4) * 0.055 * (1 - recK * 0.35);
     } else if (state === 'stunned') {
       const fade = Math.max(0, 1 - stunK);
-      rotZ += Math.sin(this.stateTime * 26) * 0.13 * fade;
-      rotX += Math.sin(this.stateTime * 21) * 0.04 * fade;
-      rigY += Math.abs(Math.sin(this.stateTime * 14)) * 0.03 * fade;
-      sclX += Math.sin(this.stateTime * 31) * 0.025 * fade;
+      rotZ += Math.sin(this.stateTime * 26) * 0.16 * fade;
+      rotX += Math.sin(this.stateTime * 21) * 0.05 * fade;
+      rigY += Math.abs(Math.sin(this.stateTime * 14)) * 0.035 * fade;
+      sclX += Math.sin(this.stateTime * 31) * 0.03 * fade;
+      if (this.stinkTime > 0) {
+        // Вонь: крокодил брезгливо мотает корпусом и пытается отпрянуть
+        rigY -= 0.03 * fade;
+        rotX -= 0.06 * fade + 0.035 * Math.sin(this.stateTime * 9);
+        rotZ += Math.sin(this.stateTime * 12) * 0.07 * fade;
+      }
     } else if (isDive) {
       rotX += -0.38 * Math.sin(diveK * Math.PI) + 0.52 * Math.pow(diveK, 2.2);
       sclZ += 0.08;
@@ -973,27 +1016,41 @@ export class Crocodile {
     if (isSwim) hx += 0.06 * Math.sin(this.animTime * 2.0);
     if (state === 'stir') hx += -0.16 * Math.sin(clamp(this.stateTime / this.stirTime, 0, 1) * Math.PI);
     if (sleeping) hx += -0.06;
-    if (state === 'windup') hx -= 0.32 * rear;
-    if (state === 'lunge') hx += 0.2 * lungeArc;
-    if (state === 'recover') hx += -0.12 + 0.08 * Math.sin(this.animTime * 10);
-    if (state === 'stunned') hx += -0.08 + 0.06 * Math.sin(this.animTime * 14 + 1);
+    if (state === 'windup') hx -= 0.46 * rear;
+    if (state === 'lunge') hx += 0.3 * lungeArc;
+    if (state === 'recover') hx += -0.2 + 0.11 * Math.sin(this.animTime * 9.5) - 0.05 * recK;
+    if (state === 'stunned') hx += -0.1 + 0.07 * Math.sin(this.animTime * 14 + 1) + (this.stinkTime > 0 ? 0.05 * Math.sin(this.stateTime * 17) : 0);
     if (isDive) hx += -0.14 * Math.sin(diveK * Math.PI) + 0.1 * diveK;
 
     this.headPivot.position.z =
       this.headBaseZ +
-      (state === 'lunge' ? lungeArc * 0.26 : 0) -
-      (state === 'windup' ? rear * 0.07 : 0) -
-      (state === 'recover' ? recK * 0.025 : 0);
+      (state === 'lunge' ? lungeArc * 0.44 : 0) -
+      (state === 'windup' ? rear * 0.16 : 0) -
+      (state === 'recover' ? recK * 0.04 : 0);
     this.headPivot.rotation.x = hx;
 
     let hy = 0.05 * Math.sin(this.animTime * 0.8 + this.phase);
     if (isSwim) hy *= 0.4;
-    if (state === 'recover') hy += Math.sin(this.animTime * 6.5) * 0.09 * (1 - recK * 0.4);
-    if (state === 'stunned') hy += Math.sin(this.stateTime * 20) * 0.16 * Math.max(0, 1 - stunK);
-    if (state === 'windup') hy *= 0.4;
-    hy += this.hitWhip * this.hitSide * 0.28;
+    if (state === 'recover') hy += Math.sin(this.animTime * 5.8) * 0.14 * (1 - recK * 0.35);
+    if (state === 'stunned') {
+      const fadeY = Math.max(0, 1 - stunK);
+      hy += Math.sin(this.stateTime * 20) * 0.22 * fadeY;
+      if (this.stinkTime > 0) hy += Math.sin(this.stateTime * 31) * 0.1 * fadeY;
+    }
+    if (state === 'windup') {
+      hy = hy * 0.25 + Math.sin(this.animTime * 38) * 0.03 * windK;
+    }
+    hy += this.hitWhip * this.hitSide * 0.32;
     this.headPivot.rotation.y = hy;
-    this.headPivot.rotation.z = state === 'stunned' ? Math.sin(this.stateTime * 17) * 0.1 * Math.max(0, 1 - stunK) : 0;
+
+    let hz = 0;
+    if (state === 'stunned') {
+      const fadeZ = Math.max(0, 1 - stunK);
+      hz += Math.sin(this.stateTime * 17) * 0.12 * fadeZ + Math.sin(this.stateTime * 23) * 0.06 * fadeZ;
+    }
+    if (state === 'windup') hz += Math.sin(this.animTime * 40) * 0.03 * windK;
+    if (state === 'lunge') hz += Math.sin(lungeK * Math.PI) * -0.13 * this.hitSide;
+    this.headPivot.rotation.z = hz;
 
     // Лапы
     for (let i = 0; i < this.legs.length; i++) {

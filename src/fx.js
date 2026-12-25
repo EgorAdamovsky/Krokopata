@@ -237,6 +237,30 @@ export class FX {
     }
   }
 
+  // Говно летит с лопаты плотной дугой: крупнее и тяжелее песка, с вонючим шлейфом
+  poopStream(start, end, duration, count = 26) {
+    const gravity = 8.5;
+    for (let i = 0; i < count; i++) {
+      const delay = rand(0, duration * 0.28);
+      const travel = Math.max(0.08, duration - delay);
+      const dx = end.x - start.x;
+      const dy = end.y - start.y;
+      const dz = end.z - start.z;
+      const vx = dx / travel + rand(-0.3, 0.3);
+      const vy = dy / travel + 0.5 * gravity * travel + rand(-0.14, 0.34);
+      const vz = dz / travel + rand(-0.3, 0.3);
+      const stink = i % 4 === 0;
+      this.spawn(start.x + rand(-0.07, 0.07), start.y + rand(-0.07, 0.07), start.z + rand(-0.07, 0.07), vx, vy, vz, {
+        color: pick(stink ? PARTICLE_COLORS.stink : PARTICLE_COLORS.poop),
+        gravity: stink ? 4.5 : gravity,
+        drag: stink ? 0.6 : 0,
+        life: travel + 0.03,
+        size: stink ? rand(0.04, 0.075) : rand(0.038, 0.082),
+        bounce: false,
+      });
+    }
+  }
+
   ring(pos, color = 0xffe066, maxScale = 1.6, duration = 0.28) {
     const item = this.rings.find((r) => !r.active) || this.rings[0];
     item.active = true;

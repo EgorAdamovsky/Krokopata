@@ -101,28 +101,35 @@ export const NIGHT = {
   sneakScore: 320,
 };
 
-// Кучки, которые крокодилы оставляют на песке. Лопатой поддеваются, а потом можно сделать говно-бонк.
+// Кучки, которые крокодилы оставляют на песке. Говно работает так же, как песок:
+// ПКМ зачерпывает кучку лопатой, второй ПКМ бросает её в открытую пасть. Только эффективнее песка.
 export const POOP = {
   range: 3.5,
   yawTol: 0.42,
   pitchTol: 0.62,
-  scoopScore: 180,
+  scoopTime: 0.34,
+  scoopScore: 120,
+  cooldown: 0.46,
   hitScore: 260,
   hitDamage: 2,
   stun: 1.4,
   throwScore: 600,
+  missScore: 180,
+  missDamage: 1,
+  missStun: 1.2,
+  throwNoise: 1.8,
   countBase: 2,
   maxPiles: 5,
   spawnEvery: 9,
 };
 
-// Замедление в момент броска крокодила.
+// Замедление в момент броска крокодила: время почти встаёт, камера наезжает.
 export const SLOWMO = {
-  duration: 0.75,
-  cooldown: 1.2,
-  scale: 0.22,
-  triggerDist: 10.5,
-  fov: 6,
+  duration: 0.95,
+  cooldown: 1.1,
+  scale: 0.17,
+  triggerDist: 11,
+  fov: 13,
 };
 
 export const BONK_WORDS = ['ХЛОБЫСЬ!', 'БОНК!', 'ХРЯСЬ!', 'ШЛЁП!', 'БАМ!', 'БОНЬК!', 'ЧПОК!', 'ХЛОБ!'];

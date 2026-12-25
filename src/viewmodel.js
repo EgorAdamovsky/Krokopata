@@ -1,11 +1,52 @@
 import * as THREE from 'three';
 import { clamp, lerp, easeInOut, easeOutCubic, SHOVEL, SAND } from './config.js';
 
-// Лопата держится справа, штык, на уровне лица, черенок уходит вниз к перчатке
-const SHOVEL_POS = new THREE.Vector3(0.05, -0.35, -0.75);
-const SHOVEL_ROT = new THREE.Euler(0.35, -0.05, 0, 'XYZ');
-const SHOVEL_SCALE = 0.64;
+const SHOVEL_SCALE = 0.55;
 const SAND_DUR = 0.44;
+
+const UP = new THREE.Vector3(0, 1, 0);
+
+/**
+ * Поза лопаты в пространстве камеры: куда смотрит черенок (к штыку) и куда смотрит лицо штыка.
+ * Модель лопаты: +Y вдоль черенка к штыку, +Z лицевая сторона штыка, D-рукоять на y = -1.04.
+ */
+function makePose(px, py, pz, dx, dy, dz, nx, ny, nz) {
+  const pos = new THREE.Vector3(px, py, pz);
+  const y = new THREE.Vector3(dx, dy, dz).normalize();
+  const z = new THREE.Vector3(nx, ny, nz);
+  z.addScaledVector(y, -z.dot(y)).normalize();
+  const x = new THREE.Vector3().crossVectors(y, z);
+  const m = new THREE.Matrix4().makeBasis(x, y, z);
+  return { pos, quat: new THREE.Quaternion().setFromRotationMatrix(m) };
+}
+
+// Ключевые позы. Подбирались так, чтобы штык не закрывал прицел и был виден сбоку-справа.
+const POSE = {
+  // Спокойная стойка: лопата справа по диагонали, штык выше и левее D-рукояти.
+  idle: makePose(0.37, -0.47, -0.56, -0.24, 0.46, -0.85, 0.1, 0.56, 0.82),
+  // Замах сверху-справа: лопата взлетает над плечом, штык направлен вверх.
+  windup: makePose(0.44, -0.08, -0.44, 0.1, 0.92, -0.38, 0.12, 0.3, 0.94),
+  // Удар: рубящее движение сверху-справа вниз-вперёд, штык проносится через центр.
+  strike: makePose(0.24, -0.22, -0.5, -0.22, -0.42, -0.88, 0.15, 0.35, 0.92),
+  // Добивка после контакта: штык уходит ещё ниже.
+  strikeLow: makePose(0.2, -0.36, -0.5, -0.2, -0.62, -0.76, 0.12, 0.5, 0.86),
+  // Копание: замах перед тычком в землю.
+  digUp: makePose(0.34, -0.2, -0.5, -0.12, 0.3, -0.95, 0.1, 0.7, 0.7),
+  // Тычок штыком в песок перед собой.
+  digDown: makePose(0.22, -0.26, -0.55, -0.15, -0.5, -0.85, 0.1, 0.6, 0.8),
+  // Бросок: замах вправо-назад.
+  throwWind: makePose(0.42, -0.26, -0.42, 0.28, 0.5, -0.82, 0.1, 0.5, 0.86),
+  // Бросок: штык смахивает содержимое вперёд-влево.
+  throwStrike: makePose(0.16, -0.3, -0.52, -0.24, 0.16, -0.96, 0.2, 0.8, 0.56),
+};
+
+// Точки хвата в локальных координатах лопаты: правая рука на D-рукояти, левая на черенке.
+const GRIP_RIGHT = new THREE.Vector3(0, -1.03, 0.03);
+const GRIP_LEFT = new THREE.Vector3(0, -0.06, 0.03);
+
+// Плечи в пространстве камеры, откуда тянутся рукава.
+const SHOULDER_RIGHT = new THREE.Vector3(0.44, -0.58, 0.02);
+const SHOULDER_LEFT = new THREE.Vector3(-0.42, -0.52, 0.0);
 
 export function createViewmodel(camera) {
   const root = new THREE.Group();
@@ -13,9 +54,8 @@ export function createViewmodel(camera) {
   camera.add(root);
 
   // ================= МАТЕРИАЛЫ =================
-  // Суровая хозяйственная лопата: тёмная кованая сталь без краски, вытертое дерево, ржавчина и грязь. Без красного и звёзд.
+  // Суровая хозяйственная лопата: тёмная кованая сталь без краски, вытертое дерево, ржавчина и грязь.
   const woodMat = new THREE.MeshStandardMaterial({ color: 0x7d5a36, roughness: 0.9, flatShading: true });
-  const woodDark = new THREE.MeshStandardMaterial({ color: 0x49311c, roughness: 0.9, flatShading: true });
   const gripMat = new THREE.MeshStandardMaterial({ color: 0x5c4026, roughness: 0.86, flatShading: true });
   const gripDark = new THREE.MeshStandardMaterial({ color: 0x2a2622, roughness: 0.96, flatShading: true });
   const steelMat = new THREE.MeshStandardMaterial({
@@ -42,6 +82,7 @@ export function createViewmodel(camera) {
   const gloveMat = new THREE.MeshStandardMaterial({ color: 0xf3b23a, roughness: 0.82, flatShading: true });
   const gloveDark = new THREE.MeshStandardMaterial({ color: 0xb97a22, roughness: 0.86, flatShading: true });
   const sleeveMat = new THREE.MeshStandardMaterial({ color: 0xf4c84b, roughness: 0.86, flatShading: true });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xe9a87c, roughness: 0.88, flatShading: true });
   const sandLight = new THREE.MeshStandardMaterial({ color: 0xf6d391, roughness: 1, flatShading: true });
   const sandMid = new THREE.MeshStandardMaterial({ color: 0xe5b46a, roughness: 1, flatShading: true });
   const sandDark = new THREE.MeshStandardMaterial({ color: 0xcc9750, roughness: 1, flatShading: true });
@@ -56,7 +97,7 @@ export function createViewmodel(camera) {
   shaft.position.y = -0.08;
   shovel.add(shaft);
 
-  // Тёмная обмотка и оранжевые кольца на черенке
+  // Тёмная обмотка и кольца на черенке
   const wrap = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.038, 0.3, 8), gripDark);
   wrap.position.y = -0.2;
   shovel.add(wrap);
@@ -95,12 +136,12 @@ export function createViewmodel(camera) {
   collarRib.position.y = 0.605;
   shovel.add(collarRib);
 
-  // Плечики штыка, площадка, куда входит стакан
+  // Плечики штыка
   const step = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.055, 0.062), steelDark);
   step.position.set(0, 0.89, 0);
   shovel.add(step);
 
-  // Обычная штыковая лопата: узкое длинное лезвие, закруглённый носок
+  // Штыковая лопата: узкое длинное лезвие, закруглённый носок
   const bladeShape = new THREE.Shape();
   bladeShape.moveTo(-0.11, 0);
   bladeShape.lineTo(0.11, 0);
@@ -132,7 +173,7 @@ export function createViewmodel(camera) {
   blade.position.y = 0.9;
   shovel.add(blade);
 
-  // Потёртости, ржавые пятна и царапины на кованой стали
+  // Потёртости, ржавые пятна и царапины
   const chipGeo = new THREE.CircleGeometry(1, 8);
   const chipDefs = [
     { x: 0.16, y: 1.08, s: [0.045, 0.075], r: 0.5, mat: rustMat },
@@ -150,7 +191,7 @@ export function createViewmodel(camera) {
     shovel.add(chip);
   }
 
-  // Продолжение стакана на штыке и заклёпки
+  // Ребро жёсткости и заклёпки
   const rib = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.3, 0.03), steelDark);
   rib.position.set(0, 1.05, 0.03);
   shovel.add(rib);
@@ -163,7 +204,7 @@ export function createViewmodel(camera) {
     shovel.add(rivet2);
   }
 
-  // Налипшая грязь на штыке
+  // Налипшая грязь
   const dirtGeo = new THREE.CircleGeometry(1, 9);
   const dirtDefs = [
     { x: 0.11, y: 1.02, s: [0.06, 0.085], r: 0.4 },
@@ -178,7 +219,7 @@ export function createViewmodel(camera) {
     shovel.add(dirt);
   }
 
-  // Куча песка на штыке, растёт по мере перезарядки
+  // Куча песка на штыке, растёт по мере копания
   const sandHeap = new THREE.Group();
   sandHeap.position.set(0.01, 1.07, 0.05);
   const heapParts = [
@@ -197,14 +238,15 @@ export function createViewmodel(camera) {
   }
   shovel.add(sandHeap);
 
-  // Куча навоза на штыке после того, как поддел кучку лопатой
+  // Куча говна на штыке (после зачерпывания кучки)
   const poopHeap = new THREE.Group();
   poopHeap.position.set(0.04, 1.0, 0.075);
   const poopParts = [
-    { geo: new THREE.IcosahedronGeometry(0.1, 0), mat: poopMat, pos: [0, 0.01, 0.02], scale: [1.2, 0.72, 0.65], rot: [0.3, 0.4, 0.1] },
-    { geo: new THREE.IcosahedronGeometry(0.075, 0), mat: poopLight, pos: [-0.085, -0.01, 0.035], scale: [1.1, 0.7, 0.6], rot: [0.5, 0.1, 0.5] },
-    { geo: new THREE.IcosahedronGeometry(0.07, 0), mat: poopDark, pos: [0.08, -0.03, 0.03], scale: [1.15, 0.66, 0.6], rot: [0.2, 0.6, 0.2] },
-    { geo: new THREE.IcosahedronGeometry(0.055, 0), mat: poopLight, pos: [0.0, 0.085, 0.02], scale: [1.0, 0.8, 0.6], rot: [0.1, 0.2, 0.7] },
+    { geo: new THREE.IcosahedronGeometry(0.11, 0), mat: poopMat, pos: [0, 0.01, 0.02], scale: [1.2, 0.72, 0.65], rot: [0.3, 0.4, 0.1] },
+    { geo: new THREE.IcosahedronGeometry(0.08, 0), mat: poopLight, pos: [-0.085, -0.01, 0.035], scale: [1.1, 0.7, 0.6], rot: [0.5, 0.1, 0.5] },
+    { geo: new THREE.IcosahedronGeometry(0.075, 0), mat: poopDark, pos: [0.08, -0.03, 0.03], scale: [1.15, 0.66, 0.6], rot: [0.2, 0.6, 0.2] },
+    { geo: new THREE.IcosahedronGeometry(0.06, 0), mat: poopLight, pos: [0.0, 0.09, 0.02], scale: [1.0, 0.8, 0.6], rot: [0.1, 0.2, 0.7] },
+    { geo: new THREE.IcosahedronGeometry(0.045, 0), mat: poopMat, pos: [-0.02, 0.16, 0.01], scale: [0.9, 0.85, 0.7], rot: [0.5, 0.3, 0.2] },
   ];
   for (const def of poopParts) {
     const part = new THREE.Mesh(def.geo, def.mat);
@@ -216,43 +258,47 @@ export function createViewmodel(camera) {
   poopHeap.visible = false;
   shovel.add(poopHeap);
 
-  // Точка схода песка с лопаты
+  // Точка схода песка и говна с лопаты
   const sandTip = new THREE.Object3D();
   sandTip.position.set(0.015, 1.07, 0.14);
   shovel.add(sandTip);
 
-  // Перчатка на черенке
-  const hand = new THREE.Group();
-  {
-    const palm = new THREE.Mesh(new THREE.SphereGeometry(0.115, 8, 6), gloveMat);
-    palm.scale.set(1.04, 1.18, 0.98);
-    hand.add(palm);
+  // ================= РУКИ =================
+  // Рука: перчатка в начале координат, рукав уходит вниз по -Y к плечу. +Y смотрит от плеча к черенку.
+  function makeArm(glove, gloveCuff, sleeve, cuffCol) {
+    const g = new THREE.Group();
+    const palm = new THREE.Mesh(new THREE.SphereGeometry(0.082, 8, 6), glove);
+    palm.scale.set(1.0, 1.12, 0.98);
+    g.add(palm);
+    // Пальцы обхватывают черенок спереди (по +Z от ладони)
     for (let i = 0; i < 3; i++) {
-      const finger = new THREE.Mesh(new THREE.SphereGeometry(0.052, 7, 5), gloveMat);
-      finger.position.set(-0.062 + i * 0.062, 0.035, 0.075);
-      finger.scale.set(0.92, 1.2, 0.75);
-      hand.add(finger);
+      const finger = new THREE.Mesh(new THREE.SphereGeometry(0.04, 7, 5), glove);
+      finger.position.set(-0.044 + i * 0.044, 0.03, 0.055);
+      finger.scale.set(0.95, 1.25, 0.8);
+      g.add(finger);
     }
-    const thumb = new THREE.Mesh(new THREE.SphereGeometry(0.055, 7, 5), gloveMat);
-    thumb.position.set(-0.102, -0.005, 0.02);
+    const thumb = new THREE.Mesh(new THREE.SphereGeometry(0.04, 7, 5), glove);
+    thumb.position.set(-0.075, -0.01, 0.015);
     thumb.scale.set(1.2, 0.72, 1);
-    hand.add(thumb);
-    const cuffBand = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.128, 0.045, 8), gloveDark);
-    cuffBand.position.y = -0.105;
-    hand.add(cuffBand);
-    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.135, 0.14, 8), sleeveMat);
-    cuff.position.y = -0.185;
-    hand.add(cuff);
-    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.15, 0.5, 8), sleeveMat);
-    sleeve.position.y = -0.49;
-    hand.add(sleeve);
-    hand.position.set(0.02, -0.06, 0.03);
-    hand.rotation.z = 0.16;
-    hand.scale.setScalar(1.18);
-    shovel.add(hand);
+    g.add(thumb);
+    const cuffBand = new THREE.Mesh(new THREE.CylinderGeometry(0.086, 0.092, 0.04, 8), gloveCuff);
+    cuffBand.position.y = -0.078;
+    g.add(cuffBand);
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.098, 0.1, 8), sleeve);
+    cuff.position.y = -0.138;
+    g.add(cuff);
+    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.1, 0.3, 8), sleeve);
+    forearm.position.y = -0.32;
+    g.add(forearm);
+    g.userData.cuffCol = cuffCol;
+    return g;
   }
 
-  // Световой след от взмаха
+  const armRight = makeArm(gloveMat, gloveDark, sleeveMat, 0);
+  const armLeft = makeArm(skinMat, gloveDark, sleeveMat, 1);
+  root.add(armRight, armLeft);
+
+  // Световой след от взмаха (дуга в пространстве камеры)
   const smearMat = new THREE.MeshBasicMaterial({
     color: 0xfff0c0,
     transparent: true,
@@ -263,8 +309,8 @@ export function createViewmodel(camera) {
     blending: THREE.AdditiveBlending,
     toneMapped: false,
   });
-  const smear = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.42, 24, 1, Math.PI * 0.05, Math.PI * 0.85), smearMat);
-  smear.position.set(0.22, -0.28, -0.9);
+  const smear = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.5, 28, 1, Math.PI * 0.05, Math.PI * 0.8), smearMat);
+  smear.position.set(0.2, -0.16, -1.0);
   smear.renderOrder = 6;
   smear.visible = false;
   root.add(smear);
@@ -277,6 +323,7 @@ export function createViewmodel(camera) {
     }
   });
 
+  // ================= СОСТОЯНИЕ АНИМАЦИЙ =================
   let swingT = -1;
   let sandT = -1;
   let impactT = -1;
@@ -291,13 +338,25 @@ export function createViewmodel(camera) {
   let sneakCur = 0;
   let stinkT = 0;
   let digAnimT = -1;
+  let digDur = SAND.digTime;
 
-  function applyPose(group, basePos, baseRot, px, py, pz, rx, ry, rz) {
-    group.position.set(basePos.x + px, basePos.y + py, basePos.z + pz);
-    group.rotation.set(baseRot.x + rx, baseRot.y + ry, baseRot.z + rz);
+  // Временные объекты, чтобы не мусорить в кадре
+  const _pos = new THREE.Vector3();
+  const _qa = new THREE.Quaternion();
+  const _qb = new THREE.Quaternion();
+  const _twist = new THREE.Quaternion();
+  const _euler = new THREE.Euler();
+  const _hand = new THREE.Vector3();
+  const _shoulder = new THREE.Vector3();
+  const _armDir = new THREE.Vector3();
+
+  function blendPose(outPos, outQuat, a, b, k) {
+    outPos.lerpVectors(a.pos, b.pos, k);
+    outQuat.slerpQuaternions(a.quat, b.quat, k);
   }
 
-  applyPose(shovel, SHOVEL_POS, SHOVEL_ROT, 0, 0, 0, 0, 0, 0);
+  let smearK = -1;
+  let swingRoll = 0;
 
   return {
     root,
@@ -325,6 +384,7 @@ export function createViewmodel(camera) {
       idleTime = 0;
       heapScale = 0;
       digAnimT = -1;
+      digDur = SAND.digTime;
       sneakCur = 0;
       poopLoaded = false;
       poopHeap.visible = false;
@@ -341,8 +401,9 @@ export function createViewmodel(camera) {
       sandT = 0;
     },
 
-    startDig() {
+    startDig(duration = SAND.digTime) {
       digAnimT = 0;
+      digDur = Math.max(0.2, duration);
     },
 
     onHit(crit = false) {
@@ -389,7 +450,7 @@ export function createViewmodel(camera) {
       }
       if (digAnimT >= 0) {
         digAnimT += dt;
-        if (digAnimT >= SAND.digTime) digAnimT = -1;
+        if (digAnimT >= digDur) digAnimT = -1;
       }
       if (impactT >= 0) {
         impactT += dt;
@@ -404,178 +465,190 @@ export function createViewmodel(camera) {
         if (hurtT <= 0) hurtT = -1;
       }
 
-      // Дыхание, шаг и покачивание
-      const bobX = Math.cos(bobPhase * 0.5) * 0.015 * speedFactor + Math.sin(idleTime * 1.25) * 0.004;
-      const bobY = Math.abs(Math.sin(bobPhase)) * 0.026 * speedFactor + Math.sin(idleTime * 1.7) * 0.0045;
-      const walkRoll = Math.sin(bobPhase) * 0.024 * speedFactor;
-      const tremble = Math.sin(idleTime * 46) * 0.005 * lowHealth;
+      // --- Базовая поза и выбор ключевых поз под действие ---
+      let poseA = POSE.idle;
+      let poseB = POSE.idle;
+      let blend = 0;
+      smearK = -1;
 
-      let px = -bobX - swayX * 0.0007 + Math.sin(idleTime * 0.9) * 0.004 + tremble;
-      let py = bobY + swayY * 0.0006 + Math.sin(idleTime * 1.8) * 0.006;
-      let pz = 0;
-      let rx = swayY * 0.0002 + Math.sin(idleTime * 1.1) * 0.006 + tremble * 0.6;
-      let ry = -swayX * 0.0006 + Math.sin(idleTime * 0.7) * 0.012;
-      let rz = -swayX * 0.0007 + walkRoll + Math.sin(idleTime * 1.2) * 0.008;
+      if (swingT >= 0) {
+        const t = swingT;
+        const tWind = 0.1;
+        const tHit = SHOVEL.hitTime;
+        if (t < tWind) {
+          // Замах: плавно и быстро взлетаем над плечом
+          poseA = POSE.idle;
+          poseB = POSE.windup;
+          blend = easeOutCubic(clamp(t / tWind, 0, 1));
+        } else if (t < tHit) {
+          // Рубящий удар: разгон сверху-справа вниз-вперёд
+          const k = clamp((t - tWind) / (tHit - tWind), 0, 1);
+          poseA = POSE.windup;
+          poseB = POSE.strike;
+          blend = k * k;
+          smearK = k;
+        } else if (t < tHit + 0.07) {
+          // Проводка после контакта
+          const k = easeOutCubic(clamp((t - tHit) / 0.07, 0, 1));
+          poseA = POSE.strike;
+          poseB = POSE.strikeLow;
+          blend = k;
+          smearK = 1;
+        } else {
+          // Возврат в стойку
+          const k = easeInOut(clamp((t - tHit - 0.07) / (SHOVEL.duration - tHit - 0.07), 0, 1));
+          poseA = POSE.strikeLow;
+          poseB = POSE.idle;
+          blend = k;
+        }
+      } else if (sandT >= 0) {
+        const t = sandT;
+        if (t < 0.1) {
+          poseA = POSE.idle;
+          poseB = POSE.throwWind;
+          blend = easeInOut(clamp(t / 0.1, 0, 1));
+        } else if (t < 0.23) {
+          poseA = POSE.throwWind;
+          poseB = POSE.throwStrike;
+          blend = easeOutCubic(clamp((t - 0.1) / 0.13, 0, 1));
+        } else {
+          poseA = POSE.throwStrike;
+          poseB = POSE.idle;
+          blend = easeInOut(clamp((t - 0.23) / (SAND_DUR - 0.23), 0, 1));
+        }
+      } else if (digAnimT >= 0) {
+        const d = clamp(digAnimT / digDur, 0, 1);
+        if (d < 0.28) {
+          poseA = POSE.idle;
+          poseB = POSE.digUp;
+          blend = easeInOut(d / 0.28);
+        } else if (d < 0.62) {
+          poseA = POSE.digUp;
+          poseB = POSE.digDown;
+          blend = easeInOut((d - 0.28) / 0.34);
+        } else {
+          poseA = POSE.digDown;
+          poseB = POSE.idle;
+          blend = easeInOut((d - 0.62) / 0.38);
+        }
+      }
+
+      blendPose(_pos, _qa, poseA, poseB, blend);
+
+      // --- Дыхание, шаг, покачивание от мыши ---
+      const bobX = Math.cos(bobPhase * 0.5) * 0.012 * speedFactor + Math.sin(idleTime * 1.25) * 0.003;
+      const bobY = Math.abs(Math.sin(bobPhase)) * 0.02 * speedFactor + Math.sin(idleTime * 1.7) * 0.004;
+      const walkRoll = Math.sin(bobPhase) * 0.02 * speedFactor;
+      const tremble = Math.sin(idleTime * 46) * 0.004 * lowHealth;
+
+      _pos.x += -bobX - swayX * 0.0008 + tremble;
+      _pos.y += bobY + swayY * 0.0006;
+      _pos.z += swayY * 0.0002;
+
+      _euler.set(
+        swayY * 0.0003 + Math.sin(idleTime * 1.1) * 0.008 + tremble * 0.6,
+        -swayX * 0.0007 + Math.sin(idleTime * 0.7) * 0.012,
+        walkRoll + Math.sin(idleTime * 1.2) * 0.01 - swayX * 0.0007,
+        'XYZ',
+      );
+      _twist.setFromEuler(_euler);
+      _qa.multiply(_twist);
 
       // Выход из-за кадра в начале смены
       if (introT < 1) {
         const e = easeOutCubic(clamp(introT, 0, 1));
-        py -= (1 - e) * 0.42;
-        rz -= (1 - e) * 0.26;
-        px += (1 - e) * 0.08;
-      }
-
-      // --- Замах и хлыст лопатой ---
-      let smearK = -1;
-      if (swingT >= 0) {
-        const t = swingT;
-        if (t < 0.11) {
-          const k = easeInOut(t / 0.11);
-          // Замах: поднимаем лопату вверх-назад
-          rz += -0.25 * k;
-          rx += -1.0 * k;
-          ry += 0.12 * k;
-          px += 0.05 * k;
-          py += 0.45 * k;
-          pz += 0.1 * k;
-        } else if (t < 0.255) {
-          const k = easeInOut((t - 0.11) / 0.145);
-          // Удар: резко вниз-вперёд
-          rz += lerp(-0.25, 0.35, k);
-          rx += lerp(-1.0, 1.4, k);
-          ry += lerp(0.12, -0.08, k);
-          px += lerp(0.05, -0.25, k);
-          py += lerp(0.45, -0.7, k);
-          pz += lerp(0.1, -0.2, k);
-          smearK = clamp((t - 0.11) / 0.145, 0, 1);
-        } else {
-          const k = easeInOut(clamp((t - 0.255) / (SHOVEL.duration - 0.255), 0, 1));
-          rz += lerp(0.35, -0.08, k);
-          rx += lerp(1.4, 0, k);
-          ry += lerp(-0.08, 0, k);
-          px += lerp(-0.25, 0.03, k);
-          py += lerp(-0.7, 0.02, k);
-          pz += lerp(-0.2, 0, k);
-          if (k > 0.55) {
-            const back = Math.sin(((k - 0.55) / 0.45) * Math.PI);
-            rz += -0.035 * back;
-            px += 0.015 * back;
-          }
-        }
-      } else if (sandT >= 0) {
-        // Зачерпнуть и швырнуть песок со штыка
-        const t = sandT;
-        if (t < 0.1) {
-          const k = easeInOut(t / 0.1);
-          px += 0.1 * k;
-          py -= 0.1 * k;
-          rz += -0.16 * k;
-          rx += -0.14 * k;
-        } else if (t < 0.24) {
-          const k = easeInOut((t - 0.1) / 0.14);
-          px += lerp(0.1, -0.36, k);
-          py += lerp(-0.1, 0.15, k);
-          pz += lerp(0, -0.12, k);
-          rz += lerp(-0.16, 0.62, k);
-          rx += lerp(-0.14, 0.42, k);
-          ry += lerp(0, -0.22, k);
-        } else {
-          const k = easeInOut(clamp((t - 0.24) / (SAND_DUR - 0.24), 0, 1));
-          px += lerp(-0.36, 0, k);
-          py += lerp(0.15, 0, k);
-          pz += lerp(-0.12, 0, k);
-          rz += lerp(0.62, 0, k);
-          rx += lerp(0.42, 0, k);
-          ry += lerp(-0.22, 0, k);
-        }
-      }
-
-      // Копание песка: замах, тычок штыком в землю, подхват
-      if (digAnimT >= 0 && swingT < 0 && sandT < 0) {
-        const d = digAnimT / SAND.digTime;
-        if (d < 0.28) {
-          const k = easeInOut(d / 0.28);
-          py += 0.18 * k;
-          rx -= 0.3 * k;
-          rz += 0.14 * k;
-          px += 0.07 * k;
-        } else if (d < 0.68) {
-          const k = easeInOut((d - 0.28) / 0.4);
-          py += lerp(0.18, -0.34, k);
-          pz += lerp(0, -0.26, k);
-          rx += lerp(-0.3, 0.58, k);
-          rz += lerp(0.14, -0.2, k);
-          px += lerp(0.07, -0.16, k);
-        } else {
-          const k = easeInOut((d - 0.68) / 0.32);
-          py += lerp(-0.34, 0, k);
-          pz += lerp(-0.26, 0, k);
-          rx += lerp(0.58, 0, k);
-          rz += lerp(-0.2, 0, k);
-          px += lerp(-0.16, 0, k);
-        }
+        _pos.y -= (1 - e) * 0.38;
+        _pos.x += (1 - e) * 0.14;
+        _euler.set((1 - e) * 0.2, 0, -(1 - e) * 0.3, 'XYZ');
+        _twist.setFromEuler(_euler);
+        _qa.multiply(_twist);
       }
 
       // Отдача от удара
       if (impactT >= 0) {
         const k = 1 - impactT / impactDur;
-        py += Math.sin(impactT * 115) * 0.022 * k * impactAmp;
-        pz += Math.cos(impactT * 92) * 0.022 * k * impactAmp;
-        rx += -Math.sin(impactT * 84) * 0.06 * k * impactAmp;
-        rz += Math.sin(impactT * 124) * 0.05 * k * impactAmp;
+        _pos.y += Math.sin(impactT * 115) * 0.02 * k * impactAmp;
+        _pos.z += Math.cos(impactT * 92) * 0.02 * k * impactAmp;
+        _euler.set(-Math.sin(impactT * 84) * 0.06 * k * impactAmp, 0, Math.sin(impactT * 124) * 0.05 * k * impactAmp, 'XYZ');
+        _twist.setFromEuler(_euler);
+        _qa.multiply(_twist);
       }
 
       // Рывок
       if (kickT >= 0) {
         const k = 1 - kickT / 0.24;
         const s = Math.sin(k * Math.PI);
-        py -= 0.12 * s;
-        px -= 0.08 * s;
-        rz += 0.17 * s;
-        rx += 0.1 * s;
+        _pos.y -= 0.1 * s;
+        _pos.x -= 0.07 * s;
+        _euler.set(0.1 * s, 0, 0.15 * s, 'XYZ');
+        _twist.setFromEuler(_euler);
+        _qa.multiply(_twist);
       }
 
       // Укус
       if (hurtT >= 0) {
         const k = 1 - hurtT / 0.28;
         const s = Math.sin(k * Math.PI);
-        py -= 0.085 * s;
-        rx += 0.2 * s;
-        rz -= 0.19 * s;
-        px += Math.sin(hurtT * 90) * 0.02 * s;
+        _pos.y -= 0.07 * s;
+        _pos.x += Math.sin(hurtT * 90) * 0.018 * s;
+        _euler.set(0.18 * s, 0, -0.16 * s, 'XYZ');
+        _twist.setFromEuler(_euler);
+        _qa.multiply(_twist);
       }
 
-      // Стелс: лопата опускается и прижимается ближе к корпусу
+      // Стелс: лопата опускается и прижимается к корпусу
       if (sneakCur > 0.001) {
-        py -= 0.14 * sneakCur;
-        px += 0.03 * sneakCur;
-        pz += 0.04 * sneakCur;
-        rz += 0.13 * sneakCur;
-        rx += 0.09 * sneakCur;
+        _pos.y -= 0.12 * sneakCur;
+        _pos.x += 0.02 * sneakCur;
+        _pos.z += 0.05 * sneakCur;
+        _euler.set(0.08 * sneakCur, 0, 0.12 * sneakCur, 'XYZ');
+        _twist.setFromEuler(_euler);
+        _qa.multiply(_twist);
       }
 
-      applyPose(shovel, SHOVEL_POS, SHOVEL_ROT, px, py, pz, rx, ry, rz);
+      // --- Применяем позу к лопате ---
+      shovel.position.copy(_pos);
+      shovel.quaternion.copy(_qa);
+
+      // --- Руки следуют за точками хвата ---
+      // Правая рука на D-рукояти
+      _hand.copy(GRIP_RIGHT).multiplyScalar(SHOVEL_SCALE).applyQuaternion(_qa).add(_pos);
+      _armDir.copy(_hand).sub(SHOULDER_RIGHT);
+      if (_armDir.lengthSq() < 0.0001) _armDir.set(0.3, -0.4, -0.5);
+      _armDir.normalize();
+      armRight.position.copy(_hand).addScaledVector(_armDir, -0.035);
+      armRight.quaternion.setFromUnitVectors(UP, _armDir);
+      armRight.rotateZ(-0.35);
+
+      // Левая рука на черенке
+      _hand.copy(GRIP_LEFT).multiplyScalar(SHOVEL_SCALE).applyQuaternion(_qa).add(_pos);
+      _armDir.copy(_hand).sub(SHOULDER_LEFT);
+      if (_armDir.lengthSq() < 0.0001) _armDir.set(-0.1, 0.2, -0.8);
+      _armDir.normalize();
+      armLeft.position.copy(_hand).addScaledVector(_armDir, -0.035);
+      armLeft.quaternion.setFromUnitVectors(UP, _armDir);
+      armLeft.rotateZ(0.35);
 
       if (poopLoaded) {
         const bob = Math.sin(stinkT * 2.4) * 0.006;
         poopHeap.position.y = 1.0 + bob;
         poopHeap.rotation.z = 0.05 * Math.sin(stinkT * 1.8);
-        poopHeap.scale.setScalar(0.92 + 0.04 * Math.sin(stinkT * 3.1));
+        poopHeap.scale.setScalar(0.94 + 0.04 * Math.sin(stinkT * 3.1));
       }
 
-      // Световой след
+      // Световой след удара
       if (smearK >= 0) {
         smear.visible = true;
-        smearMat.opacity = Math.sin(smearK * Math.PI) * 0.32;
-        smear.rotation.z = lerp(0.95, -0.75, smearK);
-        const s = 0.92 + 0.14 * smearK;
+        smearMat.opacity = Math.sin(clamp(smearK, 0, 1) * Math.PI) * 0.5 + (smearK >= 1 ? 0.6 : 0);
+        smear.rotation.z = lerp(-1.1, 0.55, clamp(smearK, 0, 1));
+        const s = 0.9 + 0.22 * clamp(smearK, 0, 1);
         smear.scale.set(s, s, 1);
       } else if (smear.visible) {
         smear.visible = false;
         smearMat.opacity = 0;
       }
 
-      // Песок на штыке: появляется, только когда игрок вскопал землю, и исчезает при броске
+      // Наполнение штыка песком
       const heapTarget = sandT >= 0 && sandT < 0.22 ? 0 : sandLoad;
       heapScale += (heapTarget - heapScale) * (1 - Math.exp(-dt * 14));
       if (Math.abs(heapScale - heapTarget) < 0.01) heapScale = heapTarget;
