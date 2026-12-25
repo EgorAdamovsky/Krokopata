@@ -2761,17 +2761,19 @@ button {
     max-height: 70px;
   }
   #app.is-mobile .tt-msg:nth-last-child(n + 3) { display: none; }
-  #app.is-mobile .joy-base { left: 12px; bottom: 12px; width: 100px; height: 100px; }
+  /* Альбомный телефон: джойстик и кнопки крупные, под большой палец */
+  #app.is-mobile .joy-base { left: 14px; bottom: 12px; width: 124px; height: 124px; }
+  #app.is-mobile .joy-knob { width: 54px; height: 54px; margin: -27px 0 0 -27px; }
   #app.is-mobile .mobile-buttons {
-    right: 10px;
+    right: 14px;
     bottom: 12px;
-    grid-template-columns: 62px 70px;
-    grid-template-rows: 62px 70px;
-    gap: 6px;
+    grid-template-columns: 88px 100px;
+    grid-template-rows: 88px 100px;
+    gap: 8px;
   }
-  #app.is-mobile .mobile-btn { width: 60px; height: 60px; font-size: 10px; }
-  #app.is-mobile .mobile-btn--swing { width: 68px; height: 68px; font-size: 12px; }
-  #app.is-mobile .mobile-btn--sand { font-size: 9px; }
+  #app.is-mobile .mobile-btn { width: 86px; height: 86px; font-size: 12px; }
+  #app.is-mobile .mobile-btn--swing { width: 98px; height: 98px; font-size: 13px; }
+  #app.is-mobile .mobile-btn--sand { font-size: 11px; }
   #app.is-mobile .announcer { top: 30%; }
   #app.is-mobile .tutorial { display: none !important; }
 }
@@ -3810,6 +3812,16 @@ a.title-kicker:hover {
     top: 86px;
   }
 
+  /* Альбомный телефон: титул без нижней подписи, ссылка на TikTok остаётся в плашке сверху */
+  #app.is-mobile .screen--title {
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+
+  #app.is-mobile .screen--title .title-foot {
+    display: none;
+  }
+
   /* Низкий экран: с открытой панелью «КНОПКИ» прячем логотип и лид, карточки в три колонки */
   .screen--title.is-controls-open {
     justify-content: flex-start;
@@ -3840,15 +3852,15 @@ a.title-kicker:hover {
   #app.is-mobile .mobile-btn,
   #app.is-mobile .mobile-btn--swing,
   #app.is-mobile .mobile-btn--sand {
-    font-size: 26px;
+    font-size: 34px;
   }
 
   #app.is-mobile .mobile-btn--swing {
-    font-size: 31px;
+    font-size: 40px;
   }
 
   #app.is-mobile .mobile-btn--qte {
-    font-size: 30px;
+    font-size: 36px;
   }
 
   #app.is-mobile .qte {
@@ -4986,4 +4998,77 @@ a.title-kicker:hover {
     padding: 9px 18px;
     font-size: 14px;
   }
+}
+
+/* ============ Поворот телефона: игра только в альбомной ориентации ============ */
+
+.rotate-overlay {
+  display: none;
+}
+
+#app.is-mobile.is-portrait .rotate-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 400;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  text-align: center;
+  color: #fff;
+  background: radial-gradient(circle at 50% 32%, #461a2b 0%, #1b0d18 58%, #0b0710 100%);
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.rotate-overlay__phone {
+  position: relative;
+  width: 74px;
+  height: 124px;
+  border-radius: 16px;
+  border: 4px solid #ffe066;
+  box-shadow: 0 0 30px rgba(255, 224, 102, 0.32), inset 0 0 18px rgba(255, 224, 102, 0.16);
+  animation: rotate-phone 2.2s ease-in-out infinite;
+}
+
+.rotate-overlay__phone i {
+  position: absolute;
+  left: 50%;
+  bottom: 7px;
+  width: 20px;
+  height: 3px;
+  margin-left: -10px;
+  border-radius: 2px;
+  background: #ffe066;
+}
+
+@keyframes rotate-phone {
+  0%, 16% { transform: rotate(0deg); }
+  52%, 82% { transform: rotate(-90deg); }
+  100% { transform: rotate(0deg); }
+}
+
+.rotate-overlay__title {
+  font-family: var(--display);
+  font-size: clamp(24px, 8vw, 42px);
+  line-height: 1;
+  letter-spacing: 0.02em;
+  color: #ffe066;
+  -webkit-text-stroke: 1.5px #2a120a;
+  paint-order: stroke fill;
+  text-shadow: 0 4px 0 #2a120a, 0 8px 16px rgba(0, 0, 0, 0.42);
+}
+
+.rotate-overlay__sub {
+  max-width: 320px;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rotate-overlay__phone { animation: none; transform: rotate(-90deg); }
 }

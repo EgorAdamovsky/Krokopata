@@ -331,6 +331,8 @@ export class Game {
     this._deathTarget = { x: 0, z: 0 };
     this.everLocked = false;
     this.mobile = typeof window !== 'undefined' && ('ontouchstart' in window || (navigator.maxTouchPoints || 0) > 0);
+    // На телефоне играем только в альбомной ориентации: в портрете показываем экран «поверни телефон»
+    this.portrait = false;
     if (this.app) this.app.classList.toggle('is-mobile', this.mobile);
     // Подпись панели лопаты без привязки к мыши
     const sandLabel = this.dom?.sandPanel?.querySelector('.stat-panel__label');
@@ -811,6 +813,15 @@ export class Game {
     };
     d.qteOverlay?.addEventListener('mousedown', pressQte);
     d.qteOverlay?.addEventListener('touchstart', pressQte, { passive: false });
+    // Портрет на телефоне: оверлей с просьбой повернуть, игру ставим на паузу
+    this.updateOrientation();
+    window.addEventListener('resize', () => this.updateOrientation());
+    window.addEventListener('orientationchange', () => this.updateOrientation());
+    if (window.matchMedia) {
+      const mq = window.matchMedia('(orientation: portrait)');
+      if (mq.addEventListener) mq.addEventListener('change', () => this.updateOrientation());
+      else if (mq.addListener) mq.addListener(() => this.updateOrientation());
+    }
     d.muteBtn.addEventListener('click', () => {
       this.sound.unlock();
       this.toggleMute();
@@ -1337,6 +1348,21 @@ export class Game {
     if (this.mode === 'playing') {
       if (this.viewMode === 'tp') this.popup(this.frontPopupPos(2.6), 'ВИД ОТ 3 ЛИЦА', 'dig', 'V, вернуть');
       else this.popup(this.frontPopupPos(2.6), 'ВИД ОТ 1 ЛИЦА', 'dig', 'V, сменить');
+    }
+  }
+
+  /** Телефон в портрете: показать «поверни телефон» и поставить игру на паузу. */
+  updateOrientation() {
+    const portrait = this.mobile && window.innerHeight > window.innerWidth;
+    if (portrait === this.portrait) {
+      if (this.app) this.app.classList.toggle('is-portrait', portrait);
+      return;
+    }
+    this.portrait = portrait;
+    if (this.app) this.app.classList.toggle('is-portrait', portrait);
+    if (portrait && this.mode === 'playing') {
+      // Успеваем поставить на паузу до того, как игрок начнёт тыкать в экран
+      this.pause();
     }
   }
 
