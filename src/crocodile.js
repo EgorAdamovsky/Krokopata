@@ -73,7 +73,12 @@ export class Crocodile {
     this.aggroRadius = opts.aggroRadius ?? 8.2;
     this.lungeDur = opts.lungeDur ?? 0.3;
     this.lungeSpeed = opts.lungeSpeed ?? 13.2;
-    this.worldScale = MODEL_SCALE * (this.isBoss ? 1.2 : 1);
+    this.sizeScale = opts.sizeScale ?? 1;
+    this.worldScale = MODEL_SCALE * (this.isBoss ? 1.2 : 1) * this.sizeScale;
+    this.hueShift = opts.hueShift ?? 0;
+    this.hasHorns = opts.hasHorns ?? Math.random() < 0.4;
+    this.scuteRows = opts.scuteRows ?? (Math.random() < 0.5 ? 1 : 2);
+    this.fangScale = opts.fangScale ?? rand(0.8, 1.3);
     this.night = !!opts.night;
     this.sleepy = !!opts.night && !this.isBoss;
     this.stirTime = opts.stirTime ?? NIGHT.stirTime;
@@ -149,6 +154,7 @@ export class Crocodile {
 
   buildModel() {
     const baseColor = new THREE.Color(this.isBoss ? 0x48612f : this.color);
+    if (this.hueShift) baseColor.offsetHSL(this.hueShift, 0, 0);
     const darkColor = baseColor.clone().multiplyScalar(0.6);
 
     const std = (color, extra = {}) =>
@@ -217,6 +223,15 @@ export class Crocodile {
       brow.rotation.x = -0.12;
       addPart(hp, new THREE.SphereGeometry(0.055, 6, 5), M.dark, [side * 0.085, 0.115, 1.16], [1, 0.7, 1.2]);
       addPart(hp, new THREE.SphereGeometry(0.024, 5, 4), M.nostril, [side * 0.085, 0.153, 1.2], [1, 0.6, 1.2]);
+    }
+
+    // Рога (у некоторых особей)
+    if (this.hasHorns) {
+      for (const side of [-1, 1]) {
+        const horn = addPart(hp, new THREE.ConeGeometry(0.06, 0.25, 6), M.dark, [side * 0.18, 0.32, 0.2], [1, 1, 1], true);
+        horn.rotation.z = -side * 0.3;
+        horn.rotation.x = -0.2;
+      }
     }
 
     // Верхние зубы: растут вниз по краям морды
@@ -295,6 +310,13 @@ export class Crocodile {
         const scute = addPart(rig, scuteGeo, M.dark, [side * 0.13, top + 0.01, z]);
         scute.rotation.y = Math.PI / 4;
         scute.scale.setScalar(0.82 + ((i * 7 + (side + 1) * 3) % 5) * 0.05);
+      }
+      // Второй ряд шипов по центру (у некоторых особей)
+      if (this.scuteRows === 2) {
+        const centerTop = top - 0.05;
+        const cScute = addPart(rig, scuteGeo, M.dark, [0, centerTop + 0.01, z]);
+        cScute.rotation.y = Math.PI / 4;
+        cScute.scale.setScalar(0.7);
       }
     }
 
