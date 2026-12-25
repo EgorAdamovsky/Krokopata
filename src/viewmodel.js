@@ -431,29 +431,31 @@ export function createViewmodel(camera) {
         const t = swingT;
         if (t < 0.11) {
           const k = easeInOut(t / 0.11);
-          rz += -0.78 * k;
-          rx += -0.26 * k;
-          ry += 0.32 * k;
-          px += 0.14 * k;
-          py += 0.14 * k;
-          pz += 0.05 * k;
+          // Замах: поднимаем лопату вверх-назад
+          rz += -0.35 * k;
+          rx += -0.75 * k;
+          ry += 0.18 * k;
+          px += 0.08 * k;
+          py += 0.32 * k;
+          pz += 0.08 * k;
         } else if (t < 0.255) {
           const k = easeInOut((t - 0.11) / 0.145);
-          rz += lerp(-0.78, 1.28, k);
-          rx += lerp(-0.26, 0.58, k);
-          ry += lerp(0.32, -0.24, k);
-          px += lerp(0.14, -0.82, k);
-          py += lerp(0.14, -0.34, k);
-          pz += lerp(0.05, -0.3, k);
+          // Удар: резко вниз-вперёд
+          rz += lerp(-0.35, 0.45, k);
+          rx += lerp(-0.75, 1.15, k);
+          ry += lerp(0.18, -0.12, k);
+          px += lerp(0.08, -0.35, k);
+          py += lerp(0.32, -0.55, k);
+          pz += lerp(0.08, -0.25, k);
           smearK = clamp((t - 0.11) / 0.145, 0, 1);
         } else {
           const k = easeInOut(clamp((t - 0.255) / (SHOVEL.duration - 0.255), 0, 1));
-          rz += lerp(1.28, -0.08, k);
-          rx += lerp(0.58, 0, k);
-          ry += lerp(-0.24, 0, k);
-          px += lerp(-0.82, 0.03, k);
-          py += lerp(-0.34, 0.02, k);
-          pz += lerp(-0.3, 0, k);
+          rz += lerp(0.45, -0.08, k);
+          rx += lerp(1.15, 0, k);
+          ry += lerp(-0.12, 0, k);
+          px += lerp(-0.35, 0.03, k);
+          py += lerp(-0.55, 0.02, k);
+          pz += lerp(-0.25, 0, k);
           if (k > 0.55) {
             const back = Math.sin(((k - 0.55) / 0.45) * Math.PI);
             rz += -0.035 * back;
