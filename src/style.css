@@ -2931,11 +2931,29 @@ a.title-kicker:hover {
 }
 
 .control-card__ico {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
   font-size: 28px;
   line-height: 1;
   font-weight: 400;
   filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.45));
+}
+
+/* В карточке кнопок лопата должна быть ровно в размер соседних эмодзи */
+.control-card__ico .shovel-ico {
+  font-size: inherit;
+  width: 1.05em;
+  height: 1.05em;
+  vertical-align: 0;
+}
+
+/* На круглых кнопках телефона лопата остаётся крупной, по центру */
+.mobile-btn .shovel-ico {
+  width: 1.25em;
+  height: 1.25em;
+  vertical-align: middle;
 }
 
 .control-card kbd {
@@ -4251,15 +4269,16 @@ a.title-kicker:hover {
 
 .shovel-ico {
   display: inline-block;
-  width: 1.25em;
-  height: 1.25em;
-  vertical-align: -0.28em;
+  flex: none;
+  width: 1.05em;
+  height: 1.05em;
+  vertical-align: -0.16em;
   background: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHBhdGggZD0iTTI5IDNoNmE1IDUgMCAwIDEgNSA1djVoLTV2MTNoLTZWMTNoLTVWOGE1IDUgMCAwIDEgNS01eiIgZmlsbD0iI2E5NjYyZCIgc3Ryb2tlPSIjNWYzNTE1IiBzdHJva2Utd2lkdGg9IjMuNSIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjxyZWN0IHg9IjI0IiB5PSIyNSIgd2lkdGg9IjE2IiBoZWlnaHQ9IjciIHJ4PSIyLjUiIGZpbGw9IiNkOTlhNGUiIHN0cm9rZT0iIzVmMzUxNSIgc3Ryb2tlLXdpZHRoPSIzLjUiLz48cGF0aCBkPSJNMTMgMzFoMzhhNCA0IDAgMCAxIDQgNHY5YzAgOS05IDE1LTE5IDE3bC00IDEtNC0xYy0xMC0yLTE5LTgtMTktMTd2LTlhNCA0IDAgMCAxIDQtNHoiIGZpbGw9IiNjYmQ1ZTEiIHN0cm9rZT0iIzNkNDg1NCIgc3Ryb2tlLXdpZHRoPSIzLjUiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cGF0aCBkPSJNMjAgNDBjMCA1IDQgOSA5IDEwIiBmaWxsPSJub25lIiBzdHJva2U9IiNmOGZhZmMiIHN0cm9rZS13aWR0aD0iNCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+PC9zdmc+") center / contain no-repeat;
 }
 
 .qte__key .shovel-ico {
-  width: 1.45em;
-  height: 1.45em;
+  width: 1.4em;
+  height: 1.4em;
   vertical-align: middle;
 }
 
