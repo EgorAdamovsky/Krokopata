@@ -20,9 +20,44 @@ const SFX_DEFS = {
 };
 
 const LOOP_DEFS = {
-  ambience: { file: 'ambience.mp3', vol: 0.19 },
-  music: { file: 'music.mp3', vol: 0.12 },
+  ambience: { file: 'ambience.mp3', vol: 0.14 },
 };
+
+/**
+ * Реальная музыка для роликов и эфира: треки Kevin MacLeod с incompetech.com.
+ * Лицензия Creative Commons Attribution 4.0: можно использовать и в TikTok,
+ * если указать автора, название и ссылку на лицензию (подпись есть на титуле,
+ * на экране ролика и в кадре записи). Файлы лежат в public/audio/.
+ */
+export const MUSIC_TRACKS = [
+  {
+    id: 'monkeys',
+    file: 'music-monkeys.mp3',
+    title: 'Monkeys Spinning Monkeys',
+    author: 'Kevin MacLeod',
+    source: 'incompetech.com',
+    license: 'CC BY 4.0',
+    vol: 0.42,
+  },
+  {
+    id: 'sneaky',
+    file: 'music-sneaky.mp3',
+    title: 'Sneaky Snitch',
+    author: 'Kevin MacLeod',
+    source: 'incompetech.com',
+    license: 'CC BY 4.0',
+    vol: 0.42,
+  },
+  {
+    id: 'duck',
+    file: 'music-duck.mp3',
+    title: 'Fluffing a Duck',
+    author: 'Kevin MacLeod',
+    source: 'incompetech.com',
+    license: 'CC BY 4.0',
+    vol: 0.44,
+  },
+];
 
 /**
  * Звук на WebAudio: все сэмплы заранее скачиваются и декодируются в буферы,
@@ -43,6 +78,8 @@ export class AudioManager {
     this.loops = {};
     this.lastPlayed = {};
     this.capture = null;
+    this.musicTracks = MUSIC_TRACKS;
+    this.currentMusic = -1;
 
     this._makeCtx();
     for (const entries of Object.values(SFX_DEFS)) {
@@ -52,6 +89,75 @@ export class AudioManager {
       this.loops[name] = { ...def, src: null, gain: null };
       this._load(def.file);
     }
+    // Трек музыки подгружается по требованию в setMusic(), здесь только пустой слот
+    this.loops.music = { file: null, vol: 0.34, src: null, gain: null };
+  }
+
+  /** Текущий музыкальный трек (или null, пока смена не начиналась). */
+  get currentTrack() {
+    const i = this.currentMusic;
+    return i >= 0 && i < this.musicTracks.length ? this.musicTracks[i] : null;
+  }
+
+  /**
+   * Включить трек по номеру смены (по кругу). Старый трек глушится и
+   * освобождает буфер, новый декодируется и запускается циклом.
+   */
+  setMusic(index) {
+    const list = this.musicTracks;
+    if (!list || !list.length) return;
+    const i = ((Math.floor(index) % list.length) + list.length) % list.length;
+    if (this.currentMusic === i && this.loops.music.file === list[i].file) return;
+    const prev = this.currentMusic;
+    const prevFile = this.loops.music.file;
+    this.currentMusic = i;
+    const track = list[i];
+    const loop = this.loops.music;
+    this._stopLoop(loop);
+    if (prev >= 0 && prevFile && prev !== i && list[prev].file === prevFile) {
+      // Старый трек больше не нужен: не держим в памяти десятки мегабайт PCM
+      if (this.buffers[prevFile]) delete this.buffers[prevFile];
+      this.loading[prevFile] = null;
+    }
+    loop.file = track.file;
+    loop.vol = track.vol;
+    loop.src = null;
+    loop.gain = null;
+    if (!this.buffers[track.file] && this.loops.music === loop) {
+      this._load(track.file).then((buf) => {
+        if (buf && this.unlocked && this.currentMusic === i) {
+          this._startLoop(loop);
+          this._applyLoopVolumes();
+        }
+      });
+    } else if (this.unlocked) {
+      this._startLoop(loop);
+      this._applyLoopVolumes();
+    }
+  }
+
+  _stopLoop(loop) {
+    if (loop.src) {
+      try {
+        loop.src.stop();
+      } catch {
+        /* уже остановлен */
+      }
+      try {
+        loop.src.disconnect();
+      } catch {
+        /* уже отключён */
+      }
+      if (loop.gain) {
+        try {
+          loop.gain.disconnect();
+        } catch {
+          /* уже отключён */
+        }
+      }
+    }
+    loop.src = null;
+    loop.gain = null;
   }
 
   _makeCtx() {
@@ -94,7 +200,10 @@ export class AudioManager {
         }
       }))
       .then((buf) => {
-        this.buffers[file] = buf;
+        // Музыкальный трек, который успели сменить до конца загрузки, не держим
+        const isMusic = this.musicTracks.some((t) => t.file === file);
+        const cur = this.currentTrack;
+        if (!isMusic || (cur && cur.file === file)) this.buffers[file] = buf;
         // Если цикл ждал загрузки, запускаем его сразу после декодирования
         for (const loop of Object.values(this.loops)) {
           if (loop.file === file && this.unlocked && !loop.src) this._startLoop(loop);
@@ -132,6 +241,7 @@ export class AudioManager {
     if (this.unlocked) return;
     this.unlocked = true;
     for (const loop of Object.values(this.loops)) {
+      if (!loop.file) continue;
       if (this.buffers[loop.file]) this._startLoop(loop);
       else this._load(loop.file);
     }
