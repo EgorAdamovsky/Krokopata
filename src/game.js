@@ -930,7 +930,7 @@ export class Game {
     this.showScreen(null);
     this.setHudVisible(true);
     this.setTutorialContent(this.night);
-    this.tutorialWanted = n === 1 || (this.night && n === 2);
+    this.tutorialWanted = false;
     this.dom.tutorial?.classList.toggle('hidden', !this.tutorialWanted || !!opts.cutscene);
     this.sound.setDuck(1);
 
@@ -1941,35 +1941,35 @@ export class Game {
     let hint = '';
     if (pile) {
       state = 'poop';
-      hint = this.swingT < 0 ? 'ЛКМ — ПОДДЕТЬ КУЧУ!' : '';
+      hint = this.swingT < 0 ? 'ПОДДЕТЬ!' : '';
     } else if (sandT && sandT.isMouthOpen()) {
       if (shovelT === sandT && sandT.isVulnerable()) {
         state = 'crit';
-        hint = sandReady ? 'ЛКМ — КРИТ-БОНК!  ПКМ — ПЕСОК!' : 'ЛКМ — КРИТ-БОНК В ПАСТЬ!';
+        hint = sandReady ? 'КРИТ / ПЕСОК' : 'КРИТ!';
       } else {
         state = sandReady ? 'mouth' : 'mouth-wait';
-        hint = sandReady ? 'ПКМ — ПЕСОК С ЛОПАТЫ В ПАСТЬ!' : this.player.digT >= 0 ? 'КОПАЕШЬ ПЕСОК…' : 'ПУСТО · ПКМ У ЗЕМЛИ — ВСКОПАТЬ';
+        hint = sandReady ? 'ПЕСОК!' : this.player.digT >= 0 ? 'КОПАЮ…' : 'ВСКОПАТЬ';
       }
     } else if (shovelT) {
       if (shovelT.isSleeping()) {
         state = 'crit';
-        hint = this.swingT < 0 ? 'ЛКМ — ТИХИЙ БОНК!' : '';
+        hint = this.swingT < 0 ? 'ТИХИЙ!' : '';
       } else if (shovelT.isVulnerable() || this.pooped) {
         state = 'crit';
-        hint = this.swingT < 0 ? (this.pooped ? 'ЛКМ — ГОВНО-БОНК!' : 'ЛКМ — КРИТ-БОНК!') : '';
+        hint = this.swingT < 0 ? (this.pooped ? 'ГОВНО!' : 'КРИТ!') : '';
       } else {
         state = 'hit';
-        hint = this.swingT < 0 ? 'ЛКМ — ХЛОБЫСЬ!' : '';
+        hint = this.swingT < 0 ? 'БОНК!' : '';
       }
     }
 
     if (!pile && !(sandT && sandT.isMouthOpen()) && !shovelT) {
       if (this.player.digT >= 0) {
         state = 'dig';
-        hint = 'КОПАЕШЬ ПЕСОК…';
+        hint = 'КОПАЮ…';
       } else if (!sandLoaded && this.player.pitch < SAND.digPitch) {
         state = 'dig';
-        hint = 'ПКМ — ВСКОПАТЬ ПЕСОК!';
+        hint = 'ВСКОПАТЬ';
       }
     }
 

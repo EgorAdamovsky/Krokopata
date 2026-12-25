@@ -118,11 +118,11 @@ export const POOP = {
 
 // Замедление в момент броска крокодила.
 export const SLOWMO = {
-  duration: 0.5,
-  cooldown: 1.5,
-  scale: 0.34,
-  triggerDist: 8.5,
-  fov: 3.5,
+  duration: 0.75,
+  cooldown: 1.2,
+  scale: 0.22,
+  triggerDist: 10.5,
+  fov: 6,
 };
 
 export const BONK_WORDS = ['ХЛОБЫСЬ!', 'БОНК!', 'ХРЯСЬ!', 'ШЛЁП!', 'БАМ!', 'БОНЬК!', 'ЧПОК!', 'ХЛОБ!'];
