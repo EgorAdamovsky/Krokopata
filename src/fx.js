@@ -6,6 +6,8 @@ const PARTICLE_COLORS = {
   gold: [0xffe066, 0xfff3b0, 0xffc233, 0xffffff],
   water: [0x7be8e0, 0x4bc8d0, 0xd9fffb, 0x2fa9bd],
   red: [0xff6b4a, 0xffd0a0, 0xfff3d6],
+  poop: [0x6b4423, 0x7d512b, 0x54351b, 0x8a6b2f, 0x4b2f18],
+  stink: [0x9bb85a, 0x7ea24a, 0xb6c96e],
 };
 
 const _matrix = new THREE.Matrix4();
@@ -174,6 +176,28 @@ export class FX {
 
   sandPuff(pos, count = 8) {
     this.burst(PARTICLE_COLORS.sand, pos, { count, speed: 1.6, speedMin: 0.2, up: 1.2, upVar: 0.9, size: [0.03, 0.065], life: [0.35, 0.65], gravity: 5.5, bounce: false, drag: 1.6, spread: 0.7 });
+  }
+
+  digBurst(pos) {
+    this.burst(PARTICLE_COLORS.sand, pos, { count: 18, speed: 3.4, speedMin: 0.8, up: 3.8, upVar: 1.2, size: [0.04, 0.1], life: [0.5, 0.95], gravity: 11, bounce: true, spread: 0.75 });
+    this.burst([0x8a6b45, 0x6d5236, 0x9a7b50], pos, { count: 7, speed: 2.4, speedMin: 0.5, up: 2.8, upVar: 0.8, size: [0.045, 0.095], life: [0.45, 0.8], gravity: 12, bounce: true, spread: 0.6 });
+  }
+
+  scoopBurst(pos) {
+    this.burst(PARTICLE_COLORS.poop, pos, { count: 14, speed: 3.2, speedMin: 1.2, up: 3.4, upVar: 1.2, size: [0.045, 0.11], life: [0.45, 0.8], gravity: 10, bounce: true, spread: 0.8 });
+  }
+
+  poopBurst(pos, towardCam) {
+    const dir = _v.copy(towardCam).sub(pos).normalize();
+    dir.y = Math.abs(dir.y) * 0.4 + 0.35;
+    dir.normalize();
+    this.burst(PARTICLE_COLORS.poop, pos, { count: 30, speed: 7.4, speedMin: 2.2, up: 4.2, upVar: 2.8, size: [0.06, 0.16], life: [0.6, 1.1], dir, bounce: true });
+    this.burst(PARTICLE_COLORS.stink, pos, { count: 16, speed: 3.0, speedMin: 0.8, up: 3.8, upVar: 1.6, size: [0.06, 0.14], life: [0.7, 1.3], gravity: -0.8, dir, bounce: false, drag: 1.5 });
+    this.burst(PARTICLE_COLORS.gold, pos, { count: 10, speed: 9.0, speedMin: 3.2, up: 4.6, upVar: 2.6, size: [0.03, 0.07], life: [0.3, 0.55], gravity: 7, dir, bounce: false, drag: 0.9 });
+  }
+
+  stinkPuff(pos, count = 7) {
+    this.burst(PARTICLE_COLORS.stink, pos, { count, speed: 0.7, speedMin: 0.1, up: 1.6, upVar: 0.6, size: [0.06, 0.13], life: [0.8, 1.4], gravity: -0.7, bounce: false, drag: 1.4, spread: 0.6 });
   }
 
   splash(pos, count = 34) {

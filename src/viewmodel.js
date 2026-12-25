@@ -13,27 +13,32 @@ export function createViewmodel(camera) {
   camera.add(root);
 
   // ================= МАТЕРИАЛЫ =================
-  const woodMat = new THREE.MeshStandardMaterial({ color: 0xb07945, roughness: 0.74, flatShading: true });
-  const woodDark = new THREE.MeshStandardMaterial({ color: 0x6b4226, roughness: 0.8, flatShading: true });
-  const gripMat = new THREE.MeshStandardMaterial({ color: 0xe0602c, roughness: 0.62, flatShading: true });
-  const gripDark = new THREE.MeshStandardMaterial({ color: 0x2f2a27, roughness: 0.95, flatShading: true });
+  // Суровая хозяйственная лопата: тёмная кованая сталь без краски, вытертое дерево, ржавчина и грязь. Без красного и звёзд.
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x7d5a36, roughness: 0.9, flatShading: true });
+  const woodDark = new THREE.MeshStandardMaterial({ color: 0x49311c, roughness: 0.9, flatShading: true });
+  const gripMat = new THREE.MeshStandardMaterial({ color: 0x5c4026, roughness: 0.86, flatShading: true });
+  const gripDark = new THREE.MeshStandardMaterial({ color: 0x2a2622, roughness: 0.96, flatShading: true });
   const steelMat = new THREE.MeshStandardMaterial({
-    color: 0xd0dae2,
-    metalness: 0.55,
-    roughness: 0.3,
+    color: 0x8b9499,
+    metalness: 0.58,
+    roughness: 0.46,
     flatShading: true,
-    emissive: 0x2f363c,
-    emissiveIntensity: 0.42,
+    emissive: 0x22272a,
+    emissiveIntensity: 0.26,
   });
   const steelDark = new THREE.MeshStandardMaterial({
-    color: 0x7f8d99,
-    metalness: 0.56,
-    roughness: 0.38,
+    color: 0x4b5459,
+    metalness: 0.5,
+    roughness: 0.58,
     flatShading: true,
-    emissive: 0x22282d,
-    emissiveIntensity: 0.34,
+    emissive: 0x14181a,
+    emissiveIntensity: 0.24,
   });
-  const dirtMat = new THREE.MeshStandardMaterial({ color: 0xb98a58, roughness: 1, flatShading: true });
+  const rustMat = new THREE.MeshStandardMaterial({ color: 0x5f4027, roughness: 1, flatShading: true });
+  const poopMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.95, flatShading: true });
+  const poopDark = new THREE.MeshStandardMaterial({ color: 0x4b2f18, roughness: 0.98, flatShading: true });
+  const poopLight = new THREE.MeshStandardMaterial({ color: 0x83582d, roughness: 0.95, flatShading: true });
+  const dirtMat = new THREE.MeshStandardMaterial({ color: 0x9a7a4e, roughness: 1, flatShading: true });
   const gloveMat = new THREE.MeshStandardMaterial({ color: 0xf3b23a, roughness: 0.82, flatShading: true });
   const gloveDark = new THREE.MeshStandardMaterial({ color: 0xb97a22, roughness: 0.86, flatShading: true });
   const sleeveMat = new THREE.MeshStandardMaterial({ color: 0xf4c84b, roughness: 0.86, flatShading: true });
@@ -91,53 +96,83 @@ export function createViewmodel(camera) {
   shovel.add(collarRib);
 
   // Плечики штыка — площадка, куда входит стакан
-  const step = new THREE.Mesh(new THREE.BoxGeometry(0.335, 0.052, 0.058), steelDark);
+  const step = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.055, 0.062), steelDark);
   step.position.set(0, 0.89, 0);
   shovel.add(step);
 
-  // Штык: вытянутый, с выраженными плечами и острым носком, направленным от рукояти
+  // Штык классической штыковой лопаты: широкие плечи, туповатый округлый носок
   const bladeShape = new THREE.Shape();
-  bladeShape.moveTo(-0.19, 0);
-  bladeShape.lineTo(0.19, 0);
-  bladeShape.quadraticCurveTo(0.225, 0.06, 0.225, 0.2);
-  bladeShape.quadraticCurveTo(0.225, 0.38, 0.15, 0.52);
-  bladeShape.quadraticCurveTo(0.08, 0.63, 0, 0.74);
-  bladeShape.quadraticCurveTo(-0.08, 0.63, -0.15, 0.52);
-  bladeShape.quadraticCurveTo(-0.225, 0.38, -0.225, 0.2);
-  bladeShape.quadraticCurveTo(-0.225, 0.06, -0.19, 0);
+  bladeShape.moveTo(-0.2, 0);
+  bladeShape.lineTo(0.2, 0);
+  bladeShape.quadraticCurveTo(0.24, 0.08, 0.25, 0.22);
+  bladeShape.quadraticCurveTo(0.255, 0.44, 0.17, 0.57);
+  bladeShape.quadraticCurveTo(0.09, 0.665, 0, 0.71);
+  bladeShape.quadraticCurveTo(-0.09, 0.665, -0.17, 0.57);
+  bladeShape.quadraticCurveTo(-0.255, 0.44, -0.25, 0.22);
+  bladeShape.quadraticCurveTo(-0.24, 0.08, -0.2, 0);
   const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, {
-    depth: 0.02,
+    depth: 0.026,
     bevelEnabled: true,
-    bevelThickness: 0.007,
-    bevelSize: 0.008,
+    bevelThickness: 0.006,
+    bevelSize: 0.007,
     bevelSegments: 1,
     curveSegments: 10,
   });
-  bladeGeo.translate(0, 0, -0.008);
-  const blade = new THREE.Mesh(bladeGeo, steelMat);
+  bladeGeo.translate(0, 0, -0.011);
+
+  // Светлая заточенная кромка вокруг тёмного кованого штыка
+  const rimGeo = bladeGeo.clone();
+  rimGeo.scale(1.05, 1.026, 0.84);
+  rimGeo.translate(0, -0.006, -0.004);
+  const bladeRim = new THREE.Mesh(rimGeo, steelMat);
+  bladeRim.position.y = 0.9;
+  shovel.add(bladeRim);
+
+  const blade = new THREE.Mesh(bladeGeo, steelDark);
   blade.position.y = 0.9;
   shovel.add(blade);
 
+  // Потёртости, ржавые пятна и царапины на кованой стали
+  const chipGeo = new THREE.CircleGeometry(1, 8);
+  const chipDefs = [
+    { x: 0.16, y: 1.08, s: [0.045, 0.075], r: 0.5, mat: rustMat },
+    { x: -0.175, y: 1.2, s: [0.035, 0.065], r: -0.4, mat: steelMat },
+    { x: 0.075, y: 1.5, s: [0.045, 0.05], r: 1.1, mat: rustMat },
+    { x: -0.07, y: 1.07, s: [0.028, 0.05], r: 0.3, mat: steelMat },
+    { x: -0.13, y: 1.45, s: [0.03, 0.035], r: 0.9, mat: steelMat },
+    { x: 0.19, y: 1.3, s: [0.022, 0.06], r: -0.3, mat: rustMat },
+  ];
+  for (const def of chipDefs) {
+    const chip = new THREE.Mesh(chipGeo, def.mat);
+    chip.position.set(def.x, def.y, 0.02);
+    chip.scale.set(def.s[0], def.s[1], 1);
+    chip.rotation.z = def.r;
+    shovel.add(chip);
+  }
+
   // Продолжение стакана на штыке и заклёпки
-  const rib = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.26, 0.026), steelDark);
-  rib.position.set(0, 1.035, 0.03);
+  const rib = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.3, 0.03), steelDark);
+  rib.position.set(0, 1.05, 0.03);
   shovel.add(rib);
   for (const side of [-1, 1]) {
-    const rivet = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 5), steelDark);
-    rivet.position.set(side * 0.1, 0.96, 0.034);
+    const rivet = new THREE.Mesh(new THREE.SphereGeometry(0.026, 6, 5), steelMat);
+    rivet.position.set(side * 0.105, 0.985, 0.035);
     shovel.add(rivet);
+    const rivet2 = new THREE.Mesh(new THREE.SphereGeometry(0.02, 6, 5), steelMat);
+    rivet2.position.set(side * 0.15, 1.11, 0.027);
+    shovel.add(rivet2);
   }
 
   // Налипшая грязь на штыке
   const dirtGeo = new THREE.CircleGeometry(1, 9);
   const dirtDefs = [
-    { x: 0.07, y: 1.02, s: [0.075, 0.1], r: 0.4 },
-    { x: -0.11, y: 1.1, s: [0.045, 0.06], r: -0.5 },
-    { x: 0.04, y: 1.26, s: [0.032, 0.04], r: 1.0 },
+    { x: 0.11, y: 1.02, s: [0.06, 0.085], r: 0.4 },
+    { x: -0.15, y: 1.08, s: [0.035, 0.05], r: -0.5 },
+    { x: -0.03, y: 1.56, s: [0.035, 0.04], r: 1.0 },
   ];
   for (const def of dirtDefs) {
     const dirt = new THREE.Mesh(dirtGeo, dirtMat);
-    dirt.position.set(def.x, def.y, 0.028);
+    dirt.position.set(def.x, def.y, 0.026);
     dirt.scale.set(def.s[0], def.s[1], 1);
     dirt.rotation.z = def.r;
     shovel.add(dirt);
@@ -161,6 +196,25 @@ export function createViewmodel(camera) {
     sandHeap.add(part);
   }
   shovel.add(sandHeap);
+
+  // Куча навоза на штыке после того, как поддел кучку лопатой
+  const poopHeap = new THREE.Group();
+  poopHeap.position.set(0.04, 1.0, 0.075);
+  const poopParts = [
+    { geo: new THREE.IcosahedronGeometry(0.1, 0), mat: poopMat, pos: [0, 0.01, 0.02], scale: [1.2, 0.72, 0.65], rot: [0.3, 0.4, 0.1] },
+    { geo: new THREE.IcosahedronGeometry(0.075, 0), mat: poopLight, pos: [-0.085, -0.01, 0.035], scale: [1.1, 0.7, 0.6], rot: [0.5, 0.1, 0.5] },
+    { geo: new THREE.IcosahedronGeometry(0.07, 0), mat: poopDark, pos: [0.08, -0.03, 0.03], scale: [1.15, 0.66, 0.6], rot: [0.2, 0.6, 0.2] },
+    { geo: new THREE.IcosahedronGeometry(0.055, 0), mat: poopLight, pos: [0.0, 0.085, 0.02], scale: [1.0, 0.8, 0.6], rot: [0.1, 0.2, 0.7] },
+  ];
+  for (const def of poopParts) {
+    const part = new THREE.Mesh(def.geo, def.mat);
+    part.position.set(def.pos[0], def.pos[1], def.pos[2]);
+    part.scale.set(def.scale[0], def.scale[1], def.scale[2]);
+    part.rotation.set(def.rot[0], def.rot[1], def.rot[2]);
+    poopHeap.add(part);
+  }
+  poopHeap.visible = false;
+  shovel.add(poopHeap);
 
   // Точка схода песка с лопаты
   const sandTip = new THREE.Object3D();
@@ -232,7 +286,11 @@ export function createViewmodel(camera) {
   let hurtT = -1;
   let introT = 1;
   let idleTime = 0;
-  let heapScale = 1;
+  let heapScale = 0;
+  let poopLoaded = false;
+  let sneakCur = 0;
+  let stinkT = 0;
+  let digAnimT = -1;
 
   function applyPose(group, basePos, baseRot, px, py, pz, rx, ry, rz) {
     group.position.set(basePos.x + px, basePos.y + py, basePos.z + pz);
@@ -245,9 +303,16 @@ export function createViewmodel(camera) {
     root,
     shovel,
     sandHeap,
+    poopHeap,
 
     setVisible(v) {
       root.visible = v;
+    },
+
+    setPoopLoaded(v) {
+      poopLoaded = !!v;
+      poopHeap.visible = poopLoaded;
+      if (poopLoaded) stinkT = 0;
     },
 
     reset() {
@@ -258,7 +323,12 @@ export function createViewmodel(camera) {
       hurtT = -1;
       introT = 0;
       idleTime = 0;
-      heapScale = 1;
+      heapScale = 0;
+      digAnimT = -1;
+      sneakCur = 0;
+      poopLoaded = false;
+      poopHeap.visible = false;
+      stinkT = 0;
       smear.visible = false;
       smearMat.opacity = 0;
     },
@@ -269,6 +339,10 @@ export function createViewmodel(camera) {
 
     startSand() {
       sandT = 0;
+    },
+
+    startDig() {
+      digAnimT = 0;
     },
 
     onHit(crit = false) {
@@ -297,8 +371,11 @@ export function createViewmodel(camera) {
       const bobPhase = state.bobPhase ?? 0;
       const swayX = clamp(state.swayX ?? 0, -28, 28);
       const swayY = clamp(state.swayY ?? 0, -28, 28);
-      const sandCooldown = state.sandCooldown ?? 0;
       const lowHealth = clamp(state.lowHealth ?? 0, 0, 1);
+      const sandLoad = state.sandLoad !== undefined ? clamp(state.sandLoad, 0, 1) : 0;
+      const sneakTarget = state.sneaking ? clamp(state.sneaking, 0, 1) : 0;
+      sneakCur += (sneakTarget - sneakCur) * (1 - Math.exp(-dt * 10));
+      if (poopLoaded) stinkT += dt;
 
       idleTime += dt;
       if (introT < 1) introT = Math.min(1, introT + dt / 0.42);
@@ -309,6 +386,10 @@ export function createViewmodel(camera) {
       if (sandT >= 0) {
         sandT += dt;
         if (sandT >= SAND_DUR) sandT = -1;
+      }
+      if (digAnimT >= 0) {
+        digAnimT += dt;
+        if (digAnimT >= SAND.digTime) digAnimT = -1;
       }
       if (impactT >= 0) {
         impactT += dt;
@@ -407,6 +488,32 @@ export function createViewmodel(camera) {
         }
       }
 
+      // Копание песка: замах, тычок штыком в землю, подхват
+      if (digAnimT >= 0 && swingT < 0 && sandT < 0) {
+        const d = digAnimT / SAND.digTime;
+        if (d < 0.28) {
+          const k = easeInOut(d / 0.28);
+          py += 0.14 * k;
+          rx -= 0.24 * k;
+          rz += 0.1 * k;
+          px += 0.05 * k;
+        } else if (d < 0.68) {
+          const k = easeInOut((d - 0.28) / 0.4);
+          py += lerp(0.14, -0.26, k);
+          pz += lerp(0, -0.2, k);
+          rx += lerp(-0.24, 0.46, k);
+          rz += lerp(0.1, -0.14, k);
+          px += lerp(0.05, -0.12, k);
+        } else {
+          const k = easeInOut((d - 0.68) / 0.32);
+          py += lerp(-0.26, 0, k);
+          pz += lerp(-0.2, 0, k);
+          rx += lerp(0.46, 0, k);
+          rz += lerp(-0.14, 0, k);
+          px += lerp(-0.12, 0, k);
+        }
+      }
+
       // Отдача от удара
       if (impactT >= 0) {
         const k = 1 - impactT / impactDur;
@@ -436,7 +543,23 @@ export function createViewmodel(camera) {
         px += Math.sin(hurtT * 90) * 0.02 * s;
       }
 
+      // Стелс: лопата опускается и прижимается ближе к корпусу
+      if (sneakCur > 0.001) {
+        py -= 0.14 * sneakCur;
+        px += 0.03 * sneakCur;
+        pz += 0.04 * sneakCur;
+        rz += 0.13 * sneakCur;
+        rx += 0.09 * sneakCur;
+      }
+
       applyPose(shovel, SHOVEL_POS, SHOVEL_ROT, px, py, pz, rx, ry, rz);
+
+      if (poopLoaded) {
+        const bob = Math.sin(stinkT * 2.4) * 0.006;
+        poopHeap.position.y = 1.0 + bob;
+        poopHeap.rotation.z = 0.05 * Math.sin(stinkT * 1.8);
+        poopHeap.scale.setScalar(0.92 + 0.04 * Math.sin(stinkT * 3.1));
+      }
 
       // Световой след
       if (smearK >= 0) {
@@ -450,9 +573,8 @@ export function createViewmodel(camera) {
         smearMat.opacity = 0;
       }
 
-      // Песок на штыке: копится по мере перезарядки и исчезает при броске
-      const charge = clamp(1 - sandCooldown / SAND.cooldown, 0, 1);
-      const heapTarget = sandT >= 0 && sandT < 0.22 ? 0 : charge;
+      // Песок на штыке: появляется, только когда игрок вскопал землю, и исчезает при броске
+      const heapTarget = sandT >= 0 && sandT < 0.22 ? 0 : sandLoad;
       heapScale += (heapTarget - heapScale) * (1 - Math.exp(-dt * 14));
       if (Math.abs(heapScale - heapTarget) < 0.01) heapScale = heapTarget;
       sandHeap.visible = heapScale > 0.04;

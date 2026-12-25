@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ARENA, clamp, lerp, rand, wrapAngle, easeOutCubic } from './config.js';
+import { ARENA, NIGHT, clamp, lerp, rand, wrapAngle, easeOutCubic } from './config.js';
 
 const POOL = ARENA.pool;
 const MODEL_SCALE = 0.84;
@@ -74,6 +74,9 @@ export class Crocodile {
     this.lungeDur = opts.lungeDur ?? 0.3;
     this.lungeSpeed = opts.lungeSpeed ?? 13.2;
     this.worldScale = MODEL_SCALE * (this.isBoss ? 1.2 : 1);
+    this.night = !!opts.night;
+    this.sleepy = !!opts.night && !this.isBoss;
+    this.stirTime = opts.stirTime ?? NIGHT.stirTime;
 
     this.x = opts.x;
     this.z = opts.z;
@@ -375,6 +378,13 @@ export class Crocodile {
         this.mouthTarget = 0.01;
         this.alertRing.visible = false;
         this.hooks.onSnap?.(this);
+        this.hooks.onLunge?.(this);
+        break;
+      case 'stir':
+        this.baskOpen = false;
+        this.mouthTarget = 0.02;
+        this.alertRing.visible = false;
+        this.hooks.onStir?.(this);
         break;
       case 'recover':
         this.mouthTarget = 0.52;
@@ -408,6 +418,22 @@ export class Crocodile {
     this.attackCooldown = rand(0.3, 0.6);
     this.setState('chase');
     this.hooks.onAggro?.(this);
+  }
+
+  /** Крокодил спит (ночная смена, ещё не заметил игрока). */
+  isSleeping() {
+    return this.sleepy && this.state === 'idle' && !this.inPool;
+  }
+
+  /** Разбудить шумом: сначала просыпается, потом бросается в погоню. */
+  stir() {
+    if (this.state !== 'idle' || this.inPool) return false;
+    this.baskOpen = false;
+    this.baskTimer = rand(0.8, 1.6);
+    this.mouthTarget = 0.02;
+    this.attackCooldown = rand(0.4, 0.75);
+    this.setState('stir');
+    return true;
   }
 
   /** Критическое окно: крокодил замахнулся или промахнулся и тяжело дышит. */
@@ -445,17 +471,18 @@ export class Crocodile {
     this.knockX += dirX * kb;
     this.knockZ += dirZ * kb;
 
-    const dmg = crit ? (opts.dmg ?? 2) : 1;
+    const dmg = opts.dmg ?? (crit ? 2 : 1);
     this.hp = Math.max(0, this.hp - dmg);
     if (this.hp <= 0) {
       this.startFlee();
       return { fled: true, hpLeft: 0, dmg, crit };
     }
 
-    this.stunOpen = crit;
-    this.stunTime = crit ? 0.95 : 0.36;
+    const stink = !!opts.stink;
+    this.stunOpen = crit || stink;
+    this.stunTime = opts.stunTime ?? (crit ? 0.95 : 0.36);
     this.setState('stunned');
-    return { fled: false, hpLeft: this.hp, dmg, crit };
+    return { fled: false, hpLeft: this.hp, dmg, crit, stink };
   }
 
   sandInMouth() {
@@ -592,6 +619,24 @@ export class Crocodile {
 
     switch (this.state) {
       case 'idle': {
+        if (this.sleepy) {
+          // Ночь: спит, пасть закрыта, к игроку не поворачивается
+          this.baskOpen = false;
+          this.mouthTarget = 0.02;
+          if (playerActive && dist < this.aggroRadius && this.stateTime > 0.25) {
+            const sneaking = !!ctx.playerSneaking;
+            let wake = sneaking ? NIGHT.wakeSneak : NIGHT.wakeNormal;
+            const facing = Math.cos(wrapAngle(targetYaw - this.yaw));
+            if (facing < -0.15) wake *= NIGHT.behindFactor;
+            wake *= Math.min(1.15, this.aggroRadius / 8.2);
+            if (dist < wake) {
+              this.attackCooldown = rand(0.4, 0.7);
+              this.setState('chase');
+              this.hooks.onAggro?.(this);
+            }
+          }
+          break;
+        }
         this.baskTimer -= dt;
         if (this.baskTimer <= 0) {
           this.baskOpen = !this.baskOpen && Math.random() < 0.8;
@@ -604,6 +649,18 @@ export class Crocodile {
         }
         if (playerActive && dist < this.aggroRadius && this.stateTime > 0.25) {
           this.attackCooldown = rand(0.35, 0.7);
+          this.setState('chase');
+          this.hooks.onAggro?.(this);
+        }
+        break;
+      }
+
+      case 'stir': {
+        // Просыпается: дёргает головой, затем бросается в погоню
+        this.mouthTarget = 0.02;
+        this.baskOpen = false;
+        if (this.stateTime >= this.stirTime) {
+          this.attackCooldown = rand(0.4, 0.75);
           this.setState('chase');
           this.hooks.onAggro?.(this);
         }
@@ -782,14 +839,18 @@ export class Crocodile {
     this.squash = Math.max(0, this.squash - dt * 5.2);
     this.hitWhip = Math.max(0, this.hitWhip - dt * 6.0);
 
-    // Мигание
+    // Мигание; спящий крокодил держит глаза закрытыми
+    const sleeping = this.isSleeping();
     this.blinkTimer -= dt;
     if (this.blinkTimer <= 0) {
       this.blink = 0.16;
       this.blinkTimer = rand(1.8, 4.6);
     }
     if (this.blink > 0) this.blink = Math.max(0, this.blink - dt);
-    const lid = this.blink > 0 ? Math.sin(clamp(this.blink / 0.16, 0, 1) * Math.PI) : 0;
+    const lidBase = this.blink > 0 ? Math.sin(clamp(this.blink / 0.16, 0, 1) * Math.PI) : 0;
+    let lid = lidBase;
+    if (sleeping) lid = lerp(lidBase, 0.94, 1 - Math.exp(-dt * 7));
+    else if (state === 'stir') lid = 0.3 + 0.2 * Math.sin(this.stateTime * 20);
     for (const e of this.eyes) {
       e.eye.scale.y = 0.95 * (1 - lid * 0.86);
       e.pupil.scale.y = 1.05 * (1 - lid * 0.86);
@@ -803,7 +864,8 @@ export class Crocodile {
     this.mats.jaw.emissiveIntensity = emissive;
     const targetGlow = state === 'windup' ? 1 : state === 'lunge' ? 0.85 : state === 'chase' ? 0.3 : state === 'recover' ? 0.2 : 0;
     this.eyeGlow += (targetGlow - this.eyeGlow) * (1 - Math.exp(-dt * 8));
-    this.mats.eye.emissiveIntensity = 0.55 + this.eyeGlow * 1.15;
+    const nightEye = this.night ? (state === 'idle' ? 0.55 : 1.15) : 0;
+    this.mats.eye.emissiveIntensity = 0.55 + this.eyeGlow * 1.15 + nightEye;
 
     // Пасть
     const mouthSpeed = state === 'lunge' ? 38 : state === 'recover' ? 9 : 11;
@@ -824,7 +886,7 @@ export class Crocodile {
     // Корпус
     const rig = this.rig;
     const sq = this.squash;
-    const breathe = Math.sin(this.animTime * 1.9 + this.phase) * 0.012;
+    const breathe = Math.sin(this.animTime * (sleeping ? 1.05 : 1.9) + this.phase) * (sleeping ? 0.024 : 0.012);
     let rigY = isSwim || isDive ? 0 : Math.abs(Math.sin(this.walkPhase)) * 0.055 * this.walkInt;
     let rotX = 0;
     let rotY = 0;
@@ -842,7 +904,10 @@ export class Crocodile {
     } else if (state === 'lunge') {
       rotX += 0.16 * lungeArc;
       sclZ += 0.11 * lungeArc;
-      rigY -= 0.04 * lungeArc;
+      rigY += 0.16 * lungeArc;
+    } else if (state === 'stir') {
+      rotZ += 0.08 * Math.sin(this.stateTime * 26) * (1 - this.stateTime / this.stirTime);
+      rigY += 0.02 * Math.abs(Math.sin(this.stateTime * 18));
     } else if (state === 'recover') {
       const pant = Math.sin(this.animTime * 11);
       rigY -= 0.03 * (1 - recK * 0.35);
@@ -879,6 +944,8 @@ export class Crocodile {
     // Голова
     let hx = 0.022 * Math.sin(this.animTime * 1.4 + this.phase);
     if (isSwim) hx += 0.06 * Math.sin(this.animTime * 2.0);
+    if (state === 'stir') hx += -0.16 * Math.sin(clamp(this.stateTime / this.stirTime, 0, 1) * Math.PI);
+    if (sleeping) hx += -0.06;
     if (state === 'windup') hx -= 0.32 * rear;
     if (state === 'lunge') hx += 0.2 * lungeArc;
     if (state === 'recover') hx += -0.12 + 0.08 * Math.sin(this.animTime * 10);

@@ -11,14 +11,17 @@ export const ARENA = {
 
 export const SHIFT_NAMES = [
   'Утренняя уборка',
-  'Санитарный час',
+  'Ночной обход',
   'Плановая дезинфекция',
-  'Инвентаризация',
-  'Ночь длинных лопат',
-  'Визит инспекции',
+  'Тихий час',
+  'Генеральная уборка',
+  'Свет выключили',
   'Корпоратив в вольере',
   'Сверхурочные',
 ];
+
+/** Чётные смены — ночные: темно, крокодилы спят, работает стелс. */
+export const isNightShift = (n) => n % 2 === 0;
 
 export const CROC_NAMES = [
   'Гена',
@@ -68,12 +71,17 @@ export const SHOVEL = {
 };
 
 export const SAND = {
-  cooldown: 1.35,
+  // Песок не восстанавливается сам: его надо вскопать лопатой у земли (ПКМ), потом швырнуть.
+  cooldown: 0.45,
   travel: 0.34,
   range: 18,
   yawTol: 0.17,
   pitchTol: 0.42,
   score: 400,
+  digTime: 0.65,
+  digPitch: -0.3,
+  digNoise: 2.7,
+  throwNoise: 1.6,
 };
 
 export const DODGE = {
@@ -83,12 +91,55 @@ export const DODGE = {
   iframes: 0.34,
 };
 
+// Ночной стелс: Shift — красться. Тихий бонк спящего — двойной урон и мало шума.
+export const NIGHT = {
+  sneakSpeed: 2.15,
+  wakeSneak: 1.95,
+  wakeNormal: 5.4,
+  behindFactor: 0.62,
+  stirTime: 0.55,
+  noiseStep: 2.9,
+  noiseSwing: 1.5,
+  noiseBonk: 6.8,
+  noiseSneakBonk: 2.1,
+  noiseDodge: 2.4,
+  noiseDive: 6.5,
+  noiseSand: 1.4,
+  sneakScore: 260,
+};
+
+// Кучки, которые крокодилы оставляют на песке. Лопатой поддеваются, а потом можно сделать говно-бонк.
+export const POOP = {
+  range: 3.5,
+  yawTol: 0.42,
+  pitchTol: 0.62,
+  scoopScore: 120,
+  hitScore: 180,
+  hitDamage: 1,
+  stun: 0.95,
+  countBase: 2,
+  maxPiles: 5,
+  spawnEvery: 11,
+};
+
+// Замедление в момент броска крокодила.
+export const SLOWMO = {
+  duration: 0.5,
+  cooldown: 1.5,
+  scale: 0.34,
+  triggerDist: 8.5,
+  fov: 3.5,
+};
+
 export const BONK_WORDS = ['ХЛОБЫСЬ!', 'БОНК!', 'ХРЯСЬ!', 'ШЛЁП!', 'БАМ!', 'БОНЬК!', 'ЧПОК!', 'ХЛОБ!'];
 export const CRIT_WORDS = ['БОНК В ЧЕЛЮСТЬ!', 'КРИТ-БОНК!', 'БОНК-БОНК!', 'ХЛОБЫСЬ ПО ПАСТИ!'];
 export const SAND_WORDS = ['ПЕСОК В ПАСТЬ!', 'ПЕСОЧНЫЙ ОБЕД!', 'ХРУМ-ХРУМ!', 'ПОЛНЫЙ РОТ!'];
 export const MISS_WORDS = ['ПЫХ!', 'МИМО!', 'В ГЛАЗА!', 'ПЕСОЧНАЯ АТАКА!'];
 export const WATER_WORDS = ['БУЛЬК!', 'В ВОДУ!', 'ПЛЮХ!'];
 export const DODGE_WORDS = ['МИМО!', 'УВЕРНУЛСЯ!', 'НЕ СЕГОДНЯ!', 'ЗУБЫ В ВОЗДУХЕ!'];
+export const SNEAK_WORDS = ['ТИХИЙ БОНК!', 'ШЁПОТОМ ПО МОРДЕ!', 'СПЯЩИЙ НЕ ПОНЯЛ!'];
+export const SCOOP_WORDS = ['ПОДДЕТО!', 'КУЧА НА ЛОПАТЕ!', 'УБОРКА ПО ГРАФИКУ!'];
+export const POOP_WORDS = ['ГОВНО-БОНК!', 'ВОНЮЧИЙ ХЛОБЫСЬ!', 'ФУУУ! ОТБИРАЕТ!'];
 
 export const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
 export const lerp = (a, b, t) => a + (b - a) * t;

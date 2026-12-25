@@ -18,6 +18,10 @@
       <div id="lowHealth" aria-hidden="true"></div>
       <div id="damageFlash" aria-hidden="true"></div>
       <div id="deathShade" aria-hidden="true"></div>
+      <div id="slowVignette" aria-hidden="true"></div>
+      <div id="cinemaBars" class="cinema-bars" aria-hidden="true"><i></i><i></i></div>
+
+      <div id="stealthHud" class="stealth-hud hidden" aria-live="polite"><i></i><span id="stealthText">ТИХО</span></div>
 
       <div id="crocLabels" aria-hidden="true"></div>
       <div id="popups" aria-hidden="true"></div>
@@ -47,10 +51,10 @@
         </div>
 
         <div id="tutorial" class="tutorial hidden">
-          <div class="tutorial__title">Кор-приём: окно пасти</div>
-          <div class="tutorial__steps">
+          <div id="tutorialTitle" class="tutorial__title">Кор-приём: окно пасти</div>
+          <div id="tutorialSteps" class="tutorial__steps">
             <span><kbd>1</kbd> Дождись замаха — пасть откроется.</span>
-            <span><kbd>ПКМ</kbd> Песок с лопаты в пасть — сразу в воду.</span>
+            <span><kbd>ПКМ</kbd> У земли — вскопать песок, в пасть — швырнуть.</span>
             <span><kbd>ЛКМ</kbd> Крит-бонк по открытой пасти.</span>
           </div>
         </div>
@@ -91,7 +95,7 @@
             <div class="bar bar--sand"><i id="sandFill"></i></div>
           </div>
           <div class="hud-hints">
-            <kbd>ЛКМ</kbd> бонк <span>·</span> <kbd>ПКМ</kbd> песок с лопаты <span>·</span> <kbd>ПРОБЕЛ</kbd> рывок
+            <kbd>ЛКМ</kbd> бонк <span>·</span> <kbd>ПКМ</kbd> копать / бросать песок <span>·</span> <kbd>ПРОБЕЛ</kbd> рывок <span>·</span> <kbd>SHIFT</kbd> красться
           </div>
         </div>
 
@@ -123,40 +127,38 @@
           <div class="logo" aria-label="КРОКОПАТА">
             <span class="logo__line logo__line--top">КРОКО</span>
             <span class="logo__line logo__line--bottom">ПАТА</span>
-            <span class="logo__sticker">лопата уже в руках</span>
           </div>
 
-          <p class="title-lead">
-            Ты пришёл убирать вольер. Крокодилы решили, что ты — обед.<br />
-            <strong>Лопата решила иначе.</strong>
-          </p>
+          <p class="title-lead">Крокодилы решили, что ты — обед. <strong>Лопата решила иначе.</strong></p>
 
-          <div class="title-cta">
+          <div class="title-actions">
             <button id="btnStart" class="btn btn--primary btn--xl" type="button">
               ВЫЙТИ В СМЕНУ
               <span class="btn__sub">Enter или клик</span>
             </button>
+            <button id="btnHelp" class="btn btn--ghost title-help-btn" type="button" aria-expanded="false" aria-controls="controlsPanel">УПРАВЛЕНИЕ</button>
           </div>
 
-          <div class="controls-grid" aria-label="Управление">
-            <div class="control-card"><kbd>WASD</kbd><span>ходить по вольеру</span></div>
-            <div class="control-card"><kbd>МЫШЬ</kbd><span>смотреть и целиться</span></div>
-            <div class="control-card control-card--hot"><kbd>ЛКМ</kbd><span>бонк лопатой, крит по пасти</span></div>
-            <div class="control-card control-card--cool"><kbd>ПКМ</kbd><span>песок с лопаты в пасть</span></div>
-            <div class="control-card"><kbd>ПРОБЕЛ</kbd><span>рывок от зубов</span></div>
-            <div class="control-card"><kbd>ESC / M</kbd><span>пауза / звук</span></div>
+          <div id="controlsPanel" class="controls-panel hidden">
+            <div class="controls-grid" aria-label="Управление">
+              <div class="control-card"><kbd>WASD</kbd><span>ходить</span></div>
+              <div class="control-card"><kbd>МЫШЬ</kbd><span>целиться</span></div>
+              <div class="control-card control-card--hot"><kbd>ЛКМ</kbd><span>бонк, поддеть кучу</span></div>
+              <div class="control-card control-card--cool"><kbd>ПКМ</kbd><span>вскопать песок, швырнуть в пасть</span></div>
+              <div class="control-card"><kbd>ПРОБЕЛ</kbd><span>рывок</span></div>
+              <div class="control-card"><kbd>SHIFT</kbd><span>красться ночью</span></div>
+            </div>
+            <p class="title-howto">
+              <strong>Цель:</strong> загнать всех крокодилов в бассейн. В замахе и после промаха они открывают пасть — это твоё окно: <strong>ПКМ</strong> у земли — вскопать песок, <strong>ПКМ</strong> в пасть — швырнуть, <strong>ЛКМ</strong> — крит-бонк.
+              Ночью крокодилы спят: <strong>SHIFT</strong> — красться, первый тихий удар по спящему — двойной. Кучки на песке поддеваются лопатой: ЛКМ по кучке, потом ЛКМ по крокодилу — говно-бонк.
+            </p>
           </div>
-
-          <p class="title-howto">
-            <strong>Цель смены:</strong> загнать всех крокодилов в бассейн. Крокодил открывает пасть только в замахе и после промаха — это твоё окно.
-            ПКМ — песок с лопаты в пасть: сразу в воду. ЛКМ по открытой пасти — критический БОНК. Закрытая пасть — обычный БОНК, но крокодил не ждёт.
-          </p>
 
           <div id="titleBest" class="title-best">Лучший результат: <strong>пока никакого</strong></div>
         </div>
 
         <div class="title-foot">
-          <span>v1.0 · Three.js</span>
+          <span>v2.0 · GitHub Pages</span>
           <span>Ни один настоящий крокодил не пострадал. Почти.</span>
         </div>
       </section>
@@ -201,6 +203,26 @@
           <div class="btn-row btn-row--center">
             <button id="btnNext" class="btn btn--primary btn--wide" type="button">СЛЕДУЮЩАЯ СМЕНА → <span class="btn__key">Enter</span></button>
             <button id="btnMenu" class="btn btn--ghost" type="button">В МЕНЮ</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- CUTSCENE -->
+      <section id="screenCutscene" class="cutscene hidden" role="dialog" aria-modal="true">
+        <div class="cutscene__top">
+          <span id="csKicker" class="cutscene__kicker">АРХИВ КРОКОПАРКА</span>
+          <button id="csSkip" class="cutscene__skip" type="button">ПРОПУСТИТЬ <kbd>Esc</kbd></button>
+        </div>
+        <div class="cutscene__card">
+          <div class="cutscene__num" id="csNum">01</div>
+          <div class="cutscene__body">
+            <div class="cutscene__chapter" id="csChapter">СМЕНА 01</div>
+            <h2 class="cutscene__title" id="csTitle"></h2>
+            <p class="cutscene__text" id="csText"></p>
+            <div class="cutscene__foot">
+              <div id="csDots" class="cutscene__dots" aria-hidden="true"></div>
+              <button id="csNext" class="btn btn--primary cutscene__next" type="button">ДАЛЬШЕ <span class="btn__key">Enter</span></button>
+            </div>
           </div>
         </div>
       </section>

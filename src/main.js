@@ -79,14 +79,24 @@ async function boot() {
         yaw: +p.yaw.toFixed(3),
         pitch: +p.pitch.toFixed(3),
         combo: g.combo,
+        night: g.night,
+        sneaking: !!g.keys.sneak,
+        slowmo: +g.slowmoT.toFixed(2),
+        pooped: g.pooped,
+        poops: g.poops.length,
+        tutorial: !g.dom.tutorial.classList.contains('hidden'),
+        cutscene: g.cutscene ? `${g.cutscene.type}:${g.cutscene.index + 1}/${g.cutscene.slides.length}` : null,
         swingT: +g.swingT.toFixed(3),
         sandCooldown: +p.sandCooldown.toFixed(2),
+        sandLoaded: !!p.sandLoaded,
+        digT: +p.digT.toFixed(2),
         remaining: g.landCount(),
         crocs: g.crocs.map((c) => ({
           name: c.name,
           hp: c.hp,
           maxHp: c.maxHp,
           state: c.state,
+          sleeping: c.isSleeping(),
           inPool: c.inPool,
           mouthOpen: +c.mouthOpen.toFixed(2),
           dist: +Math.hypot(c.x - p.x, c.z - p.z).toFixed(2),
@@ -111,6 +121,16 @@ async function boot() {
       const dz = pt.z - p.z;
       p.yaw = Math.atan2(-dx, -dz);
       p.pitch = clamp(Math.atan2(pt.y - ARENA.eyeHeight, Math.hypot(dx, dz)), -1.15, 0.9);
+      return true;
+    },
+    aimAtPile(index = 0) {
+      const pile = game.poops[index];
+      if (!pile) return false;
+      const p = game.player;
+      const dx = pile.x - p.x;
+      const dz = pile.z - p.z;
+      p.yaw = Math.atan2(-dx, -dz);
+      p.pitch = clamp(Math.atan2(0.3 - ARENA.eyeHeight, Math.hypot(dx, dz)), -1.15, 0.9);
       return true;
     },
   };
