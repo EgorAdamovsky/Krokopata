@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { clamp, lerp, easeInOut, easeOutCubic, SHOVEL, SAND } from './config.js';
 
-// Лопата держится справа, штык — на уровне лица, черенок уходит вниз к перчатке
+// Лопата держится справа, штык, на уровне лица, черенок уходит вниз к перчатке
 const SHOVEL_POS = new THREE.Vector3(0.05, -0.35, -0.75);
 const SHOVEL_ROT = new THREE.Euler(0.35, -0.05, 0, 'XYZ');
 const SHOVEL_SCALE = 0.64;
@@ -95,7 +95,7 @@ export function createViewmodel(camera) {
   collarRib.position.y = 0.605;
   shovel.add(collarRib);
 
-  // Плечики штыка — площадка, куда входит стакан
+  // Плечики штыка, площадка, куда входит стакан
   const step = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.055, 0.062), steelDark);
   step.position.set(0, 0.89, 0);
   shovel.add(step);
@@ -178,7 +178,7 @@ export function createViewmodel(camera) {
     shovel.add(dirt);
   }
 
-  // Куча песка на штыке — растёт по мере перезарядки
+  // Куча песка на штыке, растёт по мере перезарядки
   const sandHeap = new THREE.Group();
   sandHeap.position.set(0.01, 1.07, 0.05);
   const heapParts = [

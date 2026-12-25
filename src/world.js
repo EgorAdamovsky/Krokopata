@@ -1066,9 +1066,9 @@ export function buildWorld(scene, renderer) {
       { text: 'ПРАВИЛА УБОРКИ', size: 64, y: 88, color: '#8a321d' },
       { text: '1. НЕ КОРМИТЬ КРОКОДИЛОВ.', size: 35, y: 176, color: '#3d2818', shadow: false },
       { text: '2. НЕ БИТЬ ИХ ЛОПАТОЙ.', size: 35, y: 240, color: '#3d2818', shadow: false },
-      { text: '3. ПЕСОК В ПАСТЬ — НЕ АРГУМЕНТ.', size: 31, y: 304, color: '#3d2818', shadow: false },
+      { text: '3. ПЕСОК В ПАСТЬ, НЕ АРГУМЕНТ.', size: 31, y: 304, color: '#3d2818', shadow: false },
       { text: '4. НО ЕСЛИ ОЧЕНЬ ХОЧЕТСЯ...', size: 32, y: 374, color: '#8a321d', shadow: false },
-      { text: '(ПУНКТ 4 — ШУТКА. НАВЕРНОЕ.)', size: 27, y: 440, color: '#7c5336', shadow: false, family: '"Rubik", sans-serif', weight: 800 },
+      { text: '(ПУНКТ 4, ШУТКА. НАВЕРНОЕ.)', size: 27, y: 440, color: '#7c5336', shadow: false, family: '"Rubik", sans-serif', weight: 800 },
     ],
   });
   scene.add(createSign({ angle: 1.12, radius: 21.9, y: 3.15, width: 4.1, height: 3.02, texture: rulesTex, postHeight: 5.2 }));
@@ -1138,7 +1138,7 @@ export function buildWorld(scene, renderer) {
     bush.rotation.y = rand(0, TAU);
     scene.add(bush);
   }
-  // Второй, более высокий ярус кустов — закрывает пустую полосу за забором
+  // Второй, более высокий ярус кустов, закрывает пустую полосу за забором
   for (let i = 0; i < 28; i++) {
     const a = (i / 28) * TAU + rand(-0.1, 0.1);
     const R = rand(27.5, 33.5);

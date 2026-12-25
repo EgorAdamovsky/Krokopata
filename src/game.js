@@ -264,7 +264,7 @@ export class Game {
     try {
       localStorage.setItem(BEST_KEY, JSON.stringify(this.best));
     } catch {
-      /* приватный режим — переживём */
+      /* приватный режим, переживём */
     }
   }
 
@@ -851,7 +851,7 @@ export class Game {
     const n = this.shift;
     const num = `СМЕНА ${String(n).padStart(2, '0')}`;
     if (this.night) {
-      this.announce(`${num} · НОЧЬ`, 'Shift — красться · спящих бить первым · шум будит соседей', 'night');
+      this.announce(`${num} · НОЧЬ`, 'Shift, красться · спящих бить первым · шум будит соседей', 'night');
     } else {
       this.announce(num, `${SHIFT_NAMES[(n - 1) % SHIFT_NAMES.length]} · на суше ${this.crocs.length} крокодилов`);
     }
@@ -864,13 +864,13 @@ export class Game {
       d.tutorialTitle.textContent = 'Ночная смена: стелс';
       d.tutorialSteps.innerHTML =
         '<span><kbd>SHIFT</kbd> Красться: спящие замечают только вблизи.</span>' +
-        '<span><kbd>ЛКМ</kbd> Первый хлопок по спящему — тихий и двойной.</span>' +
-        '<span><kbd>1</kbd> Бег, взмах и укус шумят — соседи просыпаются.</span>';
+        '<span><kbd>ЛКМ</kbd> Первый хлопок по спящему, тихий и двойной.</span>' +
+        '<span><kbd>1</kbd> Бег, взмах и укус шумят, соседи просыпаются.</span>';
     } else {
       d.tutorialTitle.textContent = 'Кор-приём: окно пасти';
       d.tutorialSteps.innerHTML =
-        '<span><kbd>1</kbd> Дождись замаха — пасть откроется.</span>' +
-        '<span><kbd>ПКМ</kbd> У земли — вскопать песок, в пасть — швырнуть.</span>' +
+        '<span><kbd>1</kbd> Дождись замаха, пасть откроется.</span>' +
+        '<span><kbd>ПКМ</kbd> У земли, вскопать песок, в пасть, швырнуть.</span>' +
         '<span><kbd>ЛКМ</kbd> Крит-бонк по открытой пасти.</span>';
     }
   }
@@ -1083,7 +1083,7 @@ export class Game {
 
     let lead;
     if (this.stats.hitsTaken === 0) {
-      lead = this.stats.crits > 0 ? 'Ни одного укуса! Чистая работа по открытой пасти — профсоюз в восторге.' : 'Ни одного укуса! Профсоюз в восторге, крокодилы в бассейне.';
+      lead = this.stats.crits > 0 ? 'Ни одного укуса! Чистая работа по открытой пасти, профсоюз в восторге.' : 'Ни одного укуса! Профсоюз в восторге, крокодилы в бассейне.';
     } else if (this.stats.crits >= 2) {
       lead = 'Криты по пасти решают: крокодилы плывут и не спорят.';
     } else if (this.stats.sandHits > 0 && this.stats.bonks > 0) {
@@ -1093,7 +1093,7 @@ export class Game {
     } else {
       lead = 'Только песок и дипломатия. Крокодилы уважают.';
     }
-    if (this.stats.hitsTaken > 0 && this.stats.hitsTaken < 2) lead += ' Пара синяков — производственная травма.';
+    if (this.stats.hitsTaken > 0 && this.stats.hitsTaken < 2) lead += ' Пара синяков, производственная травма.';
     if (this.stats.poops > 0) lead += ` Куч подобрано: ${this.stats.poops}.`;
     d.resLead.textContent = lead;
 
@@ -1143,7 +1143,7 @@ export class Game {
     this.dom.lowHealth.style.opacity = '0';
 
     const d = this.dom;
-    d.goSub.textContent = `Смена ${this.shift} · «${SHIFT_NAMES[(this.shift - 1) % SHIFT_NAMES.length]}». ${this.run.poops > 0 ? `Куч подобрано: ${this.run.poops}. ` : ''}Профсоюз уже подыскивает нового стажёра — лопата переходит по наследству.`;
+    d.goSub.textContent = `Смена ${this.shift} · «${SHIFT_NAMES[(this.shift - 1) % SHIFT_NAMES.length]}». ${this.run.poops > 0 ? `Куч подобрано: ${this.run.poops}. ` : ''}Профсоюз уже подыскивает нового стажёра, лопата переходит по наследству.`;
     d.goShift.textContent = String(this.shift);
     d.goScore.textContent = formatScore(this.score);
     d.goBonks.textContent = formatScore(this.run.bonks);
@@ -1557,7 +1557,7 @@ export class Game {
 
   handleLungeMiss(croc) {
     if (this.mode !== 'playing') return;
-    this.popup(this.frontPopupPos(2.2), pick(DODGE_WORDS), 'dodge', 'ПРОЗЕВАЛ — БЕЙ!');
+    this.popup(this.frontPopupPos(2.2), pick(DODGE_WORDS), 'dodge', 'ПРОЗЕВАЛ, БЕЙ!');
     this.sound.play('dodge', { vol: 0.35, rate: 1.08, minGap: 120 });
   }
 
@@ -1749,7 +1749,7 @@ export class Game {
     const curSpeed = dt > 0 ? moved / dt : 0;
     p.speedFactor += (clamp(curSpeed / 4.6, 0, 1) - p.speedFactor) * (1 - Math.exp(-dt * 10));
 
-    // Песок не появляется сам: ПКМ у земли — вскопать лопатой
+    // Песок не появляется сам: ПКМ у земли, вскопать лопатой
     if (this.sandHeld && !p.sandLoaded && p.sandCooldown <= 0 && p.digT < 0 && p.dodgeT <= 0 && p.pitch < SAND.digPitch) {
       p.digT = 0;
       p.digProgress = 0;
@@ -1778,7 +1778,7 @@ export class Game {
           const dpos = new THREE.Vector3(p.x - Math.sin(p.yaw) * 1.15, 0.1, p.z - Math.cos(p.yaw) * 1.15);
           this.fx.digBurst(dpos);
           this.sound.play('sandThrow', { vol: 0.62, rate: 0.62, minGap: 0 });
-          this.popup(this.frontPopupPos(1.9), 'ПЕСОК НАБРАН!', 'dig', 'ПКМ — швырнуть в пасть');
+          this.popup(this.frontPopupPos(1.9), 'ПЕСОК НАБРАН!', 'dig', 'ПКМ, швырнуть в пасть');
           this.fovPunch += 1.5;
           this.trauma = Math.min(1, this.trauma + 0.06);
           if (this.night) this.emitNoise(p.x, p.z, SAND.digNoise);
@@ -2120,7 +2120,7 @@ export class Game {
         status = 'КУСЬ!';
       } else if (c.state === 'recover') {
         cls += ' is-window';
-        status = 'ПРОЗЕВАЛ — БЕЙ!';
+        status = 'ПРОЗЕВАЛ, БЕЙ!';
       } else if (c.state === 'stir') {
         cls += ' is-stir';
         status = 'ПРОСЫПАЕТСЯ…';
@@ -2179,28 +2179,28 @@ export class Game {
           kicker: 'КРОКОПАРК «ЗУБАСТИК» · 06:40',
           chapter: 'СМЕНА 01 · ПЕРВЫЙ ДЕНЬ',
           title: 'ТЫ ВЫШЕЛ НА РАБОТУ',
-          text: 'Ты проник в зоопарк ради контента. В руках — лопата. Камера включена. Начали снимать!',
+          text: 'Ты проник в зоопарк ради контента. В руках, лопата. Камера включена. Начали снимать!',
         },
         {
           shot: 'intro2',
           kicker: 'ПЛАН НА ДЕНЬ',
           chapter: 'ПУНКТ 1 · ПРЕМИЯ',
           title: 'ДИРЕКТОР ОБЕЩАЛ ПРЕМИЮ',
-          text: 'Алгоритм любит экшен. Крокодилы решили, что ты — обед. Лопата решила иначе. Подписчики ждут!'
+          text: 'Алгоритм любит экшен. Крокодилы решили, что ты, обед. Лопата решила иначе. Подписчики ждут!'
         },
         {
           shot: 'intro3',
           kicker: 'ТЕМ ВРЕМЕНЕМ В ВОЛЬЕРЕ',
           chapter: 'ПУНКТ 2 · КОНФЛИКТ',
           title: 'КОРОЧЕ, ОНИ ПЕРВЫЕ НАЧАЛИ',
-          text: 'Крокодилы решили, что тиктокер — это доставка еды. Лопата решила, что крокодилы — это контент. Зрители уже в чате.',
+          text: 'Крокодилы решили, что тиктокер, это доставка еды. Лопата решила, что крокодилы, это контент. Зрители уже в чате.',
         },
         {
           shot: 'intro4',
           kicker: 'ИНСТРУКТАЖ ПРОЙДЕН',
           chapter: 'ПУНКТ 3 · ЛОПАТА',
           title: 'ЛОПАТА УЖЕ В РУКАХ',
-          text: 'ЛКМ — бонк, в окне пасти — крит. ПКМ у земли — вскопать песок, ПКМ в пасть — швырнуть. Пробел — рывок. Ночью Shift — красться. Кучки поддевай — говно-бонк в тренды. Начали снимать!',
+          text: 'ЛКМ, бонк, в окне пасти, крит. ПКМ у земли, вскопать песок, ПКМ в пасть, швырнуть. Пробел, рывок. Ночью Shift, красться. Кучки поддевай, говно-бонк в тренды. Начали снимать!',
         },
       ];
     }
@@ -2228,14 +2228,14 @@ export class Game {
         shot: 'night1',
         kicker: '23:40 · СВЕТ ВЫКЛЮЧИЛИ',
         chapter: 'НОЧНАЯ СМЕНА',
-        title: 'КРОКОДИЛЫ СПЯТ. ТЫ — НЕТ',
-                  text: 'Ночью они спят с закрытыми глазами и видят сны про тиктокеров. Держи Shift, чтобы красться: спящие замечают только вблизи. Тише — больше просмотров.',
+        title: 'КРОКОДИЛЫ СПЯТ. ТЫ, НЕТ',
+                  text: 'Ночью они спят с закрытыми глазами и видят сны про тиктокеров. Держи Shift, чтобы красться: спящие замечают только вблизи. Тише, больше просмотров.',
       },
       {
         shot: 'night2',
         kicker: 'ПАМЯТКА · ТИХИЙ БОНК',
         chapter: 'СПЯЩИХ БИТЬ ПЕРВЫМ',
-        title: 'ПЕРВЫЙ ХЛОПОК — ТИХИЙ И ДВОЙНОЙ',
+        title: 'ПЕРВЫЙ ХЛОПОК, ТИХИЙ И ДВОЙНОЙ',
                   text: 'Пока крокодил спит, удар снимает два хита и почти не шумит. Но бег, взмах, громкий бонк будят соседей. Чат просит тишины. Они не простят.',
       },
     ];
@@ -2374,7 +2374,7 @@ export class Game {
     const k = easeInOut(clamp(c.t / 7.0, 0, 1));
     this.cutsceneShot(slide.shot, k);
     this.camera.position.lerpVectors(_csFrom, _csTo, k);
-    // Лёгкий облёт камеры вокруг цели — катсцена выглядит как кино, а не как слайд
+    // Лёгкий облёт камеры вокруг цели, катсцена выглядит как кино, а не как слайд
     const orbit = 0.18 * Math.sin(c.t * 0.55);
     this.camera.position.x += Math.cos(c.t * 0.55) * orbit * 0.4;
     this.camera.position.z += Math.sin(c.t * 0.55) * orbit * 0.4;

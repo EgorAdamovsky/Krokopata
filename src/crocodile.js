@@ -207,7 +207,7 @@ export class Crocodile {
     addPart(hp, taperedBoxGeometry(0.64, 0.26, 0.34, 0.16, 0.88), M.body, [0, 0.02, 0.3], [1, 1, 1], true);
     addPart(hp, taperedBoxGeometry(0.34, 0.155, 0.22, 0.1, 0.13), M.body, [0, 0.02, 1.17], [1, 1, 1], true);
 
-    // Нёбо (верхняя часть пасти) — повторяет форму морды, не торчит по бокам
+    // Нёбо (верхняя часть пасти), повторяет форму морды, не торчит по бокам
     addPart(hp, taperedBoxGeometry(0.56, 0.032, 0.28, 0.028, 0.86), M.mouth, [0, -0.085, 0.32]);
     // Горло за челюстным суставом, чтобы в открытой пасти не было пустоты
     addPart(hp, new THREE.SphereGeometry(1, 8, 5), M.mouth, [0, -0.1, 0.36], [0.25, 0.17, 0.24]);
@@ -756,7 +756,7 @@ export class Crocodile {
       }
 
       case 'recover': {
-        // Промах: крокодил тяжело дышит с открытой пастью — окно для наказания
+        // Промах: крокодил тяжело дышит с открытой пастью, окно для наказания
         this.mouthTarget = 0.52;
         this.yaw = turnToward(this.yaw, targetYaw, this.turnSpeed * 0.75 * dt);
         if (this.stateTime >= this.recoverTime) {
@@ -913,7 +913,7 @@ export class Crocodile {
     let rotX = 0;
     let rotY = 0;
     let rotZ = 0;
-    // Изгиб корпуса при ходьбе — крокодил идёт, переваливаясь
+    // Изгиб корпуса при ходьбе, крокодил идёт, переваливаясь
     if (!isSwim && !isDive) {
       rotY += Math.sin(this.walkPhase) * 0.09 * this.walkInt;
       rotZ += Math.sin(this.walkPhase * 2) * 0.05 * this.walkInt;

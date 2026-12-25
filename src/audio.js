@@ -80,7 +80,7 @@ export class AudioManager {
       const p = node.play();
       if (p && p.catch) p.catch(() => {});
     } catch {
-      /* звук — не повод ронять игру */
+      /* звук, не повод ронять игру */
     }
   }
 
