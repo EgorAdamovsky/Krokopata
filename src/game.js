@@ -1003,15 +1003,13 @@ export class Game {
     if (night) {
       d.tutorialTitle.textContent = '🤫 НОЧЬ: ТИХО = ×2';
       d.tutorialSteps.innerHTML =
-        '<span><kbd>SHIFT</kbd> 🤫 присесть</span>' +
-        '<span><kbd>ЛКМ</kbd> 😴 спящему → ×2</span>' +
-        '<span>🔊 шум будит</span>';
+        '<span><kbd>SHIFT</kbd> присесть</span>' +
+        '<span><kbd>ЛКМ</kbd> 😴 спящему → ×2</span>';
     } else {
       d.tutorialTitle.textContent = '🐊 ОКНО ПАСТИ';
       d.tutorialSteps.innerHTML =
-        '<span><b>😮</b> пасть открыл → бей</span>' +
-        `<span><kbd>ЛКМ</kbd> ${SHOVEL_ICO} по песку → песок на лопате</span>` +
-        '<span><kbd>ПКМ</kbd> ⛱️ бросок в пасть</span>';
+        '<span><b>😮</b> пасть открыл → бей или кидай</span>' +
+        `<span><kbd>ЛКМ</kbd> по песку ${SHOVEL_ICO} → <kbd>ПКМ</kbd> бросок в пасть</span>`;
     }
   }
 
@@ -2662,21 +2660,21 @@ export class Game {
     const scooping = p.poopDigT >= 0;
     const digging = p.digT >= 0;
 
+    // Подсказка у прицела только про действие: «БОНК!», «КРИТ!», «КОПАЮ…» и «ЧЕРПАЮ…» дублировали крестик и панель лопаты
     let state = 'idle';
     let hint = '';
     if (scooping) {
       state = 'poop';
-      hint = 'ЧЕРПАЮ…';
     } else if (pile) {
       state = 'poop';
       hint = this.swingT < 0 ? 'ЧЕРПНУТЬ' : '';
     } else if (sandT && sandT.isMouthOpen()) {
       if (shovelT === sandT && sandT.isVulnerable()) {
         state = throwReady ? 'crit' : 'crit-wait';
-        hint = throwReady ? `КРИТ / ${throwWord}` : 'КРИТ!';
+        hint = throwReady ? `КРИТ / ${throwWord}` : '';
       } else {
         state = throwReady ? 'mouth' : 'mouth-wait';
-        hint = throwReady ? throwWord : digging ? 'КОПАЮ…' : 'ЛКМ: ПЕСОК';
+        hint = throwReady ? throwWord : digging ? '' : 'ЛКМ: ПЕСОК';
       }
     } else if (shovelT) {
       if (shovelT.isSleeping()) {
@@ -2684,14 +2682,12 @@ export class Game {
         hint = this.swingT < 0 ? 'ТИХИЙ!' : '';
       } else if (shovelT.isVulnerable() || poopLoaded) {
         state = 'crit';
-        hint = this.swingT < 0 ? (poopLoaded ? 'ГОВНО!' : 'КРИТ!') : '';
+        hint = this.swingT < 0 && poopLoaded ? 'ГОВНО!' : '';
       } else {
         state = 'hit';
-        hint = this.swingT < 0 ? 'БОНК!' : '';
       }
     } else if (digging) {
       state = 'dig';
-      hint = 'КОПАЮ…';
     } else if (!sandLoaded && !poopLoaded && !scooping && p.pitch < SAND.digPitch) {
       state = 'dig';
       hint = 'ЛКМ: ПЕСОК';
@@ -2928,16 +2924,16 @@ export class Game {
 
     const sneaking = !!this.keys.sneak;
     const noise = this.noiseT > 0;
-    const stealthWord = sneaking ? '🤫 ТИХО: ×2' : noise ? '🔊 ШУМНО!' : this.night ? '🚶 ГРОМКО' : '';
-    const showStealth = this.mode === 'playing' && (this.night || sneaking || noise);
-    const stealthKey = showStealth ? `${stealthWord}|${sneaking ? 1 : 0}|${this.night ? 1 : 0}` : '';
+    // Пилюля появляется только когда есть что сказать: крадёшься или нашумел
+    const stealthWord = sneaking ? '🤫 ТИХО: ×2' : noise ? '🔊 ШУМНО!' : '';
+    const showStealth = this.mode === 'playing' && (sneaking || noise);
+    const stealthKey = showStealth ? `${stealthWord}|${sneaking ? 1 : 0}` : '';
     set('stealth', stealthKey, (v) => {
       d.stealthHud.classList.toggle('hidden', !v);
       if (!v) return;
       d.stealthText.textContent = stealthWord;
       d.stealthHud.classList.toggle('is-sneak', sneaking);
       d.stealthHud.classList.toggle('is-noise', !sneaking && noise);
-      d.stealthHud.classList.toggle('is-night', this.night && !sneaking && !noise);
     });
 
     d.lockHint.classList.toggle('hidden', this.mode !== 'playing' || this.isLocked());
@@ -2966,7 +2962,8 @@ export class Game {
       if (el.style.display !== 'flex') el.style.display = 'flex';
       el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
 
-      const open = c.isMouthOpen();
+      // Статус только по делу: замах, окно после промаха, стан, побег, пробуждение и сон.
+      // Спокойный крокодил не пишет «ЗЛИТСЯ» и «ПАСТЬ ОТКРЫТА», а его имя прячется, остаются полоски HP.
       let cls = 'croc-label';
       let status = '';
       if (c.isBoss) cls += ' is-boss';
@@ -2982,9 +2979,6 @@ export class Game {
       } else if (c.state === 'stir') {
         cls += ' is-stir';
         status = 'ПРОСЫПАЕТСЯ…';
-      } else if (c.state === 'chase') {
-        cls += ' is-chase';
-        status = 'ЗЛИТСЯ';
       } else if (c.state === 'stunned') {
         cls += ' is-stunned';
         status = c.stunOpen && c.mouthOpen > 0.3 ? 'В АУТЕ · ПАСТЬ ОТКРЫТА' : 'В АУТЕ';
@@ -2994,10 +2988,8 @@ export class Game {
       } else if (c.isSleeping()) {
         cls += ' is-sleep';
         status = 'СПИТ · Z-z-z';
-      } else if (c.state === 'idle' && open) {
-        cls += ' is-basking';
-        status = 'ПАСТЬ ОТКРЫТА';
       }
+      if (!c.isBoss && !status) cls += ' is-quiet';
 
       const sig = `${cls}|${status}|${c.hp}`;
       if (c.labelSig !== sig) {

@@ -681,29 +681,6 @@ button {
   animation: low-pulse 0.8s ease-in-out infinite;
 }
 
-.hud-hints {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 5px 12px;
-  max-width: 100%;
-  padding: 2px 4px;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.3;
-  color: rgba(255, 241, 210, 0.72);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
-  white-space: nowrap;
-}
-
-.hud-hints .hint {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.hud-hints kbd,
 .control-card kbd {
   font-family: var(--display);
   font-size: 11px;
@@ -979,16 +956,9 @@ button {
   border: 1px solid rgba(0, 0, 0, 0.35);
 }
 
-.croc-label.is-basking .croc-label__status {
-  display: block;
-  color: #06261f;
-  background: #72f3cd;
-}
-
-.croc-label.is-chase .croc-label__status {
-  display: block;
-  color: #fff;
-  background: #c3681e;
+/* Спокойный крокодил показывает только полоски здоровья, имя остаётся у босса и у тех, кто важен сейчас */
+.croc-label.is-quiet .croc-label__name {
+  display: none;
 }
 
 .croc-label.is-danger .croc-label__status {
@@ -2070,10 +2040,6 @@ button {
 }
 
 @media (max-width: 1080px) {
-  .hud-hints {
-    display: none;
-  }
-
   .logo__sticker {
     right: -0.1em;
   }
@@ -2620,7 +2586,6 @@ button {
 /* ============ HUD на телефоне ============ */
 
 #app.is-mobile .hud { padding: 8px; }
-#app.is-mobile .hud-hints,
 #app.is-mobile .tutorial { display: none !important; }
 
 #app.is-mobile .hud-top-left {
@@ -3473,12 +3438,6 @@ button {
 .stealth-hud i {
   width: 11px;
   height: 11px;
-}
-
-.stealth-hud.is-night {
-  color: #c7d6ff;
-  border-color: rgba(120, 150, 255, 0.5);
-  background: rgba(8, 12, 32, 0.86);
 }
 
 .stealth-hud.is-sneak {
