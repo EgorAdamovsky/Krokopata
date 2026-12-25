@@ -381,13 +381,17 @@ export class Crocodile {
       h *= 0.78;
     }
 
-    // --- Лапы: бедро из тела, голень с коленом и ступня с тремя пальцами и когтями ---
+    // --- Лапы: растут из сегментов тела, плечевой шар в теле закрывает стык, ---
+    // --- ниже бедро, колено (shin) и ступня с тремя пальцами и когтями ---
+    // Передние лапы висят на втором сегменте (z = 0.30), задние на последнем (z = -0.96):
+    // так они едут вместе с волной тела, а не остаются на месте, когда туловище изгибается.
     this.legs = [];
+    const segRestZ = [0.72, 0.3, -0.12, -0.54, -0.96];
     const legDefs = [
-      { x: 0.54, z: 0.5, phase: 0, side: 1 },
-      { x: -0.54, z: 0.5, phase: Math.PI, side: -1 },
-      { x: 0.6, z: -1.06, phase: Math.PI, side: 1 },
-      { x: -0.6, z: -1.06, phase: 0, side: -1 },
+      { x: 0.46, z: 0.5, phase: 0, side: 1, seg: 1 },
+      { x: -0.46, z: 0.5, phase: Math.PI, side: -1, seg: 1 },
+      { x: 0.5, z: -1.04, phase: Math.PI, side: 1, seg: 4 },
+      { x: -0.5, z: -1.04, phase: 0, side: -1, seg: 4 },
     ];
     const thighGeo = new THREE.SphereGeometry(1, 7, 5);
     const shinGeo = new THREE.SphereGeometry(1, 6, 5);
@@ -398,11 +402,14 @@ export class Crocodile {
       const side = def.side;
       // Бедро качается в бедре (group), ниже колено (shin) и ступня (foot)
       const group = new THREE.Group();
-      group.position.set(def.x, 0.55, def.z);
-      rig.add(group);
-      addPart(group, thighGeo, M.body, [side * 0.05, -0.13, 0], [0.21, 0.27, 0.25], true);
+      group.position.set(def.x, 0.55, def.z - segRestZ[def.seg]);
+      this.bodySegs[def.seg].add(group);
+      // Шар на оси вращения сидит в теле и при любом взмахе закрывает стык бедра с боком
+      addPart(group, thighGeo, M.body, [side * 0.02, 0.02, 0], [0.21, 0.21, 0.26], true);
+      // Само бедро начинается глубже в теле и выходит из-под бока, а не висит снаружи шаром
+      addPart(group, thighGeo, M.body, [side * 0.08, -0.12, 0], [0.23, 0.28, 0.27], true);
       const shin = new THREE.Group();
-      shin.position.set(side * 0.1, -0.24, 0.02);
+      shin.position.set(side * 0.16, -0.24, 0.02);
       group.add(shin);
       addPart(shin, shinGeo, M.body, [0, -0.07, 0], [0.105, 0.17, 0.125], true);
       const foot = new THREE.Group();
