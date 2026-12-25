@@ -115,6 +115,13 @@ export class Game {
       ttViews: document.getElementById('ttViews'),
       ttLikes: document.getElementById('ttLikes'),
       tiktokChat: document.getElementById('tiktokChat'),
+      mobileControls: document.getElementById('mobileControls'),
+      joyBase: document.getElementById('joyBase'),
+      joyKnob: document.getElementById('joyKnob'),
+      btnSwing: document.getElementById('btnSwing'),
+      btnSand: document.getElementById('btnSand'),
+      btnDodge: document.getElementById('btnDodge'),
+      btnSneak: document.getElementById('btnSneak'),
       announcer: document.getElementById('announcer'),
       announcerTitle: document.getElementById('announcerTitle'),
       announcerSub: document.getElementById('announcerSub'),
@@ -201,6 +208,7 @@ export class Game {
     this.deathRollSign = 1;
     this.pendingGameoverSound = -1;
     this.everLocked = false;
+    this.mobile = typeof window !== 'undefined' && ('ontouchstart' in window || (navigator.maxTouchPoints || 0) > 0);
     this.lockAcquiredAt = 0;
     this._hudCache = {};
     this._announceTimer = 0;
@@ -297,6 +305,7 @@ export class Game {
     this.dom.hud.classList.toggle('hidden', !v);
     this.dom.crosshair.classList.toggle('hidden', !v);
     if (this.dom.tiktokOverlay) this.dom.tiktokOverlay.classList.toggle('hidden', !v);
+    if (this.dom.mobileControls) this.dom.mobileControls.classList.toggle('hidden', !v || !this.mobile);
     if (!v) this.dom.stealthHud.classList.add('hidden');
   }
 
@@ -708,6 +717,117 @@ export class Game {
       this.attackHeld = false;
       this.sandHeld = false;
     });
+
+    // Мобильное управление
+    if (this.mobile && d.joyBase) {
+      const joyBase = d.joyBase;
+      const joyKnob = d.joyKnob;
+      const radius = 40;
+      let joyTouch = null;
+      let joyVec = { x: 0, y: 0 };
+
+      const setJoy = (clientX, clientY) => {
+        const rect = joyBase.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        let dx = clientX - cx;
+        let dy = clientY - cy;
+        const len = Math.hypot(dx, dy);
+        if (len > radius) {
+          dx = (dx / len) * radius;
+          dy = (dy / len) * radius;
+        }
+        joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+        joyVec = { x: dx / radius, y: dy / radius };
+        // Map to keys
+        this.keys.w = joyVec.y < -0.35;
+        this.keys.s = joyVec.y > 0.35;
+        this.keys.a = joyVec.x < -0.35;
+        this.keys.d = joyVec.x > 0.35;
+      };
+
+      const resetJoy = () => {
+        joyKnob.style.transform = '';
+        joyVec = { x: 0, y: 0 };
+        clearKeys(this.keys);
+        joyTouch = null;
+      };
+
+      joyBase.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        if (joyTouch !== null) return;
+        joyTouch = e.changedTouches[0].identifier;
+        setJoy(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+      }, { passive: false });
+      joyBase.addEventListener('touchmove', (e) => {
+        e.preventDefault();
+        for (const t of e.changedTouches) {
+          if (t.identifier === joyTouch) setJoy(t.clientX, t.clientY);
+        }
+      }, { passive: false });
+      joyBase.addEventListener('touchend', (e) => {
+        for (const t of e.changedTouches) {
+          if (t.identifier === joyTouch) resetJoy();
+        }
+      });
+      joyBase.addEventListener('touchcancel', resetJoy);
+
+      const aimNearest = () => {
+        // Автоприцеливание на ближайшего крокодила или кучку
+        const p = this.player;
+        let best = null;
+        let bestD = Infinity;
+        for (const c of this.crocs) {
+          if (c.inPool || c.state === 'flee') continue;
+          const dd = Math.hypot(c.x - p.x, c.z - p.z);
+          if (dd < bestD) { bestD = dd; best = c; }
+        }
+        if (best) {
+          const dx = best.x - p.x;
+          const dz = best.z - p.z;
+          p.yaw = Math.atan2(-dx, -dz);
+          p.pitch = clamp(Math.atan2(1.0 - 1.68, Math.hypot(dx, dz)), -1.15, 0.9);
+        }
+      };
+
+      if (d.btnSwing) d.btnSwing.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        this.sound.unlock();
+        aimNearest();
+        this.attackHeld = true;
+        setTimeout(() => { this.attackHeld = false; }, 120);
+      }, { passive: false });
+
+      if (d.btnSand) d.btnSand.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        this.sound.unlock();
+        const p = this.player;
+        if (p.sandLoaded) {
+          aimNearest();
+          this.throwSand();
+        } else if (p.sandCooldown <= 0) {
+          // Копать песок: устанавливаем digT
+          p.digT = 0;
+          p.digProgress = 0;
+          p.digPuff = 0;
+          this.viewmodel.startDig();
+          this.sound.play('swing', { vol: 0.42, rate: 0.8, minGap: 0 });
+          if (this.night) this.emitNoise(p.x, p.z, SAND.digNoise * 0.55);
+        }
+      }, { passive: false });
+
+      if (d.btnDodge) d.btnDodge.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        this.sound.unlock();
+        this.attemptDodge();
+      }, { passive: false });
+
+      if (d.btnSneak) d.btnSneak.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        this.keys.sneak = !this.keys.sneak;
+        d.btnSneak.classList.toggle('is-active', this.keys.sneak);
+      }, { passive: false });
+    }
   }
 
   // ============================================================
