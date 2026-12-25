@@ -881,13 +881,61 @@ export class Crocodile {
         const fdx = POOL.x - this.x;
         const fdz = POOL.z - this.z;
         const fd = Math.hypot(fdx, fdz) || 1;
-        this.yaw = turnToward(this.yaw, Math.atan2(fdx, fdz), 5.5 * dt);
-        this.x += (fdx / fd) * this.fleeSpeed * dt;
-        this.z += (fdz / fd) * this.fleeSpeed * dt;
+        const baseX = fdx / fd;
+        const baseZ = fdz / fd;
+        let dirX = baseX;
+        let dirZ = baseZ;
+
+        // Обход препятствий на пути к бассейну: игрока и других крокодилов.
+        // Смотрим вперёд по ходу бега и подруливаем в сторону, а не прём напролом.
+        const avoid = (ox, oz, clear, weight) => {
+          const od = Math.hypot(ox, oz);
+          if (od > clear * 1.9 || od < 0.001) return;
+          const along = ox * baseX + oz * baseZ;
+          if (along < -clear * 0.4) return;
+          const sideX = -baseZ;
+          const sideZ = baseX;
+          const lat = ox * sideX + oz * sideZ;
+          // Если препятствие уже сбоку от курса, подруливать больше не нужно
+          const latK = clamp(1 - Math.abs(lat) / (clear * 1.05), 0, 1);
+          if (latK <= 0) return;
+          let sign = lat > 0 ? -1 : 1;
+          if (Math.abs(lat) < 0.05) sign = this.id % 2 === 0 ? 1 : -1;
+          const near = clamp(1 - od / (clear * 1.9), 0, 1);
+          const ahead = clamp(1 - along / (clear * 2.4), 0, 1);
+          const push = (0.3 + 0.85 * near) * (0.35 + 0.65 * ahead) * latK * weight;
+          dirX += sideX * sign * push;
+          dirZ += sideZ * sign * push;
+          // Совсем близко: ещё и слегка отойти от препятствия
+          if (od < clear * 0.8) {
+            const back = ((clear * 0.8 - od) / (clear * 0.8)) * weight;
+            dirX -= (ox / od) * back * 0.6;
+            dirZ -= (oz / od) * back * 0.6;
+          }
+        };
+
+        if (playerPos) {
+          avoid(px - this.x, pz - this.z, this.worldScale * 1.3 + 0.65, 1.05);
+        }
+        if (ctx.crocs) {
+          for (const o of ctx.crocs) {
+            if (o === this || o.inPool || o.state === 'dive' || o.state === 'swim') continue;
+            const clear = ((this.worldScale + o.worldScale) / 2) * 2.15 + 1.05;
+            avoid(o.x - this.x, o.z - this.z, clear, 1.0);
+          }
+        }
+
+        const dl = Math.hypot(dirX, dirZ) || 1;
+        dirX /= dl;
+        dirZ /= dl;
+        this.yaw = turnToward(this.yaw, Math.atan2(dirX, dirZ), 6.2 * dt);
+        this.x += dirX * this.fleeSpeed * dt;
+        this.z += dirZ * this.fleeSpeed * dt;
         this.walkPhase += dt * 9.6;
         this.moving = true;
 
-        if (fd <= POOL.r + 0.55) {
+        if (fd <= POOL.r + 1.05) {
+          // У самой воды снова целимся в центр бассейна, чтобы нырок был ровным
           this.x = POOL.x + (fdx / fd) * (POOL.r + 0.55);
           this.z = POOL.z + (fdz / fd) * (POOL.r + 0.55);
           this.startDive();

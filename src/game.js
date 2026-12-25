@@ -3060,6 +3060,7 @@ export class Game {
       playerActive,
       playerSneaking: !!this.keys.sneak,
       allowAggro: this.crocGrace <= 0,
+      crocs: this.crocs,
     };
     for (const c of this.crocs) c.update(dt, ctx);
   }
@@ -3088,10 +3089,10 @@ export class Game {
   separateCrocs() {
     for (let i = 0; i < this.crocs.length; i++) {
       const a = this.crocs[i];
-      if (a.inPool || a.state === 'flee' || a.state === 'swim' || a.state === 'dive') continue;
+      if (a.inPool || a.state === 'swim' || a.state === 'dive') continue;
       for (let j = i + 1; j < this.crocs.length; j++) {
         const b = this.crocs[j];
-        if (b.inPool || b.state === 'flee' || b.state === 'swim' || b.state === 'dive') continue;
+        if (b.inPool || b.state === 'swim' || b.state === 'dive') continue;
         let dx = b.x - a.x;
         let dz = b.z - a.z;
         let d = Math.hypot(dx, dz);
