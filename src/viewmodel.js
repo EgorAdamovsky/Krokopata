@@ -666,7 +666,7 @@ export function createViewmodel(camera) {
         const bob = Math.sin(stinkT * 2.4) * 0.007;
         poopHeap.position.y = 1.02 + bob;
         poopHeap.rotation.z = 0.05 * Math.sin(stinkT * 1.8);
-        poopHeap.scale.setScalar(1.28 + 0.05 * Math.sin(stinkT * 3.1));
+        poopHeap.scale.setScalar(1.72 + 0.06 * Math.sin(stinkT * 3.1));
       }
 
       // Световой след удара
@@ -688,7 +688,7 @@ export function createViewmodel(camera) {
       heapScale += (heapTarget - heapScale) * (1 - Math.exp(-dt * 14));
       if (Math.abs(heapScale - heapTarget) < 0.01) heapScale = heapTarget;
       sandHeap.visible = heapScale > 0.04;
-      const hs = heapScale * 1.2;
+      const hs = heapScale * 1.68;
       sandHeap.scale.set(hs, hs * (0.86 + 0.14 * heapScale), hs);
       sandHeap.position.y = 1.1 + Math.sin(idleTime * 2.2) * 0.004;
       sandHeap.rotation.z = 0.04 * Math.sin(idleTime * 1.4);

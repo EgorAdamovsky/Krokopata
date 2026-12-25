@@ -2157,16 +2157,26 @@ export class Game {
     return true;
   }
 
+  /** ЛКМ по песку: один клик, и песок сразу на лопате. Без зажатия и без полоски прогресса. */
   startSandDig() {
     if (this.mode !== 'playing') return false;
     const p = this.player;
-    if (p.sandLoaded || this.pooped || p.sandCooldown > 0 || p.digT >= 0 || p.poopDigT >= 0) return false;
-    p.digT = 0;
+    if (p.sandLoaded || this.pooped || p.sandCooldown > 0) return false;
+    p.digT = -1;
     p.digProgress = 0;
-    p.digPuff = 0;
-    this.viewmodel.startDig();
-    this.sound.play('swing', { vol: 0.42, rate: 0.8, minGap: 0 });
-    if (this.night) this.emitNoise(p.x, p.z, SAND.digNoise * 0.55);
+    p.poopDigT = -1;
+    p.poopProgress = 0;
+    p.sandLoaded = true;
+    p.sandNeedRelease = true;
+    this.viewmodel.setPoopLoaded(false);
+    this.viewmodel.startDig(0.28);
+    const dpos = new THREE.Vector3(p.x - Math.sin(p.yaw) * 1.15, 0.1, p.z - Math.cos(p.yaw) * 1.15);
+    this.fx.digBurst(dpos);
+    this.sound.play('sandThrow', { vol: 0.62, rate: 0.62, minGap: 0 });
+    this.popup(this.frontPopupPos(1.9), 'ПЕСОК НАБРАН!', 'dig', 'ПКМ, швырнуть в пасть');
+    this.fovPunch += 1.5;
+    this.trauma = Math.min(1, this.trauma + 0.06);
+    if (this.night) this.emitNoise(p.x, p.z, SAND.digNoise);
     return true;
   }
 
@@ -2175,8 +2185,6 @@ export class Game {
     if (this.mode !== 'playing') return false;
     const p = this.player;
     if (this.swingT >= 0) return false;
-    // Идёт копание или черпание: второй клик не должен запускать удар
-    if (p.digT >= 0 || p.poopDigT >= 0) return true;
     if (p.sandLoaded || this.pooped || p.sandCooldown > 0) return false;
     if (Math.hypot(p.vx, p.vz) > 1.2) return false;
     if (this.getAimedPoop()) return this.startPoopScoop();
@@ -2184,19 +2192,19 @@ export class Game {
     return false;
   }
 
-  /** ЛКМ у кучки: зачерпываем её лопатой, как песок. ПКМ потом бросает. */
+  /** ЛКМ у кучки: зачерпываем её лопатой одним кликом. ПКМ потом бросает. */
   startPoopScoop() {
     if (this.mode !== 'playing') return false;
     const p = this.player;
-    if (this.pooped || p.sandLoaded || p.sandCooldown > 0 || p.poopDigT >= 0 || p.digT >= 0) return false;
+    if (this.pooped || p.sandLoaded || p.sandCooldown > 0) return false;
     const pile = this.getAimedPoop();
     if (!pile) return false;
-    p.poopDigT = 0;
+    p.poopDigT = -1;
     p.poopProgress = 0;
     p.poopPuff = 0;
-    this.viewmodel.startDig(POOP.scoopTime);
+    this.viewmodel.startDig(0.26);
     this.sound.play('swing', { vol: 0.36, rate: 0.92, minGap: 0 });
-    return true;
+    return this.finishPoopScoop(pile);
   }
 
   finishPoopScoop(pile) {
@@ -2976,55 +2984,7 @@ export class Game {
     const curSpeed = dt > 0 ? moved / dt : 0;
     p.speedFactor += (clamp(curSpeed / 4.6, 0, 1) - p.speedFactor) * (1 - Math.exp(-dt * 10));
 
-    // Груз набирается кликом ЛКМ по песку или кучке (tryLoadShovel), тут только идёт прогресс
-    if (p.poopDigT >= 0) {
-      const pile = this.getAimedPoop();
-      if (!pile || curSpeed > 1.2 || this.pooped) {
-        p.poopDigT = -1;
-        p.poopProgress = 0;
-      } else {
-        p.poopDigT += dt;
-        p.poopProgress = clamp(p.poopDigT / POOP.scoopTime, 0, 1);
-        p.poopPuff = (p.poopPuff || 0) + dt;
-        if (p.poopPuff >= 0.085) {
-          p.poopPuff = 0;
-          this.fx.stinkPuff(new THREE.Vector3(pile.x, 0.26, pile.z), 1);
-        }
-        if (p.poopDigT >= POOP.scoopTime) {
-          p.poopDigT = -1;
-          p.poopProgress = 0;
-          this.finishPoopScoop(pile);
-        }
-      }
-    }
-    if (p.digT >= 0) {
-      if (curSpeed > 1.2) {
-        p.digT = -1;
-        p.digProgress = 0;
-      } else {
-        p.digT += dt;
-        p.digProgress = clamp(p.digT / SAND.digTime, 0, 1);
-        p.digPuff = (p.digPuff || 0) + dt;
-        if (p.digPuff >= 0.13) {
-          p.digPuff = 0;
-          this.fx.sandPuff(new THREE.Vector3(p.x - Math.sin(p.yaw) * 1.15, 0.06, p.z - Math.cos(p.yaw) * 1.15), 2);
-        }
-        if (p.digT >= SAND.digTime) {
-          p.digT = -1;
-          p.digProgress = 0;
-          p.sandLoaded = true;
-          p.sandNeedRelease = true;
-          const dpos = new THREE.Vector3(p.x - Math.sin(p.yaw) * 1.15, 0.1, p.z - Math.cos(p.yaw) * 1.15);
-          this.fx.digBurst(dpos);
-          this.sound.play('sandThrow', { vol: 0.62, rate: 0.62, minGap: 0 });
-          this.popup(this.frontPopupPos(1.9), 'ПЕСОК НАБРАН!', 'dig', 'ПКМ, швырнуть в пасть');
-          this.fovPunch += 1.5;
-          this.trauma = Math.min(1, this.trauma + 0.06);
-          if (this.night) this.emitNoise(p.x, p.z, SAND.digNoise);
-        }
-      }
-    }
-
+    // Песок и говно набираются одним кликом сразу, в updateHUD только показываем готовый груз
     // Замах и удар
     if (this.attackHeld && this.swingT < 0) this.startSwing();
     if (this.swingT >= 0) {
@@ -3431,17 +3391,11 @@ export class Game {
 
     const sandLoaded = p.sandLoaded;
     const pooped = this.pooped && !sandLoaded;
-    const digging = p.digT >= 0;
-    const scooping = p.poopDigT >= 0;
-    const sandFrac = sandLoaded || pooped ? 1 : digging ? p.digProgress : scooping ? p.poopProgress : 0;
     const sandReady = (sandLoaded || pooped) && p.sandCooldown <= 0;
-    d.sandFill.style.width = `${Math.round(sandFrac * 100)}%`;
     let sandText;
-    if (digging) sandText = `КОПАЕШЬ ${Math.max(0, SAND.digTime - p.digT).toFixed(1)}с`;
-    else if (scooping) sandText = `ЧЕРПАЕШЬ ${Math.max(0, POOP.scoopTime - p.poopDigT).toFixed(1)}с`;
-    else if (pooped) sandText = 'ГОВНО';
+    if (pooped) sandText = 'ГОВНО';
     else if (sandLoaded && p.sandCooldown > 0) sandText = `${p.sandCooldown.toFixed(1)}с`;
-    else if (sandLoaded) sandText = 'ГОТОВ';
+    else if (sandLoaded) sandText = 'ПЕСОК';
     else if (p.sandCooldown > 0) sandText = `${p.sandCooldown.toFixed(1)}с`;
     else sandText = 'ПУСТО';
     set('sandText', sandText, (v) => {
@@ -3450,8 +3404,8 @@ export class Game {
     set('sandReady', sandReady, (v) => {
       d.sandPanel.classList.toggle('is-ready', v);
     });
-    set('sandDig', digging || scooping, (v) => {
-      d.sandPanel.classList.toggle('is-digging', v);
+    set('sandPoop', pooped, (v) => {
+      d.sandPanel.classList.toggle('is-poop', v);
     });
 
     const sneaking = !!this.keys.sneak;
@@ -3928,7 +3882,7 @@ export class Game {
       bobPhase: this.player.bobPhase,
       swayX: this.swayX,
       swayY: this.swayY,
-      sandLoad: this.player.sandLoaded ? 1 : this.player.digT >= 0 ? this.player.digProgress : this.player.poopDigT >= 0 ? this.player.poopProgress : 0,
+      sandLoad: this.player.sandLoaded ? 1 : 0,
       lowHealth: this.player.hp <= 30 && this.player.hp > 0 ? 1 : 0,
       sneaking: this.keys.sneak ? 1 : 0,
       crouch: this.player.crouch || 0,
