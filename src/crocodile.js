@@ -192,16 +192,37 @@ export class Crocodile {
     const M = this.mats;
     const rig = this.rig;
 
-    // --- Туловище ---
-    addPart(rig, new THREE.SphereGeometry(1, 10, 7), M.body, [0, 0.62, -0.22], [0.74, 0.48, 1.26], true);
-    addPart(rig, new THREE.SphereGeometry(1, 9, 6), M.belly, [0, 0.43, -0.22], [0.68, 0.33, 1.18], true);
-    addPart(rig, new THREE.SphereGeometry(1, 8, 6), M.body, [0, 0.74, 0.78], [0.52, 0.4, 0.55], true);
+    // --- Туловище: цепочка из пяти сегментов от шеи к хвосту ---
+    // Сегменты вложены друг в друга, поэтому поворот каждого уводит в сторону всё, что позади него:
+    // так по телу бежит змеиная волна, а не крутится целиком одна бочка.
+    const bodyDefs = [
+      { z: 0.72, y: 0.7, w: 0.5, h: 0.38 },
+      { z: 0.3, y: 0.64, w: 0.64, h: 0.44 },
+      { z: -0.12, y: 0.62, w: 0.72, h: 0.47 },
+      { z: -0.54, y: 0.61, w: 0.68, h: 0.44 },
+      { z: -0.96, y: 0.6, w: 0.58, h: 0.39 },
+    ];
+    const BODY_STEP = 0.42;
+    const BODY_ZR = 0.42;
+    this.bodySegs = [];
+    let bodyParent = rig;
+    for (let i = 0; i < bodyDefs.length; i++) {
+      const d = bodyDefs[i];
+      const seg = new THREE.Group();
+      seg.position.set(0, 0, i === 0 ? d.z : -BODY_STEP);
+      bodyParent.add(seg);
+      addPart(seg, new THREE.SphereGeometry(1, 10, 7), M.body, [0, d.y, 0], [d.w, d.h, BODY_ZR], true);
+      addPart(seg, new THREE.SphereGeometry(1, 9, 6), M.belly, [0, d.y - d.h * 0.36, 0], [d.w * 0.9, d.h * 0.68, BODY_ZR * 0.93], true);
+      this.bodySegs.push(seg);
+      bodyParent = seg;
+    }
 
     // --- Голова ---
-    this.headBaseZ = 1.02;
+    // Шея теперь первый сегмент тела, голова сидит на нём (1.02 от центра тела минус 0.72)
+    this.headBaseZ = 0.3;
     this.headPivot = new THREE.Group();
     this.headPivot.position.set(0, 0.94, this.headBaseZ);
-    rig.add(this.headPivot);
+    this.bodySegs[0].add(this.headPivot);
     const hp = this.headPivot;
 
     // Череп и жевательные «щёки»
@@ -304,37 +325,42 @@ export class Crocodile {
     this.coreAnchor.position.set(0, 0.72, 0.2);
     rig.add(this.coreAnchor);
 
-    // --- Гребень на спине ---
+    // --- Гребень на спине: шипы сидят на сегменте, который в этой точке выше всех, и гнутся вместе с телом ---
     const scuteGeo = new THREE.ConeGeometry(0.12, 0.22, 4);
     for (let i = 0; i < 10; i++) {
-      const z = -1.35 + i * 0.23;
-      let top;
-      if (z > 0.35) {
-        const t = clamp((z - 0.78) / 0.55, -1, 1);
-        top = 0.74 + 0.4 * Math.sqrt(Math.max(0, 1 - t * t));
-      } else {
-        const t = clamp((z + 0.22) / 1.26, -1, 1);
-        top = 0.62 + 0.48 * Math.sqrt(Math.max(0, 1 - t * t));
+      const z = -1.26 + i * 0.225;
+      let top = -Infinity;
+      let host = 0;
+      for (let k = 0; k < bodyDefs.length; k++) {
+        const d = bodyDefs[k];
+        const q = 1 - (0.13 / d.w) ** 2 - ((z - d.z) / BODY_ZR) ** 2;
+        if (q <= 0) continue;
+        const t = d.y + d.h * Math.sqrt(q);
+        if (t > top) {
+          top = t;
+          host = k;
+        }
       }
+      if (!isFinite(top)) continue;
+      const hostZ = bodyDefs[host].z;
       for (const side of [-1, 1]) {
-        const scute = addPart(rig, scuteGeo, M.dark, [side * 0.13, top + 0.01, z]);
+        const scute = addPart(this.bodySegs[host], scuteGeo, M.dark, [side * 0.13, top - 0.02, z - hostZ]);
         scute.rotation.y = Math.PI / 4;
         scute.scale.setScalar(0.82 + ((i * 7 + (side + 1) * 3) % 5) * 0.05);
       }
       // Второй ряд шипов по центру (у некоторых особей)
       if (this.scuteRows === 2) {
-        const centerTop = top - 0.05;
-        const cScute = addPart(rig, scuteGeo, M.dark, [0, centerTop + 0.01, z]);
+        const cScute = addPart(this.bodySegs[host], scuteGeo, M.dark, [0, top - 0.06, z - hostZ]);
         cScute.rotation.y = Math.PI / 4;
         cScute.scale.setScalar(0.7);
       }
     }
 
-    // --- Хвост из четырёх сегментов ---
+    // --- Хвост из четырёх сегментов: растёт из последнего сегмента тела ---
     this.tail = [];
     const tailRoot = new THREE.Group();
-    tailRoot.position.set(0, 0.58, -1.42);
-    rig.add(tailRoot);
+    tailRoot.position.set(0, 0.58, -1.42 + 0.96);
+    this.bodySegs[this.bodySegs.length - 1].add(tailRoot);
     let parent = tailRoot;
     let w = 0.43;
     let h = 0.31;
@@ -351,7 +377,7 @@ export class Crocodile {
       h *= 0.78;
     }
 
-    // --- Лапы ---
+    // --- Лапы: бедро из тела, голень с коленом и ступня с тремя пальцами и когтями ---
     this.legs = [];
     const legDefs = [
       { x: 0.54, z: 0.5, phase: 0, side: 1 },
@@ -360,14 +386,38 @@ export class Crocodile {
       { x: -0.6, z: -1.06, phase: 0, side: -1 },
     ];
     const thighGeo = new THREE.SphereGeometry(1, 7, 5);
-    const footGeo = new THREE.SphereGeometry(1, 7, 4);
+    const shinGeo = new THREE.SphereGeometry(1, 6, 5);
+    const padGeo = new THREE.SphereGeometry(1, 7, 4);
+    const toeGeo = new THREE.SphereGeometry(1, 5, 4);
+    const clawGeo = new THREE.ConeGeometry(0.04, 0.13, 4);
     for (const def of legDefs) {
+      const side = def.side;
+      // Бедро качается в бедре (group), ниже колено (shin) и ступня (foot)
       const group = new THREE.Group();
       group.position.set(def.x, 0.55, def.z);
       rig.add(group);
-      addPart(group, thighGeo, M.body, [def.side * 0.05, -0.17, 0], [0.22, 0.33, 0.25], true);
-      addPart(group, footGeo, M.body, [def.side * 0.11, -0.4, 0.08], [0.27, 0.1, 0.35], true);
-      this.legs.push({ group, phase: def.phase, side: def.side, baseY: 0.55 });
+      addPart(group, thighGeo, M.body, [side * 0.05, -0.13, 0], [0.21, 0.27, 0.25], true);
+      const shin = new THREE.Group();
+      shin.position.set(side * 0.1, -0.24, 0.02);
+      group.add(shin);
+      addPart(shin, shinGeo, M.body, [0, -0.07, 0], [0.105, 0.17, 0.125], true);
+      const foot = new THREE.Group();
+      foot.position.set(0, -0.16, 0.01);
+      shin.add(foot);
+      addPart(foot, padGeo, M.body, [0, -0.02, 0.06], [0.14, 0.065, 0.19], true);
+      // Три пальца веером вперёд и тёмный коготь на каждом
+      for (const k of [-1, 0, 1]) {
+        const a = k * 0.5;
+        const sx = Math.sin(a);
+        const cz = Math.cos(a);
+        const toe = addPart(foot, toeGeo, M.body, [sx * 0.1, -0.025, 0.12 + cz * 0.1], [0.045, 0.042, 0.11], true);
+        toe.rotation.y = a;
+        const claw = addPart(foot, clawGeo, M.dark, [sx * 0.22, -0.03, 0.12 + cz * 0.22]);
+        claw.rotation.order = 'YXZ';
+        claw.rotation.y = a;
+        claw.rotation.x = Math.PI / 2;
+      }
+      this.legs.push({ group, shin, foot, phase: def.phase, side, baseY: 0.55 });
     }
 
     // --- Красное кольцо-телеграф под крокодилом ---
@@ -1050,15 +1100,16 @@ export class Crocodile {
     let rotX = 0;
     let rotY = 0;
     let rotZ = 0;
-    // Змеиная волна: фаза бежит по корпусу от головы к хвосту, тело ходит из стороны в сторону
+    // Змеиная волна: основную работу теперь делает цепочка сегментов тела (см. ниже),
+    // корпус только чуть доворачивает и сдвигается в такт
     const wavePhase = isSwim ? this.animTime * 3.2 : this.walkPhase;
     if (!isSwim && !isDive) {
       const w = this.walkInt;
-      rotY += Math.sin(wavePhase) * 0.21 * w;
+      rotY += Math.sin(wavePhase) * 0.08 * w;
       rotZ += Math.sin(wavePhase * 2) * 0.04 * w;
-      rigX += Math.sin(wavePhase - 0.75) * 0.14 * w;
+      rigX += Math.sin(wavePhase - 0.75) * 0.06 * w;
     } else if (isSwim) {
-      rigX += Math.sin(wavePhase - 0.75) * 0.06;
+      rigX += Math.sin(wavePhase - 0.75) * 0.04;
     } else if (isDive) {
       rotY += Math.sin(diveK * Math.PI) * 0.12 * this.hitSide;
     }
@@ -1125,6 +1176,27 @@ export class Crocodile {
     rig.rotation.set(rotX, rotY, rotZ);
     rig.scale.set(sclX, sclY, sclZ);
 
+    // Змеиная волна по сегментам тела: от шеи к хвосту, каждый следующий сегмент отстаёт по фазе.
+    // В покое волна еле заметна, на бегу и в плавании широкая, в выпаде тело вытягивается в струну.
+    const bodyBase = isSwim
+      ? [0.13, 0.2, 0.25, 0.27, 0.28]
+      : state === 'lunge'
+        ? [0.04, 0.07, 0.1, 0.12, 0.14]
+        : isDive
+          ? [0.05, 0.07, 0.08, 0.08, 0.08]
+          : [0.07, 0.11, 0.14, 0.15, 0.16];
+    const bodyW = isSwim || isDive || state === 'lunge' ? 1 : Math.max(this.walkInt, 0.22);
+    const bodyCount = this.bodySegs.length;
+    for (let i = 0; i < bodyCount; i++) {
+      let ang = Math.sin(wavePhase - i * 0.62) * bodyBase[i] * bodyW;
+      if (state === 'windup') ang *= 0.45 - 0.1 * rear;
+      // В выпаде тело чуть выгибается в сторону удара, хвост уходит в противоположную
+      if (state === 'lunge') ang -= this.hitSide * 0.06 * lungeArc * (i / (bodyCount - 1));
+      // В оглушении по телу пробегает мелкая дрожь
+      if (state === 'stunned') ang += Math.sin(this.stateTime * 18 - i * 0.8) * 0.05 * Math.max(0, 1 - stunK);
+      this.bodySegs[i].rotation.y = ang;
+    }
+
     // Голова
     let hx = 0.022 * Math.sin(this.animTime * 1.4 + this.phase);
     if (isSwim) hx += 0.06 * Math.sin(this.animTime * 2.0);
@@ -1144,10 +1216,10 @@ export class Crocodile {
     this.headPivot.rotation.x = hx;
 
     let hy = 0.04 * Math.sin(this.animTime * 0.8 + this.phase);
-    // Голова опаздывает за волной корпуса и сама чуть покачивается, по-крокодильи
+    // Голова сидит на первом сегменте тела, опаздывает за волной и сама чуть покачивается, по-крокодильи
     if (sleeping) hy = 0.015 * Math.sin(this.animTime * 0.7 + this.phase);
-    else if (isSwim) hy = 0.2 * Math.sin(wavePhase - 1.15);
-    else hy += Math.sin(wavePhase - 1.15) * 0.22 * this.walkInt + 0.07 * Math.sin(this.animTime * 1.2 + this.phase) * (1 - this.walkInt);
+    else if (isSwim) hy = 0.18 * Math.sin(wavePhase - 1.15);
+    else hy += Math.sin(wavePhase - 1.15) * 0.18 * this.walkInt + 0.07 * Math.sin(this.animTime * 1.2 + this.phase) * (1 - this.walkInt);
     if (state === 'recover') hy += Math.sin(this.animTime * 5.8) * 0.14 * (1 - recK * 0.35);
     if (state === 'stunned') {
       const fadeY = Math.max(0, 1 - stunK);
@@ -1169,22 +1241,35 @@ export class Crocodile {
     if (state === 'lunge') hz += Math.sin(lungeK * Math.PI) * -0.13 * this.hitSide;
     this.headPivot.rotation.z = hz;
 
-    // Лапы
+    // Лапы: бедро качает шаг, колено подгибает голень на выносе вперёд, ступня остаётся носком вперёд
     for (let i = 0; i < this.legs.length; i++) {
       const leg = this.legs[i];
+      const side = leg.side;
       if (isSwim) {
-        leg.group.rotation.x = 0.34 + Math.sin(this.animTime * 4.2 + i * 1.7) * 0.3;
-        leg.group.rotation.z = leg.side * 0.26;
+        // В воде лапы гребут, растопырены в стороны
+        const paddle = Math.sin(this.animTime * 4.2 + i * 1.7);
+        leg.group.rotation.x = 0.34 + paddle * 0.3;
+        leg.group.rotation.z = side * 0.26;
         leg.group.position.y = leg.baseY;
+        leg.shin.rotation.x = -0.5 - paddle * 0.22;
+        leg.foot.rotation.x = 0.55 + paddle * 0.15;
       } else if (isDive) {
+        // Нырок: лапы прижаты и вытянуты назад
         leg.group.rotation.x = -0.85 + Math.sin(this.animTime * 12 + i) * 0.08;
-        leg.group.rotation.z = leg.side * 0.32;
+        leg.group.rotation.z = side * 0.32;
         leg.group.position.y = leg.baseY;
+        leg.shin.rotation.x = 0.35;
+        leg.foot.rotation.x = 0.55;
       } else {
         const stride = state === 'flee' ? 0.85 : state === 'lunge' ? 0.4 : 0.65;
-        leg.group.rotation.x = Math.sin(this.walkPhase + leg.phase) * stride * this.walkInt - (state === 'windup' ? 0.2 * rear : 0);
-        leg.group.rotation.z = 0;
-        leg.group.position.y = leg.baseY + Math.max(0, Math.cos(this.walkPhase + leg.phase)) * 0.055 * this.walkInt;
+        const swing = Math.sin(this.walkPhase + leg.phase) * this.walkInt;
+        const rearK = state === 'windup' ? 0.2 * rear : 0;
+        leg.group.rotation.x = swing * stride - rearK;
+        leg.group.rotation.z = side * 0.16;
+        leg.group.position.y = leg.baseY + Math.max(0, Math.cos(this.walkPhase + leg.phase)) * 0.045 * this.walkInt;
+        // На выносе вперёд (swing < 0) колено сгибается, поднимая ступню над песком
+        leg.shin.rotation.x = Math.max(0, -swing) * 0.6 + rearK * 0.5;
+        leg.foot.rotation.x = -(leg.group.rotation.x + leg.shin.rotation.x) * 0.55;
       }
     }
 
