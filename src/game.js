@@ -197,8 +197,7 @@ export class Game {
       joyBase: document.getElementById('joyBase'),
       joyKnob: document.getElementById('joyKnob'),
       btnSwing: document.getElementById('btnSwing'),
-      btnSand: document.getElementById('btnSand'),
-      btnQte: document.getElementById('btnQte'),
+        btnQte: document.getElementById('btnQte'),
       btnSneak: document.getElementById('btnSneak'),
       btnPauseMobile: document.getElementById('btnPauseMobile'),
       announcer: document.getElementById('announcer'),
@@ -294,7 +293,6 @@ export class Game {
     this._nightCutsceneSeen = false;
 
     this.attackHeld = false;
-    this.sandHeld = false;
     this.swingT = -1;
     this.swingHitDone = true;
     this.swayX = 0;
@@ -361,7 +359,6 @@ export class Game {
       leanDirZ: 0,
       sandCooldown: 0,
       sandLoaded: false,
-      sandNeedRelease: false,
       digT: -1,
       digProgress: 0,
       digPuff: 0,
@@ -822,7 +819,7 @@ export class Game {
       (e) => {
         const target = e.target && e.target.closest ? e.target.closest('button, a.btn') : null;
         if (!target || target.disabled || target.getAttribute('aria-disabled') === 'true') return;
-        if (target.matches('#btnSwing, #btnSand, #btnQte')) return;
+        if (target.matches('#btnSwing, #btnQte')) return;
         this.sound.uiClick({ big: target.classList.contains('btn--primary') });
       },
       true
@@ -866,30 +863,19 @@ export class Game {
       // Во время QTE игрок ничего не контролирует: ЛКМ только отвечает на уворот
       if (this.qte) {
         e.preventDefault();
-        if (e.button === 0) {
-          this.attackHeld = false;
-          this.tryQte();
-        }
+        if (e.button === 0) this.pressAction();
         return;
       }
-      if (e.button === 0) {
-        e.preventDefault();
-        if (!this.isLocked()) this.lockPointer();
-        // ЛКМ по песку или кучке набирает груз, иначе бьёт лопатой
-        if (this.tryLoadShovel()) this.attackHeld = false;
-        else this.attackHeld = true;
-      } else if (e.button === 2) {
-        e.preventDefault();
-        this.sandHeld = true;
-      }
+      if (e.button !== 0) return;
+      e.preventDefault();
+      if (!this.isLocked()) this.lockPointer();
+      // Одна кнопка на всё: удар, песок или бросок по ситуации. Зажатая ЛКМ продолжает махать
+      if (this.pressAction() === 'swing') this.attackHeld = true;
+      else this.attackHeld = false;
     });
 
     document.addEventListener('mouseup', (e) => {
       if (e.button === 0) this.attackHeld = false;
-      if (e.button === 2) {
-        this.sandHeld = false;
-        if (this.player) this.player.sandNeedRelease = false;
-      }
     });
 
     document.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -1010,8 +996,7 @@ export class Game {
       clearKeys(this.keys);
       this.dom.btnSneak?.classList.remove('is-active');
       this.attackHeld = false;
-      this.sandHeld = false;
-    });
+      });
 
     // Мобильное управление
     if (this.mobile && d.joyBase) {
@@ -1110,37 +1095,12 @@ export class Game {
       canvasEl.addEventListener('touchend', endLook);
       canvasEl.addEventListener('touchcancel', endLook);
 
+      // Кнопка лопаты на телефоне: одна на всё, как ЛКМ на компьютере
       if (d.btnSwing) d.btnSwing.addEventListener('touchstart', (e) => {
         e.preventDefault();
         this.sound.unlock();
         if (this.mode !== 'playing') return;
-        // Во время QTE кнопка лопаты отвечает на уворот и больше ничего не делает
-        if (this.tryQte()) return;
-        if (this.qte) return;
-        // Если в прицеле уже есть цель, бьём по ней. Иначе доводим прицел до ближайшего крокодила
-        if (!this.getAimedCroc('shovel') && !this.getAimedPoop()) this.aimNearest('croc');
-        if (this.swingT < 0) this.startSwing();
-      }, { passive: false });
-
-      if (d.btnSand) d.btnSand.addEventListener('touchstart', (e) => {
-        e.preventDefault();
-        this.sound.unlock();
-        if (this.mode !== 'playing' || this.qte) return;
-        const p = this.player;
-        // Кнопка ⛱️ на телефоне: бросок, если на лопате песок или говно. Иначе черпаем кучку или копаем песок
-        if ((p.sandLoaded || this.pooped) && p.sandCooldown <= 0) {
-          if (!this.getAimedCroc('sand')) this.aimNearest('sand');
-          this.throwSand();
-        } else if (p.sandCooldown <= 0 && p.poopDigT < 0 && p.digT < 0) {
-          if (!this.getAimedPoop()) this.aimNearest('pile');
-          if (this.getAimedPoop()) {
-            this.startPoopScoop();
-          } else {
-            this.aimNearest('croc');
-            p.pitch = Math.min(p.pitch, SAND.digPitch - 0.06);
-            this.startSandDig();
-          }
-        }
+        this.pressAction();
       }, { passive: false });
 
       // Кнопка уворота видна только во время QTE
@@ -1215,7 +1175,6 @@ export class Game {
     this.qteSwingT = -1;
     this.clearQte();
     this.attackHeld = false;
-    this.sandHeld = false;
     clearKeys(this.keys);
     this.swingT = -1;
     this.swingHitDone = true;
@@ -1335,7 +1294,6 @@ export class Game {
     if (this.mode !== 'playing') return;
     this.mode = 'paused';
     this.attackHeld = false;
-    this.sandHeld = false;
     clearKeys(this.keys);
     // Кнопка тихого шага на телефоне переключается, поэтому снимаем её подсветку вместе с паузой
     this.dom.btnSneak?.classList.remove('is-active');
@@ -1385,7 +1343,6 @@ export class Game {
     this.counterT = 0;
     this.clearQte();
     this.attackHeld = false;
-    this.sandHeld = false;
     clearKeys(this.keys);
     this.exitPointerLock();
     this.sound.setDuck(1);
@@ -1432,7 +1389,6 @@ export class Game {
     if (this.mode !== 'playing') return;
     this.mode = 'result';
     this.attackHeld = false;
-    this.sandHeld = false;
     clearKeys(this.keys);
     this.exitPointerLock();
     if (this.app) {
@@ -1505,7 +1461,6 @@ export class Game {
     this.player.dead = true;
     this.player.hp = 0;
     this.attackHeld = false;
-    this.sandHeld = false;
     clearKeys(this.keys);
     if (this.app) {
       this.app.classList.remove('is-slowmo');
@@ -1873,7 +1828,6 @@ export class Game {
     this.cutscene = null;
     this.climb = { t: 0, lift: 0, climb: -1 };
     this.attackHeld = false;
-    this.sandHeld = false;
     clearKeys(this.keys);
     this.exitPointerLock();
     this.clearQte();
@@ -2089,7 +2043,6 @@ export class Game {
           !(p.poopDigT >= 0) &&
           !(p.leanT > 0) &&
           !this.attackHeld &&
-          !this.sandHeld &&
           !p.sandLoaded &&
           !this.pooped &&
           !this.qte;
@@ -2227,7 +2180,6 @@ export class Game {
     p.poopDigT = -1;
     p.poopProgress = 0;
     p.sandLoaded = true;
-    p.sandNeedRelease = true;
     this.viewmodel.setPoopLoaded(false);
     this.viewmodel.startDig(0.28);
     const dpos = new THREE.Vector3(p.x - Math.sin(p.yaw) * 1.15, 0.1, p.z - Math.cos(p.yaw) * 1.15);
@@ -2238,6 +2190,57 @@ export class Game {
     this.trauma = Math.min(1, this.trauma + 0.06);
     if (this.night) this.emitNoise(p.x, p.z, SAND.digNoise);
     return true;
+  }
+
+  /**
+   * Одна кнопка действия и на компьютере (ЛКМ), и на телефоне (кнопка лопаты).
+   * Сама решает по обстановке: уворот в QTE, бросок груза, черпание кучки,
+   * вскоп песка или замах. Возвращает имя действия.
+   */
+  pressAction() {
+    if (this.mode !== 'playing') return null;
+    if (this.qte) {
+      this.attackHeld = false;
+      return this.tryQte() ? 'qte' : null;
+    }
+    const p = this.player;
+    const loaded = p.sandLoaded || this.pooped;
+    // С полным штыком кнопка сразу швыряет песок или говно
+    if (loaded && p.sandCooldown <= 0) {
+      if (this.mobile && !this.getAimedCroc('sand')) this.aimNearest('sand');
+      this.throwSand();
+      return 'throw';
+    }
+    if (this.mobile) {
+      if (this.swingT >= 0 || p.poopDigT >= 0 || p.digT >= 0) return null;
+      if (p.sandCooldown <= 0 && !loaded) {
+        // На телефоне кнопка сама выбирает: крокодил в прицеле важнее песка
+        if (this.getAimedPoop()) {
+          this.startPoopScoop();
+          return 'load';
+        }
+        if (!this.getAimedCroc('shovel')) this.aimNearest('croc');
+        if (this.getAimedCroc('shovel')) {
+          this.startSwing();
+          return 'swing';
+        }
+        if (this.aimNearest('pile') && this.getAimedPoop()) {
+          this.startPoopScoop();
+          return 'load';
+        }
+        p.pitch = Math.min(p.pitch, SAND.digPitch - 0.06);
+        if (this.startSandDig()) return 'load';
+      }
+      if (this.swingT < 0) {
+        if (!this.getAimedCroc('shovel') && !this.getAimedPoop()) this.aimNearest('croc');
+        this.startSwing();
+        return 'swing';
+      }
+      return null;
+    }
+    if (this.tryLoadShovel()) return 'load';
+    if (this.swingT < 0) this.startSwing();
+    return 'swing';
   }
 
   /** ЛКМ по песку или кучке: один клик, и груз на лопате. Возвращает true, если клик ушёл на загрузку. */
@@ -2252,7 +2255,7 @@ export class Game {
     return false;
   }
 
-  /** ЛКМ у кучки: зачерпываем её лопатой одним кликом. ПКМ потом бросает. */
+  /** ЛКМ у кучки: зачерпываем её лопатой одним кликом. Следующий клик бросает. */
   startPoopScoop() {
     if (this.mode !== 'playing') return false;
     const p = this.player;
@@ -2274,7 +2277,6 @@ export class Game {
     if (!pile.take()) return false;
     this.poops = this.poops.filter((pl) => pl !== pile);
     this.pooped = true;
-    p.sandNeedRelease = true;
     this.viewmodel.setPoopLoaded(true);
     this.fx.scoopBurst(pos);
     this.fx.stinkPuff(pos, 6);
@@ -2285,7 +2287,7 @@ export class Game {
     this.stats.poops += 1;
     this.punchScore();
     this.pushChat(TEXTS.popups.scoopToast);
-    this.popup(pos, pick(SCOOP_WORDS), 'poop', TEXTS.popups.scoopSub(pts, this.mobile ? '⛱️' : 'ПКМ'));
+    this.popup(pos, pick(SCOOP_WORDS), 'poop', TEXTS.popups.scoopSub(pts, this.mobile ? 'ЛОПАТУ' : 'ЛКМ'));
     this.viewmodel.onHit(false);
     this.trauma = Math.min(1, this.trauma + 0.12);
     if (this.night) this.emitNoise(p.x, p.z, POOP.throwNoise);
@@ -2522,7 +2524,6 @@ export class Game {
 
     p.sandCooldown = isPoop ? POOP.cooldown : SAND.cooldown;
     p.sandLoaded = false;
-    p.sandNeedRelease = false;
     p.digT = -1;
     p.digProgress = 0;
     p.poopDigT = -1;
@@ -2787,7 +2788,6 @@ export class Game {
     // В QTE игрок ничего не контролирует: гасим зажатые кнопки, удар и копание
     const p = this.player;
     this.attackHeld = false;
-    this.sandHeld = false;
     this.swingT = -1;
     this.swingHitDone = true;
     p.vx = 0;
@@ -3030,7 +3030,6 @@ export class Game {
     if (p.invuln > 0) p.invuln = Math.max(0, p.invuln - dt);
     if (p.leanT > 0) p.leanT = Math.max(0, p.leanT - dt);
     if (p.sandCooldown > 0) p.sandCooldown = Math.max(0, p.sandCooldown - dt);
-    if (!this.sandHeld) p.sandNeedRelease = false;
     if (this.comboTimer > 0) {
       this.comboTimer -= dt;
       if (this.comboTimer <= 0) this.combo = 0;
@@ -3094,8 +3093,6 @@ export class Game {
       if (this.swingT >= SHOVEL.duration) this.swingT = -1;
     }
 
-    // ПКМ только бросает: груз должен быть на лопате, а ПКМ нажата заново после набора
-    if (!locked && this.sandHeld && (p.sandLoaded || this.pooped) && p.sandCooldown <= 0 && !p.sandNeedRelease) this.throwSand();
   }
 
   updateCrocs(dt, playerActive) {
@@ -3304,7 +3301,7 @@ export class Game {
     const throwWord = poopReady ? aim.poop : aim.sand;
     const scooping = p.poopDigT >= 0;
     const digging = p.digT >= 0;
-    // На телефоне песка набирает кнопка ⛱️, а не ЛКМ
+    // На телефоне своя короткая подсказка: кнопка лопаты делает всё
     const digHint = this.mobile ? aim.digMobile : aim.dig;
 
     // Подсказка у прицела только про действие: «БОНК!», «КРИТ!», «КОПАЮ…» и «ЧЕРПАЮ…» дублировали крестик и панель лопаты
@@ -3343,20 +3340,6 @@ export class Game {
     if (this.dom.crosshair.dataset.state !== state) this.dom.crosshair.dataset.state = state;
     if (this.dom.aimHint.textContent !== hint) this.dom.aimHint.textContent = hint;
 
-    // Контекстная подпись мобильной кнопки ⛱️
-    const btnSand = this.dom.btnSand;
-    if (btnSand) {
-      let label = '⛱️';
-      if (throwReady) label = poopReady ? '💩' : '🎯';
-      else if (scooping) label = '…';
-      else if (pile) label = '🥄';
-      else if (poopLoaded) label = '💩';
-      if (btnSand.dataset.label !== label) {
-        btnSand.dataset.label = label;
-        btnSand.textContent = label;
-      }
-      btnSand.classList.toggle('is-poop', !!poopLoaded);
-    }
   }
 
   // ============================================================
@@ -3712,7 +3695,6 @@ export class Game {
     this.cutscene = { type, slides, index: 0, t: 0, n };
     this.mode = 'cutscene';
     this.attackHeld = false;
-    this.sandHeld = false;
     clearKeys(this.keys);
     this.exitPointerLock();
     if (this.app) {

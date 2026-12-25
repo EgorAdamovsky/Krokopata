@@ -81,8 +81,7 @@ export const TEXTS = {
     skip: 'Пропустить',
     close: 'Закрыть',
     qteDodge: 'Уворот',
-    btnSwing: 'Бонк лопатой',
-    btnSand: 'Песок',
+    btnSwing: 'Лопата: бонк, песок и бросок',
     btnSneak: 'Присесть',
   },
 
@@ -107,12 +106,10 @@ export const TEXTS = {
     desktop: [
       { ico: '🕹️', key: 'WASD + МЫШЬ', text: 'беги и целься' },
       { ico: 'shovel', key: 'ЛКМ', text: 'бонк, песок и бросок' },
-      { ico: '🤫', key: 'SHIFT', text: 'присесть' },
     ],
     touch: [
       { ico: '🕹️', key: 'ДЖОЙСТИК', text: 'беги и целься' },
       { ico: 'shovel', key: 'ЛОПАТА', text: 'бонк, песок и бросок' },
-      { ico: '🤫', key: 'ТИХО', text: 'присесть' },
     ],
   },
 
@@ -183,7 +180,7 @@ export const TEXTS = {
     tutorial: {
       day: {
         title: '🐊 ОКНО ПАСТИ',
-        stepsHtml: '<span><b>😮</b> пасть открыл → бей или кидай</span><span><kbd>ЛКМ</kbd> по песку ' + SHOVEL + ' → <kbd>ПКМ</kbd> бросок в пасть</span>',
+        stepsHtml: '<span><b>😮</b> пасть открыл → бей или кидай</span><span><kbd>ЛКМ</kbd> по песку ' + SHOVEL + ' → ещё раз бросок в пасть</span>',
       },
       night: {
         title: '🤫 НОЧЬ: ТИХО = ×2',
@@ -192,7 +189,7 @@ export const TEXTS = {
     },
     aim: {
       dig: 'ЛКМ: ПЕСОК',
-      digMobile: '⛱️: ПЕСОК',
+      digMobile: 'ЛОПАТА: ПЕСОК',
       scoop: 'ЧЕРПНУТЬ',
       crit: (word) => `КРИТ / ${word}`,
       sneak: 'ТИХИЙ!',
@@ -233,8 +230,8 @@ export const TEXTS = {
 
   popups: {
     sandLoaded: 'ПЕСОК НАБРАН!',
-    sandLoadedSubPc: 'ПКМ, швырнуть в пасть',
-    sandLoadedSubMobile: 'жми ⛱️, швырнуть в пасть',
+    sandLoadedSubPc: 'ЛКМ ещё раз, швырнуть в пасть',
+    sandLoadedSubMobile: 'лопата ещё раз, швырнуть в пасть',
     scoopSub: (pts, key) => `+${pts}  жми ${key} ещё раз`,
     scoopToast: 'Куча на лопате! ⛏️',
     critTag: '  КРИТ ×2',
@@ -366,7 +363,7 @@ export const TEXTS = {
         kicker: 'ТОП-КРОКОДИЛ',
         chapter: 'РОЛИК 03',
         title: 'ГЕНА ГЕННАДЬЕВИЧ',
-        text: 'Толстая шкура. Открывает пасть: туда ⛱️ или ⛏️.',
+        text: 'Толстая шкура. Открывает пасть: туда песком или ⛏️.',
       },
     ],
     night: [
