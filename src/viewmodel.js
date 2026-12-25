@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { clamp, lerp, easeInOut, easeOutCubic, SHOVEL, SAND } from './config.js';
 
 // Лопата держится справа, штык — на уровне лица, черенок уходит вниз к перчатке
-const SHOVEL_POS = new THREE.Vector3(0.18, -0.38, -0.82);
-const SHOVEL_ROT = new THREE.Euler(0.32, -0.12, -0.08, 'XYZ');
+const SHOVEL_POS = new THREE.Vector3(0.05, -0.35, -0.75);
+const SHOVEL_ROT = new THREE.Euler(0.35, -0.05, 0, 'XYZ');
 const SHOVEL_SCALE = 0.64;
 const SAND_DUR = 0.44;
 
