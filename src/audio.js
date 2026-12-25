@@ -197,24 +197,23 @@ export class AudioManager {
   }
 
   /**
-   * Включить запись звука в ролик: один стерео-выход со всем звуком игры
-   * (эффекты, петли и музыка). Возвращает объект с дорожкой track.
+   * Включить запись звука в ролик (п.16): в дорожку идут только эффекты,
+   * шаги, удары, песок и прочие звуки с шины sfxBus. Фоновая музыка и эмбиент
+   * (loopBus) в ролик не пишутся. Возвращает объект с дорожкой track.
    */
   beginCapture() {
     const ctx = this._makeCtx();
-    if (!ctx || !this.sfxBus || !this.loopBus) return null;
+    if (!ctx || !this.sfxBus) return null;
     if (this.capture) this.endCapture();
     try {
       const dest = ctx.createMediaStreamDestination();
       const gain = ctx.createGain();
       gain.gain.value = 1;
       this.sfxBus.connect(gain);
-      this.loopBus.connect(gain);
       gain.connect(dest);
       const track = dest.stream.getAudioTracks()[0] || null;
       if (!track) {
         this.sfxBus.disconnect(gain);
-        this.loopBus.disconnect(gain);
         gain.disconnect();
         return null;
       }
@@ -230,12 +229,10 @@ export class AudioManager {
     const c = this.capture;
     if (!c) return;
     this.capture = null;
-    for (const bus of [this.sfxBus, this.loopBus]) {
-      try {
-        bus.disconnect(c.gain);
-      } catch {
-        /* уже отключено */
-      }
+    try {
+      this.sfxBus.disconnect(c.gain);
+    } catch {
+      /* уже отключено */
     }
     try {
       c.gain.disconnect();

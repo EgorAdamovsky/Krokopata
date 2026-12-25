@@ -116,9 +116,6 @@ export class Game {
     this.clipFrom = 'result';
     this.clipOpen = false;
     this.clipPending = false;
-    // Выбранный вариант скачивания: интерфейс эфира и музыка ролика
-    this.clipHud = true;
-    if (this.recorder) this.recorder.getUI = () => this.getClipOverlay();
 
     this.dom = {
       app: document.getElementById('app'),
@@ -216,9 +213,6 @@ export class Game {
       btnClipClose: document.getElementById('btnClipClose'),
       clipVideo: document.getElementById('clipVideo'),
       clipMeta: document.getElementById('clipMeta'),
-      clipOpts: document.getElementById('clipOpts'),
-      optHud: document.getElementById('optHud'),
-      optClean: document.getElementById('optClean'),
       titleBest: document.getElementById('titleBest'),
       btnStart: document.getElementById('btnStart'),
       btnResume: document.getElementById('btnResume'),
@@ -824,14 +818,6 @@ export class Game {
     d.btnWatchRes?.addEventListener('click', () => this.openClip('result'));
     d.btnWatchGo?.addEventListener('click', () => this.openClip('gameover'));
     d.btnClipClose?.addEventListener('click', () => this.closeClip());
-    d.optHud?.addEventListener('click', () => {
-      this.clipHud = true;
-      this.renderClipScreen();
-    });
-    d.optClean?.addEventListener('click', () => {
-      this.clipHud = false;
-      this.renderClipScreen();
-    });
     // QTE можно нажать и прямо по кольцу: кликом на компьютере или тапом на телефоне
     const pressQte = (e) => {
       e.preventDefault();
@@ -1670,9 +1656,7 @@ export class Game {
     this.clip = null;
     this.clipOpen = false;
     this.clipPending = false;
-    this.clipHud = true;
     this.chatLines = [];
-    this.dom.clipOpts?.classList.add('hidden');
     const v = this.dom.clipVideo;
     if (v) {
       try {
@@ -1769,14 +1753,6 @@ export class Game {
     const v = d.clipVideo;
     const meta = d.clipMeta;
     const link = d.btnClipDownload;
-    const opts = d.clipOpts;
-    const setChip = (btn, on) => {
-      if (!btn) return;
-      btn.classList.toggle('is-on', on);
-      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-    };
-    setChip(d.optHud, this.clipHud);
-    setChip(d.optClean, !this.clipHud);
     if (!clip || !clip.url) {
       if (v) {
         try {
@@ -1788,68 +1764,32 @@ export class Game {
         if (typeof v.load === 'function') v.load();
       }
       if (link) link.classList.add('hidden');
-      if (opts) opts.classList.add('hidden');
       if (meta) meta.textContent = this.clipPending ? TEXTS.clip.collecting : TEXTS.clip.error;
       return;
     }
-    // Вариант записи: hud (с интерфейсом эфира) или clean (чистый кадр).
-    // Если нужного нет, берём любой готовый.
-    const variants = clip.variants || {};
-    const key = this.clipHud ? 'hud' : 'clean';
-    const sel = variants[key] || variants.hud || variants.clean || clip;
-    const selUrl = sel.url || clip.url;
+    // Ролик один: чистый кадр без интерфейса и без музыки, ползунок стоит в начале
+    const clipUrl = clip.url;
     if (v) {
-      if (v.getAttribute('src') !== selUrl) {
-        v.setAttribute('src', selUrl);
-        // Первый кадр показываем сразу, не дожидаясь нажатия Play
-        v.addEventListener(
-          'loadeddata',
-          () => {
-            try {
-              if (v.currentTime < 0.02) v.currentTime = 0.06;
-            } catch {
-              /* кадр и так на месте */
-            }
-          },
-          { once: true },
-        );
+      if (v.getAttribute('src') !== clipUrl) {
+        v.setAttribute('src', clipUrl);
         if (typeof v.load === 'function') v.load();
       }
     }
-    if (opts) opts.classList.toggle('hidden', Object.keys(variants).length === 0);
     const clipMeta = clip.meta || {};
     if (meta) {
       const name = clipMeta.name ? `«${clipMeta.name}» · ` : '';
-      const sizeMb = (sel.size / (1024 * 1024)).toFixed(1).replace('.', ',');
-      const dur = sel.duration || clip.duration;
-      const w = sel.w || clip.w;
-      const h = sel.h || clip.h;
+      const sizeMb = (clip.size / (1024 * 1024)).toFixed(1).replace('.', ',');
+      const dur = clip.duration || 0;
+      const w = clip.w;
+      const h = clip.h;
       meta.textContent = `${name}${formatTime(dur)} · 9:16 · ${w}×${h} · ${sizeMb} ${TEXTS.clip.metaSize}`;
     }
     if (link) {
       const num = String(clipMeta.shift || this.shift).padStart(2, '0');
-      const hudOn = sel.hud != null ? !!sel.hud : this.clipHud;
-      const tag = hudOn ? 'hud' : 'clean';
-      link.setAttribute('href', selUrl);
-      link.setAttribute('download', `krokopata-rolik-${num}-${tag}.${sel.ext || clip.ext || 'webm'}`);
+      link.setAttribute('href', clipUrl);
+      link.setAttribute('download', `krokopata-rolik-${num}.${clip.ext || 'webm'}`);
       link.classList.remove('hidden');
     }
-  }
-
-  /** Цифры и чат для оверлея, который рисуется поверх кадра ролика. */
-  getClipOverlay() {
-    const t = this.tt || {};
-    return {
-      views: Math.floor(t.viewers || 0),
-      likes: Math.floor(t.likes || 0),
-      comments: Math.floor(t.comments || 0),
-      fav: Math.floor(t.fav || 0),
-      share: Math.floor(t.share || 0),
-      chat: this.chatLines.slice(-4),
-      sound: t.sound || TEXTS.tiktok.soundOriginal,
-      shift: this.shift,
-      night: this.night,
-    };
   }
 
   // ============================================================
@@ -3567,6 +3507,8 @@ export class Game {
     // Копия строки для оверлея ролика: DOM к моменту записи может уже очиститься
     this.chatLines.push({ nick, color, text, big: !!big });
     while (this.chatLines.length > 8) this.chatLines.shift();
+    // Реплики оператора попадают в запись субтитром: голос speechSynthesis в видео не пишется
+    if (overrideNick && this.recorder && this.recorder.recording) this.recorder.showLine(text, overrideNick);
     const chat = this.dom.tiktokChat;
     if (!chat) return;
     const msg = document.createElement('div');
