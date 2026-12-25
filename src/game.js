@@ -169,6 +169,7 @@ export class Game {
       btnSand: document.getElementById('btnSand'),
       btnQte: document.getElementById('btnQte'),
       btnSneak: document.getElementById('btnSneak'),
+      btnPauseMobile: document.getElementById('btnPauseMobile'),
       announcer: document.getElementById('announcer'),
       announcerTitle: document.getElementById('announcerTitle'),
       announcerSub: document.getElementById('announcerSub'),
@@ -269,7 +270,7 @@ export class Game {
     if (this.app) this.app.classList.toggle('is-mobile', this.mobile);
     // Подпись панели лопаты без привязки к мыши
     const sandLabel = this.dom?.sandPanel?.querySelector('.stat-panel__label');
-    if (sandLabel) sandLabel.innerHTML = `${SHOVEL_ICO} Лопата`;
+    if (sandLabel) sandLabel.innerHTML = `${SHOVEL_ICO} <span class="stat-panel__label-text">Лопата</span>`;
     this.lockAcquiredAt = 0;
     this._hudCache = {};
     this._announceTimer = 0;
@@ -647,6 +648,8 @@ export class Game {
       this.advanceCutscene();
     });
     d.btnResume.addEventListener('click', () => this.resume());
+    // Пауза на телефоне: на компьютере для этого есть Esc и P
+    d.btnPauseMobile?.addEventListener('click', () => this.pause());
     d.btnPauseRestart.addEventListener('click', () => {
       this.sound.unlock();
       this.startNewGame();
@@ -825,6 +828,7 @@ export class Game {
 
     window.addEventListener('blur', () => {
       clearKeys(this.keys);
+      this.dom.btnSneak?.classList.remove('is-active');
       this.attackHeld = false;
       this.sandHeld = false;
     });
@@ -1116,6 +1120,8 @@ export class Game {
     this.attackHeld = false;
     this.sandHeld = false;
     clearKeys(this.keys);
+    // Кнопка тихого шага на телефоне переключается, поэтому снимаем её подсветку вместе с паузой
+    this.dom.btnSneak?.classList.remove('is-active');
     if (this.app) {
       this.app.classList.remove('is-slowmo');
       this.app.classList.remove('is-super');

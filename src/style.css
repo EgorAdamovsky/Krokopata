@@ -1489,6 +1489,11 @@ button {
   max-width: none;
 }
 
+/* Сенсорные подсказки показываются только на телефоне */
+.controls-grid--touch {
+  display: none;
+}
+
 .control-card {
   display: flex;
   align-items: center;
@@ -2057,7 +2062,7 @@ button {
   }
 
   .title-content {
-    margin: 0 auto;
+    margin: auto;
     width: min(640px, 100%);
   }
 
@@ -3581,10 +3586,65 @@ button {
 /* --- Телефон: новые элементы поверх существующего мобильного HUD --- */
 
 #app.is-mobile .mute-btn {
-  padding: 5px 8px 4px;
-  font-size: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  font-size: 17px;
   letter-spacing: 0;
+  -webkit-tap-highlight-color: transparent;
 }
+
+/* Пауза на телефоне: та же плашка, что у звука, слева от него */
+.mobile-pause { display: none; }
+
+#app.is-mobile .mobile-pause {
+  display: flex;
+  position: absolute;
+  top: 6px;
+  right: 52px;
+  z-index: 85;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid var(--panel-line);
+  background: rgba(24, 13, 9, 0.78);
+  color: var(--cream);
+  font-family: var(--body);
+  font-size: 17px;
+  line-height: 1;
+  pointer-events: auto;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#app.is-mobile .mobile-pause:active {
+  transform: translateY(1px);
+  background: rgba(54, 30, 18, 0.92);
+}
+
+/* На телефоне панель «КНОПКИ» рассказывает про джойстик, свайп и кнопки, а не про клавиатуру */
+#app.is-mobile .controls-grid { display: none; }
+#app.is-mobile .controls-grid.controls-grid--touch { display: grid; }
+
+#app.is-mobile .cutscene__skip {
+  width: 44px;
+  height: 44px;
+  font-size: 16px;
+}
+
+/* В слоу-мо чёрные полосы накрывают только кадр: HUD, метки и кнопки остаются поверх них */
+#app.is-mobile .cinema-bars { z-index: 19; }
+
+/* На узкой панели телефона длинное «КОПАЕШЬ 0.4с» не влезает рядом со словом «Лопата»:
+   пока идёт копание или черпание, остаётся иконка лопаты и статус */
+#app.is-mobile .stat-panel--sand.is-digging .stat-panel__label-text { display: none; }
+#app.is-mobile .stat-panel--sand.is-digging .stat-panel__head { gap: 3px; }
+#app.is-mobile .stat-panel--sand.is-digging .stat-panel__value { font-size: 9px; letter-spacing: 0; }
 
 #app.is-mobile .stealth-hud {
   top: 70px;
@@ -3798,10 +3858,6 @@ button {
 
   #app.is-mobile .control-card {
     min-height: 62px;
-  }
-
-  #app.is-mobile .control-card span {
-    display: none;
   }
 }
 

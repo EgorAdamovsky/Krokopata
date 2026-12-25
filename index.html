@@ -2,7 +2,7 @@
 <html lang="ru">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <meta name="theme-color" content="#1b110d" />
           <meta
       name="description"
@@ -90,6 +90,7 @@
         </div>
 
         <div id="lockHint" class="lock-hint hidden">Кликни по полю, чтобы целиться</div>
+        <button id="btnPauseMobile" class="mobile-pause" type="button" aria-label="Пауза" title="Пауза">⏸</button>
       </div>
 
       <!-- Crosshair -->
@@ -145,6 +146,14 @@
               <div class="control-card control-card--cool"><b class="control-card__ico">⛱️</b><kbd>ПКМ</kbd><span>бросок в пасть</span></div>
               <div class="control-card"><b class="control-card__ico">🎯</b><kbd>ПРОБЕЛ</kbd><span>уворот в слоу-мо</span></div>
               <div class="control-card"><b class="control-card__ico">🤫</b><kbd>SHIFT</kbd><span>присесть</span></div>
+            </div>
+            <div class="controls-grid controls-grid--touch" aria-label="Управление на телефоне">
+              <div class="control-card"><b class="control-card__ico">🕹️</b><kbd>ДЖОЙСТИК</kbd><span>бег</span></div>
+              <div class="control-card"><b class="control-card__ico">👀</b><kbd>СВАЙП</kbd><span>обзор</span></div>
+              <div class="control-card control-card--hot"><b class="control-card__ico"><span class="shovel-ico" aria-hidden="true"></span></b><kbd>ЛОПАТА</kbd><span>бонк и песок</span></div>
+              <div class="control-card control-card--cool"><b class="control-card__ico">⛱️</b><kbd>ПЕСОК</kbd><span>копать и бросать</span></div>
+              <div class="control-card"><b class="control-card__ico">🎯</b><kbd>УВОРОТ</kbd><span>тап по кругу</span></div>
+              <div class="control-card"><b class="control-card__ico">🤫</b><kbd>ТИХО</kbd><span>присесть</span></div>
             </div>
           </div>
 
