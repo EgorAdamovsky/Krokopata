@@ -485,11 +485,12 @@ export class Crocodile {
   takeShovelHit(dirX, dirZ, opts = {}) {
     const crit = !!opts.crit;
     this.flash = crit ? 1.5 : 1;
-    this.squash = crit ? 1.8 : 1.3;
-    this.hitWhip = crit ? 1.3 : 0.8;
+    // Лопата бьёт сверху вниз: крокодила вдавливает в песок, он расплющивается и отпружинивает
+    this.squash = crit ? 2.1 : 1.5;
+    this.hitWhip = crit ? 1.6 : 1.0;
     this.hitSide = Math.random() < 0.5 ? 1 : -1;
     this.hopTime = HOP_DUR;
-    this.hopAmp = crit ? 0.42 : 0.2;
+    this.hopAmp = crit ? -0.34 : -0.18;
 
     const kb = (this.isBoss ? 0.72 : 1) * (crit ? 6.4 : 3.0);
     this.knockX += dirX * kb;

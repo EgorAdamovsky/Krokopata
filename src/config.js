@@ -52,9 +52,10 @@ export const CROC_PALETTE = [
   0x6a5a3a, 0x5a4a2a, 0x7a6a4a, 0x4a3a1a,
 ];
 
+// Рубящий удар сверху вниз плашмя: замах 0.15 с, спуск 0.09 с до контакта, проводка 0.09 с, возврат
 export const SHOVEL = {
-  duration: 0.46,
-  hitTime: 0.19,
+  duration: 0.54,
+  hitTime: 0.24,
   range: 4.4,
   yawTol: 0.46,
   pitchTol: 0.7,

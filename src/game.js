@@ -1798,13 +1798,13 @@ export class Game {
       this.viewmodel.setPoopLoaded(false);
       this.fx.poopBurst(impact, this.camera.position);
       if (sneak) this.fx.critBurst(impact, this.camera.position);
-      this.fx.ring(impact, sneak ? 0xfff3b0 : 0xd9a25c, sneak ? 1.65 : 1.4, 0.3);
+      this.fx.ring(impact, sneak ? 0xfff3b0 : 0xd9a25c, sneak ? 1.95 : 1.6, 0.32);
     } else if (isCrit) {
       this.fx.critBurst(impact, this.camera.position);
-      this.fx.ring(impact, 0xfff3b0, 1.65, 0.3);
+      this.fx.ring(impact, 0xfff3b0, 1.95, 0.34);
     } else {
       this.fx.bonkBurst(impact, this.camera.position);
-      this.fx.ring(impact, 0xffe066, 1.1, 0.24);
+      this.fx.ring(impact, 0xffe066, 1.35, 0.28);
     }
     this.fx.sandPuff(new THREE.Vector3(target.x, 0.07, target.z), isCrit ? 10 : 5);
 
@@ -1832,12 +1832,13 @@ export class Game {
     this.popup(impact, word, type, sub);
 
     this.viewmodel.onHit(isCrit || stink);
-    // Двойной слой: звонкий хлоп и низкий «бум» для веса
+    // Тройной слой: звонкий хлоп, низкий «бум» и живой синтез сверху для веса
     this.sound.play('bonk', { vol: isCrit || stink ? 1.0 : 0.95, rate: isCrit ? 0.86 : undefined, minGap: 0 });
     this.sound.play('bonk', { vol: isCrit || stink ? 0.5 : 0.32, rate: isCrit ? 0.6 : 0.68, variant: 1, minGap: 0 });
-    this.trauma = Math.min(1, this.trauma + (isCrit || stink ? 0.85 : 0.62));
-    this.fovPunch += isCrit || stink ? 12 : 8;
-    this.hitStop = Math.max(this.hitStop, isCrit || stink ? 0.105 : 0.075);
+    this.sound.synthBonk({ crit: isCrit || stink, vol: isCrit || stink ? 1 : 0.88 });
+    this.trauma = Math.min(1, this.trauma + (isCrit || stink ? 0.92 : 0.7));
+    this.fovPunch += isCrit || stink ? 14 : 10;
+    this.hitStop = Math.max(this.hitStop, isCrit || stink ? 0.115 : 0.085);
     this.punchScore();
     this.pushChat(stink ? 'ГОВНО-БОНК! 💩' : isCrit ? 'КРИТ! 🔥' : 'БОНК! ⛏️', isCrit || stink);
 
@@ -2222,8 +2223,8 @@ export class Game {
     this.punchScore();
 
     this.fx.critBurst(impact, this.camera.position);
-    this.fx.ring(impact, 0xfff3b0, 2.2, 0.42);
-    this.fx.ring(impact, 0x9cecff, 1.5, 0.34);
+    this.fx.ring(impact, 0xfff3b0, 2.45, 0.44);
+    this.fx.ring(impact, 0x9cecff, 1.65, 0.36);
     this.fx.sandPuff(new THREE.Vector3(croc.x, 0.07, croc.z), 14);
     const sub = `+${formatScore(pts)}${mult > 1 ? `  ×${mult}` : ''}  ⚡ КОНТРАТАКА`;
     this.popup(impact, pick(COUNTER_WORDS), 'crit', sub);
@@ -2233,10 +2234,11 @@ export class Game {
     this.sound.play('dodge', { vol: 0.8, rate: 1.15, minGap: 0 });
     this.sound.play('bonk', { vol: 1.0, rate: 0.84, minGap: 0 });
     this.sound.play('bonk', { vol: 0.55, rate: 0.58, variant: 1, minGap: 0 });
+    this.sound.synthBonk({ crit: true, vol: 1 });
     if (result.fled) this.sound.play('grunt', { vol: 0.95, rate: rand(0.92, 1.04), minGap: 0 });
-    this.trauma = Math.min(1, this.trauma + 0.9);
-    this.fovPunch += 16;
-    this.hitStop = Math.max(this.hitStop, 0.12);
+    this.trauma = Math.min(1, this.trauma + 1.0);
+    this.fovPunch += 18;
+    this.hitStop = Math.max(this.hitStop, 0.13);
     this.counterT = 0.5;
     this.pushChat('КОНТРАТАКА! ⚡⛏️', true);
 

@@ -404,21 +404,69 @@ export function createAvatar(scene) {
   const armL = makeArm(-0.3);
   const armR = makeArm(0.3);
 
-  // Лопата в правой руке: черенок вверх, штык над головой
+  // Лопата героя: та же широкая сапёрная, что и у игрока от первого лица.
+  // Отдельный узел в корпусе: начало координат на середине черенка, штык смотрит в +Y,
+  // лицо штыка в +Z, D-рукоять на y = -1.04. Так её видно целиком и хватка не пляшет.
+  const SHOVEL_K = 0.55;
   const shovel = new THREE.Group();
-  shovel.position.set(0, -0.5, 0);
-  shovel.add(box(0.05, 0.95, 0.05, wood, 0, 0.38, 0));
-  shovel.add(box(0.2, 0.05, 0.06, dark, 0, 0.88, 0));
-  shovel.add(box(0.07, 0.12, 0.07, steel, 0, -0.08, 0));
-  shovel.add(box(0.32, 0.36, 0.04, steel, 0, 1.1, 0));
-  shovel.add(box(0.36, 0.06, 0.045, mat(0xc9ced6, { metalness: 0.4, roughness: 0.35 }), 0, 1.29, 0));
-  // Груз на штыке: песок или говно
-  const loadSand = box(0.26, 0.12, 0.1, sandMat, 0, 1.12, -0.07);
-  const loadPoop = box(0.22, 0.14, 0.11, poopMat, 0, 1.12, -0.07);
+  shovel.name = 'avatarShovel';
+  shovel.scale.setScalar(SHOVEL_K);
+  // Черенок, тёмная обмотка и D-рукоять внизу
+  shovel.add(box(0.055, 1.5, 0.055, wood, 0, -0.08, 0));
+  shovel.add(box(0.078, 0.3, 0.078, dark, 0, -0.2, 0));
+  shovel.add(box(0.2, 0.055, 0.065, dark, 0, -0.94, 0));
+  shovel.add(box(0.06, 0.16, 0.06, dark, -0.075, -0.86, 0));
+  shovel.add(box(0.06, 0.16, 0.06, dark, 0.075, -0.86, 0));
+  // Стакан и широкие плечики
+  shovel.add(box(0.09, 0.24, 0.09, dark, 0, 0.74, 0));
+  shovel.add(box(0.72, 0.07, 0.095, steel, 0, 0.89, 0));
+  // Широкий штык с закруглённым носком: плоская стальная пластина
+  const avBlade = new THREE.Shape();
+  avBlade.moveTo(-0.25, 0);
+  avBlade.lineTo(0.25, 0);
+  avBlade.quadraticCurveTo(0.3, 0.06, 0.31, 0.18);
+  avBlade.quadraticCurveTo(0.33, 0.42, 0.21, 0.58);
+  avBlade.quadraticCurveTo(0.11, 0.7, 0, 0.78);
+  avBlade.quadraticCurveTo(-0.11, 0.7, -0.21, 0.58);
+  avBlade.quadraticCurveTo(-0.33, 0.42, -0.31, 0.18);
+  avBlade.quadraticCurveTo(-0.3, 0.06, -0.25, 0);
+  const avBladeGeo = new THREE.ExtrudeGeometry(avBlade, {
+    depth: 0.03,
+    bevelEnabled: true,
+    bevelThickness: 0.007,
+    bevelSize: 0.008,
+    bevelSegments: 1,
+    curveSegments: 8,
+  });
+  avBladeGeo.translate(0, 0.9, -0.015);
+  const avBladeRimGeo = avBladeGeo.clone();
+  avBladeRimGeo.translate(0, -1.29, 0);
+  avBladeRimGeo.scale(1.05, 1.03, 0.8);
+  avBladeRimGeo.translate(0, 1.29, -0.005);
+  // Тёмный штык, светлая кромка и заклёпки спереди
+  shovel.add(new THREE.Mesh(avBladeGeo, steel));
+  shovel.add(new THREE.Mesh(avBladeRimGeo, mat(0xd4d9e0, { metalness: 0.5, roughness: 0.32 })));
+  shovel.add(box(0.05, 0.28, 0.03, dark, 0, 1.04, 0.03));
+  for (const side of [-1, 1]) {
+    shovel.add(box(0.04, 0.04, 0.03, dark, side * 0.2, 0.99, 0.035));
+    shovel.add(box(0.035, 0.035, 0.03, dark, side * 0.25, 1.14, 0.035));
+  }
+  // Груз на штыке: песок или говно лежат на лице штыка
+  const sandMatHeaped = mat(0xf6d58f, { emissive: 0x3a2a0c, emissiveIntensity: 0.35 });
+  const sandMatTop = mat(0xfff0bd, { emissive: 0x45320f, emissiveIntensity: 0.35 });
+  const poopMatGloss = mat(0x7d4a1f, { emissive: 0x2a1608, emissiveIntensity: 0.4 });
+  const loadSand = new THREE.Group();
+  loadSand.add(box(0.42, 0.14, 0.12, sandMatHeaped, 0, 1.12, 0.1));
+  loadSand.add(box(0.26, 0.11, 0.12, sandMatTop, -0.06, 1.21, 0.1));
+  loadSand.add(box(0.2, 0.1, 0.11, sandMatTop, 0.1, 1.2, 0.095));
+  const loadPoop = new THREE.Group();
+  loadPoop.add(box(0.38, 0.15, 0.13, poopMatGloss, 0, 1.1, 0.1));
+  loadPoop.add(box(0.24, 0.13, 0.13, poopMat, -0.03, 1.2, 0.1));
+  loadPoop.add(box(0.14, 0.12, 0.12, poopMat, 0.05, 1.28, 0.1));
   loadSand.visible = false;
   loadPoop.visible = false;
   shovel.add(loadSand, loadPoop);
-  armR.add(shovel);
+  upper.add(shovel);
 
   shadowed(root);
   scene.add(root);
@@ -426,8 +474,8 @@ export function createAvatar(scene) {
   let crouchCur = 0;
   let moveK = 0;
   let swingCur = -1;
-  let armRZ = 0.1;
-  let armRX = 0;
+  let armScaleY = 1;
+  let carryCurA = 0;
   let armLZ = -0.1;
   let armLX = 0;
   let tiltZ = 0;
@@ -436,6 +484,42 @@ export function createAvatar(scene) {
   const easeOut = (t) => 1 - Math.pow(1 - t, 3);
   const easeInOut = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 
+  // Позы лопаты в координатах корпуса: верх в +Y, лицо героя в -Z, право в +X.
+  const avPose = (px, py, pz, dx, dy, dz, nx, ny, nz) => {
+    const pos = new THREE.Vector3(px, py, pz);
+    const y = new THREE.Vector3(dx, dy, dz).normalize();
+    const z = new THREE.Vector3(nx, ny, nz);
+    z.addScaledVector(y, -z.dot(y)).normalize();
+    const x = new THREE.Vector3().crossVectors(y, z);
+    const m = new THREE.Matrix4().makeBasis(x, y, z);
+    return { pos, quat: new THREE.Quaternion().setFromRotationMatrix(m) };
+  };
+  // Высота в координатах корпуса: ступни на y = -0.82, плечи на y = 0.5
+  const AV = {
+    // Покой: держит за D-рукоять перед собой, черенок на правом плече, штык торчит вверх за головой.
+    // Все позы подобраны по кропу 9:16 из-за спины-справа: штык целиком в кадре и не режется краем.
+    rest: avPose(0.5, 0.62, 0.1, 0.5, 0.8, 0.33, 0.15, 0.3, -0.94),
+    // Груз на штыке: лопата стоит рядом на весу, штык вверх лицом к камере, песок не сыплется
+    carry: avPose(0.41, 0.725, -0.38, 0.08, 0.95, -0.28, 0.2, 0.2, -0.95),
+    // Замах: лопата отведена вверх-вправо, как бита перед ударом, штык у верхнего края кадра
+    windup: avPose(0.725, 0.932, 0.124, 0.75, 0.55, 0.36, 0.3, 0.55, -0.78),
+    // Удар сверху вниз плашмя: штык летит по диагонали вниз-вправо, вбивая цель в песок
+    strike: avPose(0.06, 0.02, -0.70, 0.25, -0.8, -0.55, 0, -0.6, 0.8),
+    // Проводка: штык уходит ещё ниже по той же диагонали, до самой земли
+    follow: avPose(0.03, -0.17, -0.70, 0.4, -0.78, -0.48, 0, -0.6, 0.8),
+    // Копание: замах штыком вверх и тычок в песок
+    digUp: avPose(0.30, 0.295, -0.81, 0.0, 0.25, -0.97, 0, 0.97, 0.25),
+    digDown: avPose(0.205, -0.06, -0.77, -0.12, -0.55, -0.83, 0, -0.83, 0.55),
+  };
+  const AV_GRIP = new THREE.Vector3(0, -1.03, 0);
+  const AV_SHOULDER_R = new THREE.Vector3(0.3, 0.5, 0);
+  const AV_DOWN = new THREE.Vector3(0, -1, 0);
+  const _avPos = new THREE.Vector3();
+  const _avQuat = new THREE.Quaternion();
+  const _avHand = new THREE.Vector3();
+  const _avDir = new THREE.Vector3();
+  const _avArmQ = new THREE.Quaternion();
+
   const avatar = {
     group: root,
 
@@ -443,12 +527,14 @@ export function createAvatar(scene) {
       crouchCur = 0;
       moveK = 0;
       swingCur = -1;
-      armRZ = 0.1;
-      armRX = 0;
+      armScaleY = 1;
+      carryCurA = 0;
       armLZ = -0.1;
       armLX = 0;
       tiltZ = 0;
       deathSide = 1;
+      armR.quaternion.identity();
+      armR.scale.set(1, 1, 1);
       root.position.set(0, 0, 0);
       root.rotation.set(0, 0, 0);
     },
@@ -480,44 +566,74 @@ export function createAvatar(scene) {
       head.rotation.x = 0.06 * crouchCur - 0.04 * moveK;
       head.rotation.y = Math.sin(time * 0.9) * 0.12;
 
-      // Правая рука с лопатой: ходьба, стойка с грузом, замах и широкий слэп
-      let wantRX = -stride * 0.35 - 0.06;
-      let wantRZ = 0.1;
-      if (st.sandLoad > 0.05 || st.poopLoaded) {
-        wantRX = -0.5;
-        wantRZ = 0.22;
-      }
-      if (st.digT >= 0) {
-        wantRX = -0.35 + Math.sin(st.digT * 9.5) * 0.3;
-        wantRZ = 0.08;
-      }
+      // Лопата: покой, груз на штыке, замах, рубящий удар сверху вниз и копание
+      const carryT = st.sandLoad > 0.05 || st.poopLoaded ? 1 : 0;
+      carryCurA += (carryT - carryCurA) * (1 - Math.exp(-stepDt * 10));
+      let poseA = AV.rest;
+      let poseB = AV.rest;
+      let blend = 0;
       if (st.swingT >= 0) {
-        const dur = SHOVEL.duration;
-        const hitK = SHOVEL.hitTime / dur;
-        const k = clamp(st.swingT / dur, 0, 1);
-        if (k < hitK) {
-          const w = easeOut(k / hitK);
-          wantRX = -0.2 - 2.15 * w;
-          wantRZ = 0.12 + 0.72 * w;
+        const t = st.swingT;
+        // Те же фазы, что и у лопаты от первого лица: замах, спуск, проводка, возврат
+        const tWind = SHOVEL.hitTime - 0.09;
+        const tHit = SHOVEL.hitTime;
+        const tFollow = tHit + 0.09;
+        if (t < tWind) {
+          poseA = AV.rest;
+          poseB = AV.windup;
+          blend = easeOut(clamp(t / tWind, 0, 1));
+        } else if (t < tHit) {
+          const k = clamp((t - tWind) / (tHit - tWind), 0, 1);
+          poseA = AV.windup;
+          poseB = AV.strike;
+          blend = k * k;
+        } else if (t < tFollow) {
+          poseA = AV.strike;
+          poseB = AV.follow;
+          blend = easeOut(clamp((t - tHit) / (tFollow - tHit), 0, 1));
         } else {
-          const w = easeOut((k - hitK) / (1 - hitK));
-          wantRX = -2.35 + 1.15 * w;
-          wantRZ = 0.84 - 2.25 * w;
+          poseA = AV.follow;
+          poseB = AV.rest;
+          blend = easeInOut(clamp((t - tFollow) / (SHOVEL.duration - tFollow), 0, 1));
         }
+      } else if (st.digT >= 0) {
+        // Копание: штык ритмично черпает песок перед собой
+        poseA = AV.digUp;
+        poseB = AV.digDown;
+        blend = 0.5 - 0.5 * Math.cos(st.digT * 9.5);
+      } else {
+        poseA = AV.rest;
+        poseB = AV.carry;
+        blend = carryCurA;
       }
-      const armK = 1 - Math.exp(-stepDt * (st.swingT >= 0 ? 30 : 14));
-      armRX += (wantRX - armRX) * armK;
-      armRZ += (wantRZ - armRZ) * armK;
-      armR.rotation.set(armRX, 0, armRZ);
+      _avPos.lerpVectors(poseA.pos, poseB.pos, blend);
+      _avQuat.slerpQuaternions(poseA.quat, poseB.quat, blend);
+      shovel.position.copy(_avPos);
+      shovel.quaternion.copy(_avQuat);
 
-      // Левая рука: мах на бегу, баланс при замахе
+      // Правая рука держится за D-рукоять и тянется за лопатой
+      _avHand.copy(AV_GRIP).multiplyScalar(SHOVEL_K).applyQuaternion(_avQuat).add(_avPos);
+      _avDir.copy(_avHand).sub(AV_SHOULDER_R);
+      const reach = _avDir.length() || 0.001;
+      _avDir.multiplyScalar(1 / reach);
+      _avArmQ.setFromUnitVectors(AV_DOWN, _avDir);
+      const armK = 1 - Math.exp(-stepDt * (st.swingT >= 0 ? 30 : 14));
+      armR.quaternion.slerp(_avArmQ, armK);
+      armScaleY += (clamp(reach / 0.5, 0.5, 1.2) - armScaleY) * armK;
+      armR.scale.set(1, armScaleY, 1);
+
+      // Левая рука: мах на бегу, баланс при замахе и ударе
       let wantLX = stride * 0.55 - 0.04;
       let wantLZ = -0.1;
       if (st.swingT >= 0) {
         const k = clamp(st.swingT / SHOVEL.duration, 0, 1);
-        const w = k < 0.42 ? k / 0.42 : 1 - (k - 0.42) / 0.58;
-        wantLX = -0.3 - 0.5 * w;
-        wantLZ = -0.1 - 0.55 * w;
+        const hitK = SHOVEL.hitTime / SHOVEL.duration;
+        const w = k < hitK ? k / hitK : 1 - (k - hitK) / (1 - hitK);
+        wantLX = -0.25 - 0.55 * w;
+        wantLZ = -0.1 - 0.62 * w;
+      } else if (st.digT >= 0) {
+        wantLX = 0.35;
+        wantLZ = -0.2;
       }
       armLX += (wantLX - armLX) * (1 - Math.exp(-stepDt * 14));
       armLZ += (wantLZ - armLZ) * (1 - Math.exp(-stepDt * 14));

@@ -155,17 +155,17 @@ export class FX {
     const dir = _v.copy(towardCam).sub(pos).normalize();
     dir.y = Math.abs(dir.y) * 0.4 + 0.35;
     dir.normalize();
-    this.burst(PARTICLE_COLORS.sand, pos, { count: 16, speed: 5.5, speedMin: 1.5, up: 3.2, upVar: 2.8, size: [0.05, 0.12], life: [0.55, 1.0], dir, bounce: true });
-    this.burst(PARTICLE_COLORS.gold, pos, { count: 11, speed: 7.5, speedMin: 3.0, up: 3.8, upVar: 3.0, size: [0.035, 0.075], life: [0.3, 0.6], gravity: 7.5, dir, bounce: false, drag: 0.9 });
+    this.burst(PARTICLE_COLORS.sand, pos, { count: 20, speed: 6.2, speedMin: 1.6, up: 3.4, upVar: 2.8, size: [0.05, 0.12], life: [0.55, 1.0], dir, bounce: true });
+    this.burst(PARTICLE_COLORS.gold, pos, { count: 15, speed: 8.4, speedMin: 3.2, up: 4.0, upVar: 3.0, size: [0.035, 0.08], life: [0.3, 0.65], gravity: 7.5, dir, bounce: false, drag: 0.9 });
   }
 
   critBurst(pos, towardCam) {
     const dir = _v.copy(towardCam).sub(pos).normalize();
     dir.y = Math.abs(dir.y) * 0.4 + 0.35;
     dir.normalize();
-    this.burst(PARTICLE_COLORS.sand, pos, { count: 24, speed: 7.2, speedMin: 2.0, up: 3.6, upVar: 3.0, size: [0.055, 0.14], life: [0.6, 1.1], dir, bounce: true });
-    this.burst(PARTICLE_COLORS.gold, pos, { count: 22, speed: 9.5, speedMin: 3.5, up: 4.4, upVar: 3.2, size: [0.04, 0.095], life: [0.35, 0.7], gravity: 7.5, dir, bounce: false, drag: 0.9 });
-    this.burst([0xffffff, 0xfff3d6, 0xffd166], pos, { count: 10, speed: 11, speedMin: 5.0, up: 5.0, upVar: 2.6, size: [0.03, 0.06], life: [0.25, 0.45], gravity: 5.5, dir, bounce: false, drag: 1.2, spread: 0.4 });
+    this.burst(PARTICLE_COLORS.sand, pos, { count: 28, speed: 7.6, speedMin: 2.0, up: 3.8, upVar: 3.0, size: [0.055, 0.14], life: [0.6, 1.1], dir, bounce: true });
+    this.burst(PARTICLE_COLORS.gold, pos, { count: 26, speed: 9.8, speedMin: 3.5, up: 4.8, upVar: 3.2, size: [0.04, 0.095], life: [0.35, 0.7], gravity: 7.5, dir, bounce: false, drag: 0.9 });
+    this.burst([0xffffff, 0xfff3d6, 0xffd166], pos, { count: 14, speed: 11.5, speedMin: 5.0, up: 5.2, upVar: 2.6, size: [0.03, 0.065], life: [0.25, 0.5], gravity: 5.5, dir, bounce: false, drag: 1.2, spread: 0.4 });
   }
 
   sandBurst(pos, { count = 22, power = 3.8, dir = null } = {}) {

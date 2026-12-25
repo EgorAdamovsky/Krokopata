@@ -52,6 +52,9 @@ export class AudioManager {
   unlock() {
     if (this.unlocked) return;
     this.unlocked = true;
+    // WebAudio для живого слоя удара: создаём по первому жесту пользователя
+    if (!this.ctx) this._makeCtx();
+    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
     for (const loop of Object.values(this.loops)) {
       loop.audio.volume = this.muted ? 0 : loop.baseVol * this.duck;
       const p = loop.audio.play();
@@ -81,6 +84,73 @@ export class AudioManager {
       if (p && p.catch) p.catch(() => {});
     } catch {
       /* звук, не повод ронять игру */
+    }
+  }
+
+  _makeCtx() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    try {
+      this.ctx = new AC();
+    } catch {
+      this.ctx = null;
+    }
+    return this.ctx;
+  }
+
+  /**
+   * Сочный слой удара поверх сэмплов: низкий бум в грудь, деревянный тук черенка
+   * и короткий металлический звон широкого штыка. Критический удар ниже и тяжелее.
+   */
+  synthBonk(opts = {}) {
+    if (this.muted || !this.unlocked) return;
+    const ctx = this.ctx || this._makeCtx();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    const now = ctx.currentTime;
+    const crit = !!opts.crit;
+    const vol = Math.max(0, Math.min(1, opts.vol ?? 0.9));
+    if (vol <= 0) return;
+
+    // Низкий бум: частота падает, звук уходит в живот
+    const boom = ctx.createOscillator();
+    const boomGain = ctx.createGain();
+    boom.type = 'sine';
+    boom.frequency.setValueAtTime(crit ? 135 : 165, now);
+    boom.frequency.exponentialRampToValueAtTime(crit ? 36 : 48, now + 0.17);
+    boomGain.gain.setValueAtTime(0.0001, now);
+    boomGain.gain.exponentialRampToValueAtTime(0.85 * vol, now + 0.007);
+    boomGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
+    boom.connect(boomGain).connect(ctx.destination);
+    boom.start(now);
+    boom.stop(now + 0.28);
+
+    // Деревянный «тук»: черенок отдаёт в ладони
+    const knock = ctx.createOscillator();
+    const knockGain = ctx.createGain();
+    knock.type = 'triangle';
+    knock.frequency.setValueAtTime(crit ? 360 : 420, now);
+    knock.frequency.exponentialRampToValueAtTime(150, now + 0.06);
+    knockGain.gain.setValueAtTime(0.0001, now);
+    knockGain.gain.exponentialRampToValueAtTime(0.5 * vol, now + 0.004);
+    knockGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.1);
+    knock.connect(knockGain).connect(ctx.destination);
+    knock.start(now);
+    knock.stop(now + 0.12);
+
+    // Звон штыка: две высокие нотки с быстрым затуханием
+    for (const [freq, gain] of crit ? [[1480, 0.24], [2210, 0.16]] : [[1760, 0.2], [2640, 0.12]]) {
+      const ring = ctx.createOscillator();
+      const ringGain = ctx.createGain();
+      ring.type = 'sine';
+      ring.frequency.setValueAtTime(freq, now);
+      ring.frequency.exponentialRampToValueAtTime(freq * 0.86, now + 0.14);
+      ringGain.gain.setValueAtTime(0.0001, now);
+      ringGain.gain.exponentialRampToValueAtTime(gain * vol, now + 0.005);
+      ringGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+      ring.connect(ringGain).connect(ctx.destination);
+      ring.start(now);
+      ring.stop(now + 0.18);
     }
   }
 
