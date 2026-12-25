@@ -26,6 +26,7 @@ import {
   SCOOP_WORDS,
   POOP_WORDS,
   COUNTER_WORDS,
+  FLEE_WORDS,
   clamp,
   lerp,
   rand,
@@ -2445,10 +2446,14 @@ export class Game {
     if (result.chased) sub += '  ДОГОН!';
     if (stink) sub += '  ГОВНО-БОНК';
     if (result.fled && target.isBoss) sub += '  БОСС УХОДИТ!';
+    if (result.hpLeft > 0 && target.rageT > 0) sub += '  ЗЛИТСЯ';
 
     let word;
     let type;
-    if (result.chased) {
+    if (result.fled) {
+      word = pick(FLEE_WORDS);
+      type = 'fear';
+    } else if (result.chased) {
       word = pick(CHASE_WORDS);
       type = 'crit';
     } else if (sneak) {
@@ -2484,9 +2489,12 @@ export class Game {
     } else if (result.chased) {
       this.sound.play('grunt', { vol: 0.95, rate: rand(1.0, 1.12), minGap: 0 });
     } else if (result.fled) {
-      this.sound.play('grunt', { vol: 0.9, rate: rand(0.92, 1.04), minGap: 0 });
-    } else if (result.hpLeft === 1) {
-      this.sound.play('grunt', { vol: 0.42, rate: rand(1.08, 1.2), minGap: 0 });
+      // Трусливый визг: крокодил сдаётся и удирает
+      this.sound.play('grunt', { vol: 0.85, rate: rand(1.28, 1.42), minGap: 0 });
+    } else if (result.hpLeft > 0) {
+      // Злобное рычание: крокодил бесится от удара по морде
+      this.sound.play('grunt', { vol: 0.72, rate: rand(0.72, 0.82), minGap: 0 });
+      this.sound.play('hiss', { vol: 0.45, rate: rand(0.86, 0.96), minGap: 120 });
     }
 
     if (this.night) {
@@ -2875,13 +2883,15 @@ export class Game {
     this.fx.ring(impact, 0x9cecff, 1.65, 0.36);
     this.fx.sandPuff(new THREE.Vector3(croc.x, 0.07, croc.z), 14);
     const sub = `+${formatScore(pts)}${mult > 1 ? `  ×${mult}` : ''}  КОНТРАТАКА`;
-    this.popup(impact, pick(COUNTER_WORDS), 'crit', sub);
+    if (result.fled) this.popup(impact, pick(FLEE_WORDS), 'fear', sub);
+    else this.popup(impact, pick(COUNTER_WORDS), 'crit', sub);
 
     this.viewmodel.onHit(true);
     this.viewmodel.onDodge();
     this.sound.play('dodge', { vol: 0.8, rate: 1.15, minGap: 0 });
     this.sound.play('bonk', { vol: 1.0, rate: 0.74, minGap: 0 });
-    if (result.fled) this.sound.play('grunt', { vol: 0.95, rate: rand(0.92, 1.04), minGap: 0 });
+    if (result.fled) this.sound.play('grunt', { vol: 0.9, rate: rand(1.28, 1.4), minGap: 0 });
+    else this.sound.play('hiss', { vol: 0.42, rate: rand(0.86, 0.96), minGap: 120 });
     this.trauma = Math.min(1, this.trauma + 1.0);
     this.fovPunch += 18;
     this.hitStop = Math.max(this.hitStop, 0.13);

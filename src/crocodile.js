@@ -128,6 +128,10 @@ export class Crocodile {
     this.browLiftCur = 0;
     this.pupilCur = 1;
     this.eyeKCur = 1;
+    // Эмоции: сколько секунд крокодил бесится после удара по морде и признал ли поражение
+    this.rageT = 0;
+    this.rageDur = 2.6;
+    this.defeated = false;
 
     this.swimAngle = 0;
     this.swimRadius = POOL.r - 2.2;
@@ -538,6 +542,9 @@ export class Crocodile {
     this.hp = 0;
     this.baskOpen = false;
     this.stunOpen = false;
+    // Трусливо признаёт поражение и рвётся к воде
+    this.defeated = true;
+    this.rageT = 0;
     this.setState('flee');
   }
 
@@ -564,6 +571,8 @@ export class Crocodile {
       this.stunOpen = true;
       this.stunTime = opts.stunTime ?? (crit ? SHOVEL.chaseCritStun : SHOVEL.chaseStun);
       this.stinkTime = stink ? this.stunTime : 0;
+      this.defeated = true;
+      this.rageT = 0;
       this.setState('stunned');
       return { fled: false, chased: true, hpLeft: 0, dmg, crit, stink };
     }
@@ -572,6 +581,9 @@ export class Crocodile {
       return { fled: true, hpLeft: 0, dmg, crit };
     }
 
+    // Живой, но получил по морде: бесится, потом кинется мстить
+    this.defeated = false;
+    this.rageT = this.rageDur;
     this.stunOpen = crit || stink;
     this.stunTime = opts.stunTime ?? (crit ? 0.95 : 0.36);
     this.setState('stunned');
@@ -616,6 +628,8 @@ export class Crocodile {
       return { hit: true, fled: true, hpLeft: 0 };
     }
 
+    // Получил по морде и остался жив: злится
+    this.rageT = this.rageDur;
     this.stunTime = opts.stun ?? (stink ? 1.2 : 0.42);
     this.stinkTime = stink ? this.stunTime : 0;
     this.setState('stunned');
@@ -701,6 +715,8 @@ export class Crocodile {
     this.hp = 0;
     this.baskOpen = false;
     this.stunOpen = false;
+    this.defeated = false;
+    this.rageT = 0;
     this.knockX = 0;
     this.knockZ = 0;
     this.swimAngle = angleFromCenter;
@@ -728,6 +744,7 @@ export class Crocodile {
     this.moving = false;
     if (this.hopTime > 0) this.hopTime = Math.max(0, this.hopTime - dt);
     if (this.stinkTime > 0) this.stinkTime = Math.max(0, this.stinkTime - dt);
+    if (this.rageT > 0) this.rageT = Math.max(0, this.rageT - dt);
 
     switch (this.state) {
       case 'idle': {
@@ -1016,10 +1033,14 @@ export class Crocodile {
     }
     if (this.blink > 0) this.blink = Math.max(0, this.blink - dt);
     const lidBase = this.blink > 0 ? Math.sin(clamp(this.blink / 0.16, 0, 1) * Math.PI) : 0;
+    // Ярость после удара по морде и трусливое поражение (убегает или добит)
+    const raging = this.rageT > 0 && !this.defeated && !sleeping;
+    const coward = this.defeated && !sleeping;
     let lidTarget = lidBase;
     if (sleeping) lidTarget = 1;
     else if (state === 'stir') lidTarget = 0.4 + 0.2 * Math.sin(this.stateTime * 20);
     else if (state === 'windup' || state === 'lunge') lidTarget = this.hitWhip > 0 ? lidBase : Math.max(lidBase, 0.18);
+    else if (raging) lidTarget = Math.max(lidBase, 0.16 + 0.05 * Math.sin(this.animTime * 24));
     else if (state === 'flee' || state === 'recover') lidTarget = lidBase;
     this.lidCur += (lidTarget - this.lidCur) * (1 - Math.exp(-dt * 10));
     if (sleeping && this.lidCur > 0.985) this.lidCur = 1;
@@ -1083,6 +1104,21 @@ export class Crocodile {
       browTilt = this.baskOpen ? 0.22 : 0.14;
       browLift = this.baskOpen ? 0.012 : 0;
     }
+    if (raging) {
+      // Бесится: брови к переносице, зрачки в точку, морда мелко дёргается от злости
+      browTilt = -0.62 - 0.06 * Math.sin(this.animTime * 19);
+      browLift = -0.056 + 0.012 * Math.sin(this.animTime * 27);
+      browWobble = 0.026 * Math.sin(this.animTime * 23);
+      pupilK = 0.42;
+      eyeK = 1.05;
+    } else if (coward && (state === 'flee' || state === 'stunned' || state === 'idle' || state === 'recover')) {
+      // Трусливо признаёт поражение: брови домиком, зрачки во всё глазное яблоко, жалобная дрожь
+      browTilt = 0.66 + 0.08 * Math.sin(this.animTime * 7.5);
+      browLift = 0.062 + 0.008 * Math.sin(this.animTime * 13);
+      browWobble = 0.17 * Math.sin(this.animTime * 11.5);
+      pupilK = 1.42 + 0.05 * Math.sin(this.animTime * 9);
+      eyeK = 1.15;
+    }
     const exprK = 1 - Math.exp(-dt * 12);
     this.browTiltCur += (browTilt - this.browTiltCur) * exprK;
     this.browLiftCur += (browLift - this.browLiftCur) * exprK;
@@ -1109,7 +1145,7 @@ export class Crocodile {
     this.mats.dark.emissiveIntensity = emissive;
     this.mats.belly.emissiveIntensity = emissive;
     this.mats.jaw.emissiveIntensity = emissive;
-    const targetGlow = sleeping ? 0 : state === 'windup' ? 1 : state === 'lunge' ? 0.85 : state === 'chase' ? 0.3 : state === 'recover' ? 0.2 : 0;
+    const targetGlow = sleeping ? 0 : state === 'windup' ? 1 : state === 'lunge' ? 0.85 : raging ? 0.6 : state === 'chase' ? 0.3 : state === 'recover' ? 0.2 : 0;
     this.eyeGlow += (targetGlow - this.eyeGlow) * (1 - Math.exp(-dt * 8));
     const nightEye = this.night ? (sleeping ? 0.05 : state === 'idle' ? 0.55 : 1.15) : 0;
     this.mats.eye.emissiveIntensity = 0.55 + this.eyeGlow * 1.15 + nightEye;
@@ -1128,6 +1164,13 @@ export class Crocodile {
     }
     if (state === 'stunned' && this.stinkTime > 0) {
       jawAngle += 0.055 * Math.sin(this.animTime * 15);
+    }
+    if (raging && state !== 'lunge' && state !== 'stunned') {
+      // Скалит зубы и рычит
+      jawAngle += 0.075 + 0.035 * Math.sin(this.animTime * 27);
+    } else if (coward && state === 'flee') {
+      // Жалобно скулит, зубы мелко стучат
+      jawAngle += 0.04 + 0.028 * Math.sin(this.animTime * 21);
     }
     this.jawPivot.rotation.x = jawAngle;
 
@@ -1207,6 +1250,20 @@ export class Crocodile {
       sclZ += 0.08;
     }
 
+    if (raging && state !== 'windup' && state !== 'lunge' && state !== 'stunned') {
+      // Трясётся от злости, подаётся вперёд и вот-вот кинется
+      rotX += 0.035;
+      rotZ += Math.sin(this.animTime * 41) * 0.02;
+      rigY += Math.abs(Math.sin(this.animTime * 23)) * 0.014;
+      sclY += 0.014 * Math.sin(this.animTime * 31);
+    } else if (coward && state === 'flee') {
+      // Сжался, подрагивает на бегу, хвост поджат
+      rotX += 0.05;
+      rigY -= 0.02;
+      rotZ += Math.sin(this.animTime * 34) * 0.026;
+      sclY += -0.02 + 0.012 * Math.sin(this.animTime * 29);
+    }
+
     if (isSwim) {
       rotX += 0.045 * Math.sin(this.animTime * 2.1);
       rotZ += Math.sin(this.animTime * 2.4 + this.phase) * 0.085;
@@ -1255,6 +1312,15 @@ export class Crocodile {
     if (state === 'recover') hx += -0.2 + 0.11 * Math.sin(this.animTime * 9.5) - 0.05 * recK;
     if (state === 'stunned') hx += -0.1 + 0.07 * Math.sin(this.animTime * 14 + 1) + (this.stinkTime > 0 ? 0.05 * Math.sin(this.stateTime * 17) : 0);
     if (isDive) hx += -0.14 * Math.sin(diveK * Math.PI) + 0.1 * diveK;
+    if (raging && state !== 'stunned') {
+      // Набычился: голова опущена, рога вперёд
+      hx += 0.12 + 0.04 * Math.sin(this.animTime * 18);
+    } else if (coward && state === 'flee') {
+      // Голова опущена, испуганно оглядывается на преследователя
+      hx += 0.1 + 0.03 * Math.sin(this.animTime * 19);
+    } else if (state === 'stunned' && coward) {
+      hx += -0.1 + 0.08 * Math.sin(this.animTime * 16);
+    }
 
     this.headPivot.position.z =
       this.headBaseZ +
@@ -1277,6 +1343,8 @@ export class Crocodile {
     if (state === 'windup') {
       hy = hy * 0.25 + Math.sin(this.animTime * 38) * 0.03 * windK;
     }
+    if (raging && state !== 'stunned') hy += Math.sin(this.animTime * 26) * 0.09;
+    else if (coward && state === 'flee') hy += Math.sin(this.animTime * 6.5) * 0.26;
     hy += this.hitWhip * this.hitSide * 0.32;
     this.headPivot.rotation.y = hy;
 
@@ -1322,14 +1390,24 @@ export class Crocodile {
     }
 
     // Хвост: волна бежит по сегментам, к кончику амплитуда растёт, как у настоящего крокодила
-    const tailSway = isSwim ? 0.44 : state === 'lunge' ? 0.34 : state === 'windup' ? 0.16 : state === 'stunned' ? 0.06 : 0.16 + 0.3 * this.walkInt;
-    const tailPhase = isSwim ? this.animTime * 4.4 : state === 'lunge' ? this.animTime * 1.5 : this.walkPhase * 1.05 + this.animTime * 0.55;
+    let tailSway = isSwim ? 0.44 : state === 'lunge' ? 0.34 : state === 'windup' ? 0.16 : state === 'stunned' ? 0.06 : 0.16 + 0.3 * this.walkInt;
+    let tailPhase = isSwim ? this.animTime * 4.4 : state === 'lunge' ? this.animTime * 1.5 : this.walkPhase * 1.05 + this.animTime * 0.55;
+    if (raging && !isSwim && !isDive && state !== 'stunned') {
+      // Хлещет хвостом от злости
+      tailSway += 0.13;
+      tailPhase += this.animTime * 2.8;
+    }
     for (let i = 0; i < this.tail.length; i++) {
       const seg = this.tail[i];
       const grow = 0.7 + i * 0.32;
       const wave = isDive ? 0.04 : Math.sin(tailPhase - i * 0.7 + this.phase * 0.2) * tailSway * grow;
       seg.rotation.y = (i === 0 ? 0.07 : 0.04) + wave + (state === 'lunge' ? -this.hitSide * 0.09 * lungeArc : 0);
-      seg.rotation.x = isSwim ? Math.sin(this.animTime * 4.0 - i * 0.5) * 0.055 : isDive ? -0.1 * diveK : 0;
+      let tailX = isSwim ? Math.sin(this.animTime * 4.0 - i * 0.5) * 0.055 : isDive ? -0.1 * diveK : 0;
+      if (coward && !isSwim && !isDive) {
+        // Поджал хвост между задними лапами
+        tailX -= (0.055 + 0.022 * i) * (1 + 0.35 * Math.sin(this.animTime * 18 + i * 0.6));
+      }
+      seg.rotation.x = tailX;
     }
 
     // Кольцо-телеграф под крокодилом
