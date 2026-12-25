@@ -305,7 +305,6 @@ export const TEXTS = {
   pause: {
     title: 'ПАУЗА',
     resumeHtml: '▶ СМОТРЕТЬ <span class="btn__key">Enter</span>',
-    view: '👁 ВИД: 1 ЛИЦО',
     restart: '↻ ЗАНОВО',
     menu: '🏠 МЕНЮ',
   },

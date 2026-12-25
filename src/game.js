@@ -34,6 +34,7 @@ import {
   pick,
   wrapAngle,
   easeInOut,
+  easeOutCubic,
   formatScore,
   formatTime,
 } from './config.js';
@@ -82,6 +83,11 @@ const _csFrom = new THREE.Vector3();
 const _csTo = new THREE.Vector3();
 const _csLookFrom = new THREE.Vector3();
 const _csLookTo = new THREE.Vector3();
+// Камера QTE от третьего лица: позиция, цель и вспомогательные объекты для смешивания поворотов
+const _qteCamPos = new THREE.Vector3();
+const _qteCamLook = new THREE.Vector3();
+const _qteObjA = new THREE.Object3D();
+const _qteObjB = new THREE.Object3D();
 
 function clearKeys(keys) {
   keys.w = false;
@@ -222,7 +228,6 @@ export class Game {
       titleBest: document.getElementById('titleBest'),
       btnStart: document.getElementById('btnStart'),
       btnResume: document.getElementById('btnResume'),
-      btnViewPause: document.getElementById('btnViewPause'),
       btnPauseRestart: document.getElementById('btnPauseRestart'),
       btnPauseMenu: document.getElementById('btnPauseMenu'),
       btnNext: document.getElementById('btnNext'),
@@ -275,8 +280,13 @@ export class Game {
     this.slowmoCd = 0;
     this.slowZoom = 0;
     this.superZoom = 0;
-    // Вид камеры: 'fp' от первого лица, 'tp' от третьего лица (переключается клавишей V и в паузе)
-    this.viewMode = 'fp';
+    // Вид от третьего лица включается только на время QTE: камера сбоку показывает героя и бросок крокодила
+    this.qteCamK = 0;
+    this.qteCamSide = 1;
+    this.qteSlideT = -1;
+    this.qteSlideX = 0;
+    this.qteSlideZ = 0;
+    this.qteSwingT = -1;
     this.noiseT = 0;
     this.qte = null;
     this.counterT = 0;
@@ -756,7 +766,6 @@ export class Game {
       this.advanceCutscene();
     });
     d.btnResume.addEventListener('click', () => this.resume());
-    d.btnViewPause?.addEventListener('click', () => this.toggleView());
     // Пауза на телефоне: на компьютере для этого есть Esc и P
     d.btnPauseMobile?.addEventListener('click', () => this.pause());
     d.btnPauseRestart.addEventListener('click', () => {
@@ -838,7 +847,8 @@ export class Game {
     });
 
     document.addEventListener('mousemove', (e) => {
-      if (this.mode !== 'playing') return;
+      // Во время QTE камера кинематографичная, обзор мышью отключён
+      if (this.mode !== 'playing' || this.qte) return;
       const mx = e.movementX || 0;
       const my = e.movementY || 0;
       if (mx === 0 && my === 0) return;
@@ -853,13 +863,17 @@ export class Game {
     document.addEventListener('mousedown', (e) => {
       if (this.mode !== 'playing') return;
       if (e.target && e.target.closest && e.target.closest('button')) return;
+      // Во время QTE игрок ничего не контролирует: ЛКМ только отвечает на уворот
+      if (this.qte) {
+        e.preventDefault();
+        if (e.button === 0) {
+          this.attackHeld = false;
+          this.tryQte();
+        }
+        return;
+      }
       if (e.button === 0) {
         e.preventDefault();
-        // Во время QTE ЛКМ отвечает на уворот, а не бьёт
-        if (this.tryQte()) {
-          this.attackHeld = false;
-          return;
-        }
         if (!this.isLocked()) this.lockPointer();
         // ЛКМ по песку или кучке набирает груз, иначе бьёт лопатой
         if (this.tryLoadShovel()) this.attackHeld = false;
@@ -883,12 +897,12 @@ export class Game {
     document.addEventListener('keydown', (e) => {
       const code = e.code;
       if (code === 'ShiftLeft' || code === 'ShiftRight') {
-        if (this.mode === 'playing') this.keys.sneak = true;
+        if (this.mode === 'playing' && !this.qte) this.keys.sneak = true;
         return;
       }
       const keyMap = { KeyW: 'w', KeyA: 'a', KeyS: 's', KeyD: 'd', ArrowUp: 'w', ArrowLeft: 'a', ArrowDown: 's', ArrowRight: 'd' };
       if (keyMap[code]) {
-        if (this.mode === 'playing') {
+        if (this.mode === 'playing' && !this.qte) {
           e.preventDefault();
           this.keys[keyMap[code]] = true;
         }
@@ -950,15 +964,6 @@ export class Game {
       if (code === 'Space') {
         // Свободного рывка нет, а QTE теперь только на ЛКМ: Пробел в игре ничего не делает
         if (this.mode === 'playing') e.preventDefault();
-        return;
-      }
-
-      if (code === 'KeyV') {
-        // Переключение вида от первого и третьего лица
-        if (this.mode === 'playing' || this.mode === 'paused') {
-          e.preventDefault();
-          this.toggleView();
-        }
         return;
       }
 
@@ -1072,7 +1077,7 @@ export class Game {
       let lookX = 0;
       let lookY = 0;
       canvasEl.addEventListener('touchstart', (e) => {
-        if (this.mode !== 'playing') return;
+        if (this.mode !== 'playing' || this.qte) return;
         for (const t of e.changedTouches) {
           if (lookId === null) {
             lookId = t.identifier;
@@ -1082,7 +1087,7 @@ export class Game {
         }
       }, { passive: true });
       canvasEl.addEventListener('touchmove', (e) => {
-        if (this.mode !== 'playing' || lookId === null) return;
+        if (this.mode !== 'playing' || this.qte || lookId === null) return;
         for (const t of e.changedTouches) {
           if (t.identifier !== lookId) continue;
           const mx = t.clientX - lookX;
@@ -1109,8 +1114,9 @@ export class Game {
         e.preventDefault();
         this.sound.unlock();
         if (this.mode !== 'playing') return;
-        // Во время QTE кнопка лопаты отвечает на уворот
+        // Во время QTE кнопка лопаты отвечает на уворот и больше ничего не делает
         if (this.tryQte()) return;
+        if (this.qte) return;
         // Если в прицеле уже есть цель, бьём по ней. Иначе доводим прицел до ближайшего крокодила
         if (!this.getAimedCroc('shovel') && !this.getAimedPoop()) this.aimNearest('croc');
         if (this.swingT < 0) this.startSwing();
@@ -1119,7 +1125,7 @@ export class Game {
       if (d.btnSand) d.btnSand.addEventListener('touchstart', (e) => {
         e.preventDefault();
         this.sound.unlock();
-        if (this.mode !== 'playing') return;
+        if (this.mode !== 'playing' || this.qte) return;
         const p = this.player;
         // Кнопка ⛱️ на телефоне: бросок, если на лопате песок или говно. Иначе черпаем кучку или копаем песок
         if ((p.sandLoaded || this.pooped) && p.sandCooldown <= 0) {
@@ -1146,6 +1152,7 @@ export class Game {
 
       if (d.btnSneak) d.btnSneak.addEventListener('touchstart', (e) => {
         e.preventDefault();
+        if (this.mode !== 'playing' || this.qte) return;
         this.keys.sneak = !this.keys.sneak;
         d.btnSneak.classList.toggle('is-active', this.keys.sneak);
       }, { passive: false });
@@ -1203,6 +1210,9 @@ export class Game {
     this.superZoom = 0;
     this.noiseT = 0;
     this.counterT = 0;
+    this.qteCamK = 0;
+    this.qteSlideT = -1;
+    this.qteSwingT = -1;
     this.clearQte();
     this.attackHeld = false;
     this.sandHeld = false;
@@ -1250,7 +1260,7 @@ export class Game {
 
     this.fx.reset();
     this.viewmodel.reset();
-    this.applyViewMode();
+    this.showFirstPersonView();
 
     this.dom.crocLabels.classList.remove('hidden');
     this.dom.damageFlash.style.opacity = '0';
@@ -1300,28 +1310,10 @@ export class Game {
     this.startShift(n, { cutscene: cut });
   }
 
-  /** Показать или спрятать модель героя и лопату от первого лица под текущий вид камеры. */
-  applyViewMode() {
-    if (this.mode !== 'playing' && this.mode !== 'paused') return;
-    const tp = this.viewMode === 'tp';
-    if (this.avatar) this.avatar.group.visible = tp;
-    this.viewmodel.setVisible(!tp);
-  }
-
-  /** Переключить вид от первого лица на третье и обратно. */
-  toggleView() {
-    if (this.mode !== 'playing' && this.mode !== 'paused') return;
-    this.viewMode = this.viewMode === 'tp' ? 'fp' : 'tp';
-    this.applyViewMode();
-    if (this.dom.btnViewPause) {
-      this.dom.btnViewPause.textContent = this.viewMode === 'tp' ? '👁 ВИД: 3 ЛИЦА' : '👁 ВИД: 1 ЛИЦО';
-    }
-    this.sound.uiClick({ big: true });
-    if (this.mode === 'playing') {
-      const viewKey = this.mobile ? 'ПАУЗА' : 'V';
-      if (this.viewMode === 'tp') this.popup(this.frontPopupPos(2.6), 'ВИД ОТ 3 ЛИЦА', 'dig', `${viewKey}, вернуть`);
-      else this.popup(this.frontPopupPos(2.6), 'ВИД ОТ 1 ЛИЦА', 'dig', `${viewKey}, сменить`);
-    }
+  /** Основной вид в игре: от первого лица, модель героя скрыта, лопата в руках видна. */
+  showFirstPersonView() {
+    if (this.avatar) this.avatar.group.visible = false;
+    this.viewmodel.setVisible(true);
   }
 
   /** Телефон в портрете: показать «поверни телефон» и поставить игру на паузу. */
@@ -1342,9 +1334,6 @@ export class Game {
   pause() {
     if (this.mode !== 'playing') return;
     this.mode = 'paused';
-    if (this.dom.btnViewPause) {
-      this.dom.btnViewPause.textContent = this.viewMode === 'tp' ? '👁 ВИД: 3 ЛИЦА' : '👁 ВИД: 1 ЛИЦО';
-    }
     this.attackHeld = false;
     this.sandHeld = false;
     clearKeys(this.keys);
@@ -1532,6 +1521,7 @@ export class Game {
     this.viewmodel.setPoopLoaded(false);
     this.dom.stealthHud.classList.add('hidden');
     this.clearQte();
+    this.qteCamK = 0;
     this.deathT = 0;
     this.deathRollSign = Math.random() < 0.5 ? 1 : -1;
     this.pendingGameoverSound = 0.42;
@@ -2065,7 +2055,7 @@ export class Game {
     p.crouch = 0;
     // Вид из глаза или из-за спины героя: модель и лопата от первого лица зависят от режима
     this.viewmodel.reset();
-    this.applyViewMode();
+    this.showFirstPersonView();
     this.setHudVisible(true);
     d.crocLabels.classList.remove('hidden');
     d.tutorial?.classList.toggle('hidden', !this.tutorialWanted);
@@ -2146,14 +2136,22 @@ export class Game {
     }
     if (this.avatar) {
       const rightDot = (p.leanDirX || 0) * Math.cos(p.yaw) - (p.leanDirZ || 0) * Math.sin(p.yaw);
+      // QTE-уворот: модель героя догоняет новую точку за 0.22 с, а на контратаке проигрывает замах и удар
+      let avX = p.x;
+      let avZ = p.z;
+      if (this.qteSlideT >= 0) {
+        const slide = 1 - easeOutCubic(clamp(this.qteSlideT / 0.22, 0, 1));
+        avX += this.qteSlideX * slide;
+        avZ += this.qteSlideZ * slide;
+      }
       this.avatar.update(dt, time, {
-        x: p.x,
-        z: p.z,
+        x: avX,
+        z: avZ,
         yaw: p.yaw,
         crouch: p.crouch || 0,
         speedFactor: p.speedFactor || 0,
         bobPhase: p.bobPhase || 0,
-        swingT: this.swingT,
+        swingT: this.qteSwingT >= 0 ? this.qteSwingT : this.swingT,
         sandLoaded: !!p.sandLoaded,
         poopLoaded: !!this.pooped,
         digT: p.digT,
@@ -2781,6 +2779,23 @@ export class Game {
       side: Math.random() < 0.5 ? -1 : 1,
       finishing: 0,
     };
+    // Камера QTE всегда слева от героя: друг с телефоном снимает справа и не перекрывает кадр
+    this.qteCamSide = -1;
+    // На время QTE переходим в вид от третьего лица: герой и атака видны со стороны
+    if (this.avatar) this.avatar.group.visible = true;
+    this.viewmodel.setVisible(false);
+    // В QTE игрок ничего не контролирует: гасим зажатые кнопки, удар и копание
+    const p = this.player;
+    this.attackHeld = false;
+    this.sandHeld = false;
+    this.swingT = -1;
+    this.swingHitDone = true;
+    p.vx = 0;
+    p.vz = 0;
+    p.digT = -1;
+    p.digProgress = 0;
+    p.poopDigT = -1;
+    p.poopProgress = 0;
     d.qteLabel.textContent = TEXTS.qte.dodge;
     d.qteKey.innerHTML = this.qteKeyHtml();
     d.qteSub.textContent = this.mobile ? TEXTS.qte.pressMobile : TEXTS.qte.pressDesktop;
@@ -2795,7 +2810,12 @@ export class Game {
 
   clearQte() {
     this.qte = null;
+    this.qteSlideT = -1;
+    this.qteSwingT = -1;
     if (this.app) this.app.classList.remove('is-qte');
+    // QTE закончилось: герой снова смотрит от первого лица, модель для кадра со стороны прячется
+    if (this.avatar) this.avatar.group.visible = false;
+    if (this.mode === 'playing' || this.mode === 'paused') this.viewmodel.setVisible(true);
     const o = this.dom.qteOverlay;
     if (!o) return;
     o.classList.add('hidden');
@@ -2842,7 +2862,8 @@ export class Game {
       return false;
     }
     const d = this.dom;
-    q.finishing = 0.34;
+    // Чуть дольше держим вид со стороны, чтобы успела проиграться анимация уворота и контратаки
+    q.finishing = 0.46;
     d.qteOverlay.classList.add('is-success');
     d.qteOverlay.classList.remove('is-live', 'is-urgent');
     d.qteLabel.textContent = TEXTS.qte.counter;
@@ -2856,6 +2877,11 @@ export class Game {
     p.x += rx * 0.6 * q.side;
     p.z += rz * 0.6 * q.side;
     this.clampPlayer();
+    // Модель героя плавно догоняет новую точку, а лопата в кадре со стороны делает замах и удар
+    this.qteSlideX = -rx * 0.6 * q.side;
+    this.qteSlideZ = -rz * 0.6 * q.side;
+    this.qteSlideT = 0;
+    this.qteSwingT = 0;
     p.invuln = Math.max(p.invuln, 1.05);
     p.leanT = 0.22;
     p.leanDirX = rx * q.side;
@@ -3010,8 +3036,10 @@ export class Game {
       if (this.comboTimer <= 0) this.combo = 0;
     }
 
-    const ix = (this.keys.d ? 1 : 0) - (this.keys.a ? 1 : 0);
-    const iz = (this.keys.w ? 1 : 0) - (this.keys.s ? 1 : 0);
+    // Во время QTE игрок ничего не контролирует: ни ходьбы, ни удара, ни броска
+    const locked = !!this.qte;
+    const ix = locked ? 0 : (this.keys.d ? 1 : 0) - (this.keys.a ? 1 : 0);
+    const iz = locked ? 0 : (this.keys.w ? 1 : 0) - (this.keys.s ? 1 : 0);
     const sy = Math.sin(p.yaw);
     const cy = Math.cos(p.yaw);
     let dirX = -sy * iz + cy * ix;
@@ -3056,7 +3084,7 @@ export class Game {
 
     // Песок и говно набираются одним кликом сразу, в updateHUD только показываем готовый груз
     // Замах и удар
-    if (this.attackHeld && this.swingT < 0) this.startSwing();
+    if (!locked && this.attackHeld && this.swingT < 0) this.startSwing();
     if (this.swingT >= 0) {
       this.swingT += dt;
       if (!this.swingHitDone && this.swingT >= SHOVEL.hitTime) {
@@ -3067,7 +3095,7 @@ export class Game {
     }
 
     // ПКМ только бросает: груз должен быть на лопате, а ПКМ нажата заново после набора
-    if (this.sandHeld && (p.sandLoaded || this.pooped) && p.sandCooldown <= 0 && !p.sandNeedRelease) this.throwSand();
+    if (!locked && this.sandHeld && (p.sandLoaded || this.pooped) && p.sandCooldown <= 0 && !p.sandNeedRelease) this.throwSand();
   }
 
   updateCrocs(dt, playerActive) {
@@ -3163,24 +3191,61 @@ export class Game {
     const sx = (Math.sin(time * 83.0) * 0.055 + Math.sin(time * 47.3 + 1.7) * 0.03) * s;
     const sy = (Math.sin(time * 71.0 + 0.9) * 0.05 + Math.sin(time * 39.1) * 0.022) * s;
 
-    if (this.viewMode === 'tp' && !dying) {
-      // Вид от третьего лица: камера за спиной героя, цель взгляда впереди,
-      // мышь так же поднимает и опускает прицел, а поле зрения и скорость не меняются
-      const dist = 3.3;
-      const camY = 2.0 + p.crouch * -0.45;
-      const lookX = p.x - Math.sin(p.yaw) * 4.2;
-      const lookZ = p.z - Math.cos(p.yaw) * 4.2;
-      const lookY = 1.35 + Math.tan(clamp(p.pitch, -1.0, 0.8)) * 2.6;
-      cam.position.set(p.x + Math.sin(p.yaw) * dist + sx, camY + sy, p.z + Math.cos(p.yaw) * dist);
-      cam.lookAt(lookX, lookY, lookZ);
-      return;
-    }
-
     cam.position.set(p.x + sx, eye + sy, p.z);
     cam.rotation.order = 'YXZ';
     cam.rotation.y = yaw + Math.sin(time * 67.0 + 2.0) * 0.02 * s;
     cam.rotation.x = pitch + Math.sin(time * 73.0 + 1.1) * 0.02 * s;
     cam.rotation.z = roll + Math.sin(time * 59.0 + 0.4) * 0.045 * s;
+
+    // Вид от третьего лица включается ТОЛЬКО на QTE: камера встаёт сбоку от линии атаки,
+    // чтобы было видно героя, замах лопаты и то, откуда летит пасть. Потом плавно возвращается.
+    const q = !dying ? this.qte : null;
+    const qOn = !!(q && q.croc);
+    this.qteCamK += ((qOn ? 1 : 0) - this.qteCamK) * (1 - Math.exp(-realDt * 13));
+    if (this.qteCamK < 0.002) this.qteCamK = 0;
+    if (qOn) {
+      const croc = q.croc;
+      let dx = croc.x - p.x;
+      let dz = croc.z - p.z;
+      const dist = Math.hypot(dx, dz) || 1;
+      dx /= dist;
+      dz /= dist;
+      // Постоянная сторона (слева от героя): друг с телефоном остаётся по другую сторону и не лезет в кадр
+      const side = this.qteCamSide || -1;
+      // Перпендикуляр к линии «герой-крокодил»
+      const px = -dz * side;
+      const pz = dx * side;
+      const midX = (p.x + croc.x) * 0.5;
+      const midZ = (p.z + croc.z) * 0.5;
+      const back = clamp(dist * 0.7 + 1.4, 2.8, 5.8);
+      _qteCamPos.set(midX + px * back - dx * 0.9, 1.72 + clamp(dist * 0.05, 0, 0.35), midZ + pz * back - dz * 0.9);
+      // Смотрим в точку между героем и крокодилом, чуть ближе к крокодилу: в кадре оба
+      const ahead = dist * 0.56;
+      _qteCamLook.set(p.x + dx * ahead, 0.95, p.z + dz * ahead);
+    }
+    if (this.qteCamK > 0 && !dying) {
+      const k = easeInOut(clamp(this.qteCamK, 0, 1));
+      _qteObjA.position.copy(cam.position);
+      _qteObjA.quaternion.copy(cam.quaternion);
+      cam.position.lerp(_qteCamPos, k);
+      _qteObjB.position.copy(_qteCamPos);
+      _qteObjB.up.set(0, 1, 0);
+      // Обычный Object3D направляет к цели ось +Z, а камера смотрит вдоль -Z:
+      // поэтому целимся в зеркальную точку за камерой, и тогда -Z смотрит ровно в _qteCamLook
+      _qteObjB.lookAt(
+        _qteCamPos.x * 2 - _qteCamLook.x,
+        _qteCamPos.y * 2 - _qteCamLook.y,
+        _qteCamPos.z * 2 - _qteCamLook.z
+      );
+      cam.quaternion.copy(_qteObjA.quaternion).slerp(_qteObjB.quaternion, k);
+      // Лёгкий голландский наклон и более киношное поле зрения
+      cam.rotateZ(0.035 * k * (this.qteCamSide || 1));
+      const wantFov = lerp(cam.fov, 55, k);
+      if (Math.abs(cam.fov - wantFov) > 0.01) {
+        cam.fov = wantFov;
+        cam.updateProjectionMatrix();
+      }
+    }
   }
 
   updateTitleCamera(time) {
@@ -3718,7 +3783,7 @@ export class Game {
     d.muteBtn.classList.remove('hidden');
     this.mode = 'playing';
     this.viewmodel.reset();
-    this.applyViewMode();
+    this.showFirstPersonView();
     this.setHudVisible(true);
     d.crocLabels.classList.remove('hidden');
     d.tutorial.classList.toggle('hidden', !this.tutorialWanted);
@@ -3894,6 +3959,15 @@ export class Game {
     }
     this.slowZoom += ((slowActive ? 1 : 0) - this.slowZoom) * (1 - Math.exp(-realDt * 14));
     if (this.counterT > 0) this.counterT = Math.max(0, this.counterT - realDt);
+    // Анимация QTE в виде со стороны идёт по реальному времени, даже пока мир в слоу-мо
+    if (this.qteSlideT >= 0) {
+      this.qteSlideT += realDt;
+      if (this.qteSlideT >= 0.24) this.qteSlideT = -1;
+    }
+    if (this.qteSwingT >= 0) {
+      this.qteSwingT += realDt;
+      if (this.qteSwingT >= SHOVEL.duration) this.qteSwingT = -1;
+    }
     this.updateQte(realDt);
     // Супер-слоу-мо: пока открыто окно уворота, мир почти замирает, камера подъезжает ближе
     const superActive = slowActive && !!this.qte && this.qte.finishing <= 0 && !!this.qte.croc && this.qte.croc.state === 'lunge';
