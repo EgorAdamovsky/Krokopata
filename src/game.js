@@ -2479,8 +2479,8 @@ export class Game {
       if (this.swingT >= SHOVEL.duration) this.swingT = -1;
     }
 
-    // Бросок песка: только если песок набран и ПКМ нажата заново после копания
-    if (this.sandHeld && p.sandLoaded && p.sandCooldown <= 0 && !p.sandNeedRelease) this.throwSand();
+    // Бросок песка или говна: груз должен быть на лопате, а ПКМ нажата заново после копания
+    if (this.sandHeld && (p.sandLoaded || this.pooped) && p.sandCooldown <= 0 && !p.sandNeedRelease) this.throwSand();
   }
 
   updateCrocs(dt, playerActive) {
