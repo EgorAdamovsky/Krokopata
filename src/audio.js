@@ -251,6 +251,48 @@ export class AudioManager {
   }
 
   /**
+   * Короткий щелчок интерфейса для кнопок меню: сочный «тук» с деревянным призвуком.
+   * Работает сразу по клику, даже до полной разблокировки звука игры.
+   */
+  uiClick(opts = {}) {
+    const ctx = this._makeCtx();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    if (this.muted) return;
+    const now = ctx.currentTime;
+    const big = !!opts.big;
+    const vol = Math.max(0, Math.min(1, opts.vol ?? 0.5)) * (big ? 1.15 : 1);
+    const out = this.sfxBus || ctx.destination;
+    try {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(big ? 430 : 560, now);
+      osc.frequency.exponentialRampToValueAtTime(big ? 110 : 170, now + 0.05);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.exponentialRampToValueAtTime(vol, now + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.085);
+      osc.connect(g).connect(out);
+      osc.start(now);
+      osc.stop(now + 0.1);
+
+      const blip = ctx.createOscillator();
+      const bg = ctx.createGain();
+      blip.type = 'square';
+      blip.frequency.setValueAtTime(big ? 980 : 1240, now);
+      blip.frequency.exponentialRampToValueAtTime(big ? 520 : 660, now + 0.025);
+      bg.gain.setValueAtTime(0.0001, now);
+      bg.gain.exponentialRampToValueAtTime(vol * 0.32, now + 0.003);
+      bg.gain.exponentialRampToValueAtTime(0.0001, now + 0.03);
+      blip.connect(bg).connect(out);
+      blip.start(now);
+      blip.stop(now + 0.04);
+    } catch {
+      /* звук не повод ронять меню */
+    }
+  }
+
+  /**
    * Вход в супер-слоу-мо: низкий провал частоты и шумовой «вдох»,
    * как будто звук уходит под воду вместе со временем.
    */

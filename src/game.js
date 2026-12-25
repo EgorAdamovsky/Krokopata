@@ -808,6 +808,20 @@ export class Game {
       this.toggleMute();
     });
 
+    // Звук нажатия для всех кнопок меню и модалок: один общий слушатель в фазе захвата,
+    // чтобы щелчок успел прозвучать до перехода на другой экран. Кнопки удара и песка
+    // на телефоне не трогаем: у них свой звук действия.
+    document.addEventListener(
+      'click',
+      (e) => {
+        const target = e.target && e.target.closest ? e.target.closest('button, a.btn') : null;
+        if (!target || target.disabled || target.getAttribute('aria-disabled') === 'true') return;
+        if (target.matches('#btnSwing, #btnSand, #btnQte')) return;
+        this.sound.uiClick({ big: target.classList.contains('btn--primary') });
+      },
+      true
+    );
+
     document.addEventListener('pointerlockchange', () => {
       if (this.isLocked()) {
         this.everLocked = true;
