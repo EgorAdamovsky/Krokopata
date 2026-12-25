@@ -770,13 +770,13 @@ export class Game {
     d.btnPauseMobile?.addEventListener('click', () => this.pause());
     d.btnPauseRestart.addEventListener('click', () => {
       this.sound.unlock();
-      this.startNewGame();
+      this.startNewGame({ intro: true });
     });
     d.btnPauseMenu.addEventListener('click', () => this.toMenu());
     d.btnNext.addEventListener('click', () => this.nextShift());
     d.btnRetry.addEventListener('click', () => {
       this.sound.unlock();
-      this.startNewGame();
+      this.startNewGame({ intro: true });
     });
     d.btnMenu.addEventListener('click', () => this.toMenu());
     d.btnGoMenu.addEventListener('click', () => this.toMenu());
@@ -978,7 +978,7 @@ export class Game {
         } else if (this.mode === 'gameover') {
           e.preventDefault();
           this.sound.unlock();
-          this.startNewGame();
+          this.startNewGame({ intro: true });
         } else if (this.mode === 'paused') {
           e.preventDefault();
           this.resume();

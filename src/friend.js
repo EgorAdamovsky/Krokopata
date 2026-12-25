@@ -46,6 +46,9 @@ const _ikUp = new THREE.Vector3();
 const _ikFore = new THREE.Vector3();
 const _ikQ = new THREE.Quaternion();
 const _ikInv = new THREE.Quaternion();
+const _fallCam = new THREE.Vector3();
+const _fallAim = new THREE.Vector3();
+const mix = (a, b, t) => a + (b - a) * t;
 
 function mat(color, opts = {}) {
   return new THREE.MeshStandardMaterial({ color, roughness: 0.82, metalness: 0.02, flatShading: true, ...opts });
@@ -423,6 +426,7 @@ export function createFriend(scene) {
       this.frontK = fk;
       // После гибели телефон мог остаться лежать на песке: возвращаем его в руку
       this._deathInit = false;
+      this._fallSet = false;
       this._deathPhase = '';
       this._deathPhaseT = 0;
       camera.position.copy(CAM_HOME);
@@ -449,6 +453,7 @@ export function createFriend(scene) {
 
       if (!this._deathInit) {
         this._deathInit = true;
+        this._fallSet = false;
         this._deathPhase = 'shock';
         this._deathPhaseT = 0;
         // Точка у забора, куда друг бежит от крокодилов: по радиусу от центра арены
@@ -537,23 +542,80 @@ export function createFriend(scene) {
       let fov = FRIEND_FOV;
       const side = info.deathSide || 1;
       if (bitten) {
-        // Укус: телефон выпадает из рук, падает на песок и заваливается набок.
-        // В кадре морда крокодила, тряска затухает, как в хоррор-находке.
-        const u = clamp((t - biteT) / DEATH.fallT, 0, 1);
-        const k = 1 - Math.pow(1 - u, 2.4);
-        const bounce = u >= 1 ? 0 : Math.abs(Math.sin(u * Math.PI * 2)) * 0.1 * (1 - u);
-        camera.position.set(CAM_HOME.x + 0.22 * k, 1.98 + (0.24 - 1.98) * k + bounce, CAM_HOME.z - 0.36 * k);
-        const tx = threat ? threat.x : this.x - Math.sin(this.yaw) * 3;
-        const tz = threat ? threat.z : this.z - Math.cos(this.yaw) * 3;
-        const settle = clamp((t - biteT - DEATH.fallT) / 0.45, 0, 1);
-        const sh = 0.3 + 0.7 * (1 - settle);
-        camera.lookAt(
-          tx + (Math.sin(time * 9.3) * 0.09 + Math.sin(time * 21.7) * 0.03) * sh,
-          0.6 + Math.sin(time * 11.1 + 0.6) * 0.06 * sh,
-          tz + (Math.sin(time * 7.7 + 1.9) * 0.09 + Math.sin(time * 13.3) * 0.03) * sh,
+        // Укус: телефон выбивает из рук. Он отлетает назад-вбок от крокодила (тот
+        // стоит перед другом), падает на песок и заваливается набок. Взгляд уходит
+        // вбок вдоль забора и вверх, на небо и окружение, а не в пасть: в кадре
+        // видно, где всё случилось, и только затухающая тряска напоминает об укусе.
+        const since = t - biteT;
+        const u = clamp(since / DEATH.fallT, 0, 1);
+        if (!this._fallSet) {
+          this._fallSet = true;
+          const land = new THREE.Vector3(CAM_HOME.x + side * 0.9, 0.3, CAM_HOME.z + 1.3);
+          group.localToWorld(land);
+          // Не за забор и не в бассейн
+          const maxR = FRIEND_BOUND + 0.22;
+          const rr = Math.hypot(land.x, land.z) || 0.001;
+          if (rr > maxR) {
+            land.x *= maxR / rr;
+            land.z *= maxR / rr;
+          }
+          const pdx = land.x - POOL.x;
+          const pdz = land.z - POOL.z;
+          const pdr = Math.hypot(pdx, pdz) || 0.001;
+          const minPool = POOL.r + 0.5;
+          if (pdr < minPool) {
+            land.x = POOL.x + (pdx / pdr) * minPool;
+            land.z = POOL.z + (pdz / pdr) * minPool;
+          }
+          this._fallWorld = land.clone();
+          this._fallLocal = group.worldToLocal(land.clone());
+          // Куда смотрит лежащий телефон: вбок вдоль забора, вверх, на забор и небо
+          const ax = side * 0.74;
+          const ay = 0.46;
+          const az = 0.42;
+          const cos = Math.cos(this.yaw);
+          const sin = Math.sin(this.yaw);
+          this._fallDir = new THREE.Vector3(ax * cos + az * sin, ay, -ax * sin + az * cos).normalize();
+          // Точка перед другом, куда камера смотрела в момент укуса
+          this._fallNear = new THREE.Vector3(
+            this.x - Math.sin(this.yaw) * 1.0,
+            0.85,
+            this.z - Math.cos(this.yaw) * 1.0,
+          );
+        }
+        const k = 1 - Math.pow(1 - u, 2.2);
+        const ky = Math.pow(u, 1.8);
+        const ub = Math.max(0, since - DEATH.fallT);
+        // Небольшой отскок после приземления
+        const bounce = u >= 1 ? Math.abs(Math.sin(ub * 17)) * 0.075 * Math.exp(-ub * 7) : 0;
+        const fl = this._fallLocal;
+        camera.position.set(
+          mix(CAM_HOME.x, fl.x, k),
+          Math.max(fl.y, mix(CAM_HOME.y, fl.y, ky) + 0.34 * Math.sin(Math.PI * u)) + bounce,
+          mix(CAM_HOME.z, fl.z, k),
         );
-        camera.rotateZ(k * 1.05 * side + Math.sin(time * 5.3) * 0.05 * (1 - settle) + Math.sin(time * 1.9) * 0.05);
-        fov = FRIEND_FOV + 8 * (1 - settle);
+        // В воздухе взгляд ещё цепляется за друга и крокодила, на песке уходит в окружение
+        _fallCam.copy(camera.position);
+        group.localToWorld(_fallCam);
+        _fallAim.copy(this._fallNear).sub(_fallCam).normalize().lerp(this._fallDir, k).normalize();
+        // На песке телефон медленно доворачивается, обводя взглядом забор и небо
+        _fallAim.applyAxisAngle(UP, Math.sin(time * 0.8 + 0.6) * 0.2 * k);
+        const settle = clamp(ub / 0.7, 0, 1);
+        const sh = 0.35 + 0.65 * (1 - settle);
+        camera.lookAt(
+          _fallCam.x + _fallAim.x * 8 + (Math.sin(time * 9.3) * 0.07 + Math.sin(time * 21.7) * 0.025) * sh,
+          _fallCam.y + _fallAim.y * 8 + Math.sin(time * 11.1 + 0.6) * 0.05 * sh,
+          _fallCam.z + _fallAim.z * 8 + (Math.sin(time * 7.7 + 1.9) * 0.07 + Math.sin(time * 13.3) * 0.025) * sh,
+        );
+        // Кувырок в воздухе, на песке телефон заваливается набок и мелко дрожит
+        const tumble = 2.6 * Math.sin(Math.PI * u) * (1 - 0.35 * u);
+        const roll =
+          side * (k * 1.12 + tumble) +
+          Math.sin(time * 5.3) * 0.05 * (1 - settle) +
+          Math.sin(time * 1.7) * 0.05 +
+          (u >= 1 ? Math.sin(ub * 11) * 0.045 * Math.exp(-ub * 3) : 0);
+        camera.rotateZ(roll);
+        fov = FRIEND_FOV + 7 * (1 - settle);
       } else if (phase === 'shock') {
         // Шок: камера дрожит и смотрит на упавшего героя
         const fk = clamp(t / 0.85, 0, 1);
@@ -571,11 +633,11 @@ export function createFriend(scene) {
         const fz = -Math.cos(this.yaw);
         const step = Math.abs(Math.sin(this.phase));
         camera.position.set(CAM_HOME.x + Math.cos(this.phase) * 0.03, CAM_HOME.y + step * 0.07, CAM_HOME.z);
-        // Смотрит на пару метров вперёд и чуть вниз: видно песок и забор, к которому бежит
+        // Смотрит вперёд поверх песка на забор, к которому бежит, кадр скачет на каждом шаге
         camera.lookAt(
-          this.x + fx * 1.9 + Math.sin(time * 17.3) * 0.12 + Math.cos(this.phase) * 0.1,
-          1.12 + step * 0.1 + Math.sin(time * 23.1 + 0.5) * 0.07,
-          this.z + fz * 1.9 + Math.sin(time * 15.1 + 1.7) * 0.12,
+          this.x + fx * 2.2 + Math.sin(time * 17.3) * 0.12 + Math.cos(this.phase) * 0.1,
+          1.3 + step * 0.1 + Math.sin(time * 23.1 + 0.5) * 0.07,
+          this.z + fz * 2.2 + Math.sin(time * 15.1 + 1.7) * 0.12,
         );
         camera.rotateZ(Math.sin(time * 14.3) * 0.05 + Math.cos(this.phase) * 0.06 + 0.04);
         fov = FRIEND_FOV - 4;
