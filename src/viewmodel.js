@@ -26,13 +26,15 @@ const POSE = {
   idle: makePose(0.37, -0.47, -0.56, -0.24, 0.46, -0.85, 0.1, 0.56, 0.82),
   // На весу с грузом: штык поднят почти горизонтально, лицом вверх, песок и говно не сыпятся.
   carry: makePose(0.34, -0.5, -0.54, -0.14, 0.2, -0.97, 0.05, 0.96, 0.28),
-  // Замах для рубящего удара: лопата занесена над головой справа, широкий штык смотрит в камеру.
+  // Замах как молотом: лопата занесена над головой справа, широкий штык смотрит в камеру.
   windup: makePose(0.32, -0.12, -0.58, 0.16, 0.86, -0.48, 0.15, 0.3, 0.94),
-  // Удар сверху вниз плашмя: рукоять уходит за правый верхний край кадра, штык бьёт вниз
-  // по центру, развёрнутый лицом вниз и на камеру.
-  strike: makePose(0.215, -0.1, -0.635, -0.254, -0.349, -0.904, 0, -0.45, 0.89),
-  // Проводка после контакта: штык уходит ещё ниже и левее, вбивая цель в песок.
-  strikeLow: makePose(0.123, -0.228, -0.582, -0.31, -0.435, -0.846, -0.15, -0.5, 0.85),
+  // Удар плашмя сверху вниз: рукоять уходит за верхний правый край кадра, а широкий штык
+  // падает по центру впереди, всей плоскостью лицом в камеру и немного вниз. Держим его
+  // на расстоянии вытянутой руки, чтобы он не разрастался на пол-экрана.
+  strike: makePose(0.185, 0.254, -0.903, -0.22, -0.82, -0.53, 0, -0.42, 0.91),
+  // Проводка после контакта: штык всей плоскостью вбивает цель в песок ещё ниже,
+  // оставаясь в кадре по центру, чтобы удар читался как молот, а не как тычок.
+  strikeLow: makePose(0.165, 0.160, -0.89, -0.18, -0.88, -0.44, 0, -0.55, 0.84),
   // Копание: замах перед тычком в землю.
   digUp: makePose(0.34, -0.2, -0.5, -0.12, 0.3, -0.95, 0.1, 0.7, 0.7),
   // Тычок штыком в песок перед собой.
@@ -302,7 +304,7 @@ export function createViewmodel(camera) {
   const armLeft = makeArm(skinMat, gloveDark, sleeveMat, 1);
   root.add(armRight, armLeft);
 
-  // Световой след от взмаха (дуга в пространстве камеры)
+  // Короткий след от взмаха: узкая дуга по пути штыка, не закрывает центр экрана
   const smearMat = new THREE.MeshBasicMaterial({
     color: 0xfff0c0,
     transparent: true,
@@ -313,9 +315,9 @@ export function createViewmodel(camera) {
     blending: THREE.AdditiveBlending,
     toneMapped: false,
   });
-  // Дуга следов от рубящего удара: сверху справа вниз к центру, вдоль пути штыка
-  const smear = new THREE.Mesh(new THREE.RingGeometry(0.44, 0.72, 28, 1, 1.5, 2.2), smearMat);
-  smear.position.set(0.5, -0.05, -1.0);
+  // Дуга следов от удара плашмя: от верхнего правого угла вниз к центру, вдоль пути штыка
+  const smear = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.62, 26, 1, -1.72, 2.35), smearMat);
+  smear.position.set(0.05, -0.02, -0.95);
   smear.renderOrder = 6;
   smear.visible = false;
   root.add(smear);
@@ -403,6 +405,8 @@ export function createViewmodel(camera) {
       stinkT = 0;
       smear.visible = false;
       smearMat.opacity = 0;
+      armRight.visible = true;
+      armLeft.visible = true;
     },
 
     startSwing() {
@@ -506,14 +510,14 @@ export function createViewmodel(camera) {
           poseB = POSE.windup;
           blend = easeOutCubic(clamp(t / tWind, 0, 1));
         } else if (t < tHit) {
-          // Рубящий удар сверху вниз: штык плашмя летит вниз перед лицом
+          // Удар как молотом: широкий штык всей плоскостью падает сверху вниз перед лицом
           const k = clamp((t - tWind) / (tHit - tWind), 0, 1);
           poseA = POSE.windup;
           poseB = POSE.strike;
           blend = k * k;
           smearK = k;
         } else if (t < tFollow) {
-          // Проводка после контакта: штык уходит ниже и левее, вбивая цель в песок
+          // Проводка после контакта: штык плашмя уходит ниже, вбивая цель в песок
           const k = easeOutCubic(clamp((t - tHit) / (tFollow - tHit), 0, 1));
           poseA = POSE.strike;
           poseB = POSE.strikeLow;
@@ -662,6 +666,13 @@ export function createViewmodel(camera) {
       armLeft.quaternion.setFromUnitVectors(UP, _armDir);
       armLeft.rotateZ(0.35);
 
+      // На молотковом ударе обе руки уходят высоко и близко к камере: их рукава
+      // перекрывают пол-экрана. Прячем руки на спуске, проводке и почти всём возврате,
+      // чтобы широкий штык плашмя был виден целиком; в конце возврата руки снова на месте.
+      const hideArms = swingT >= 0 && swingT >= SHOVEL.hitTime - 0.09 && swingT < SHOVEL.duration - 0.11;
+      armRight.visible = !hideArms;
+      armLeft.visible = !hideArms;
+
       if (poopLoaded) {
         const bob = Math.sin(stinkT * 2.4) * 0.007;
         poopHeap.position.y = 1.02 + bob;
@@ -673,10 +684,10 @@ export function createViewmodel(camera) {
       if (smearK >= 0) {
         const k = clamp(smearK, 0, 1);
         smear.visible = true;
-        // Во время рубящего спуска дуга разгорается, на проводке гаснет
-        smearMat.opacity = smearK >= 1 ? 0.62 : Math.sin(k * Math.PI) * 0.5;
-        smear.rotation.z = lerp(0.18, -0.05, k);
-        const s = 0.92 + 0.18 * k;
+        // Во время спуска дуга чуть разгорается, на проводке быстро гаснет и не заслоняет бой
+        smearMat.opacity = smearK >= 1 ? 0.16 : Math.sin(k * Math.PI) * 0.34;
+        smear.rotation.z = lerp(0.04, -0.02, k);
+        const s = 0.92 + 0.12 * k;
         smear.scale.set(s, s, 1);
       } else if (smear.visible) {
         smear.visible = false;

@@ -815,12 +815,13 @@ export function createAvatar(scene) {
     rest: avPose(0.5, 0.62, 0.1, 0.5, 0.8, 0.33, 0.15, 0.3, -0.94),
     // Груз на штыке: лопата стоит рядом на весу, штык вверх лицом к камере, песок не сыплется
     carry: avPose(0.41, 0.725, -0.38, 0.08, 0.95, -0.28, 0.2, 0.2, -0.95),
-    // Замах: лопата отведена вверх-вправо, как бита перед ударом, штык у верхнего края кадра
+    // Замах: лопата отведена вверх-вправо, как молот над плечом, штык у верхнего края кадра
     windup: avPose(0.725, 0.932, 0.124, 0.75, 0.55, 0.36, 0.3, 0.55, -0.78),
-    // Удар сверху вниз плашмя: штык летит по диагонали вниз-вправо, вбивая цель в песок
-    strike: avPose(0.06, 0.02, -0.70, 0.25, -0.8, -0.55, 0, -0.6, 0.8),
-    // Проводка: штык уходит ещё ниже по той же диагонали, до самой земли
-    follow: avPose(0.03, -0.17, -0.70, 0.4, -0.78, -0.48, 0, -0.6, 0.8),
+    // Удар плашмя сверху вниз: штык всей плоскостью падает справа от героя, чтобы его было
+    // видно со стороны и из-за спины, а не прятало корпусом
+    strike: avPose(0.38, 0.42, -0.25, 0.34, -0.86, -0.38, 0, -0.5, 0.86),
+    // Проводка: штык плашмя уходит ещё ниже и ближе к земле, вбивая цель в песок
+    follow: avPose(0.43, 0.38, -0.22, 0.34, -0.90, -0.26, 0, -0.55, 0.83),
     // Копание: замах штыком вверх и тычок в песок
     digUp: avPose(0.30, 0.295, -0.81, 0.0, 0.25, -0.97, 0, 0.97, 0.25),
     digDown: avPose(0.205, -0.06, -0.77, -0.12, -0.55, -0.83, 0, -0.83, 0.55),
@@ -884,8 +885,26 @@ export function createAvatar(scene) {
       legL.knee.rotation.x = kneeBase + 0.35 * Math.max(0, -stride) * moveK + 0.5 * crEff + kneeClimbL;
       legR.knee.rotation.x = kneeBase + 0.35 * Math.max(0, hipRSwing) * moveK + 0.5 * crEff + kneeClimbR;
 
-      // Корпус наклоняется вперёд на бегу, в приседе и на перелазе
-      upper.rotation.x = -(0.08 * moveK + 0.3 * crEff + 0.34 * ck);
+      // Корпус наклоняется вперёд на бегу, в приседе и на перелазе.
+      // На замахе герой откидывается чуть назад, на ударе плашмя подаётся вперёд всем телом.
+      let swingLean = 0;
+      if (!climbing && st.swingT >= 0) {
+        const t = st.swingT;
+        const tWind = SHOVEL.hitTime - 0.09;
+        const tHit = SHOVEL.hitTime;
+        const tFollow = tHit + 0.09;
+        if (t < tWind) {
+          swingLean = 0.10 * easeOut(t / tWind);
+        } else if (t < tHit) {
+          const k = (t - tWind) / (tHit - tWind);
+          swingLean = 0.10 - 0.40 * k * k;
+        } else if (t < tFollow) {
+          swingLean = -0.30 * (1 - 0.3 * ((t - tHit) / (tFollow - tHit)));
+        } else {
+          swingLean = -0.21 * (1 - easeInOut((t - tFollow) / (SHOVEL.duration - tFollow)));
+        }
+      }
+      upper.rotation.x = -(0.08 * moveK + 0.3 * crEff + 0.34 * ck) + swingLean;
       upper.rotation.z = Math.sin(phase) * 0.04 * moveK + 0.1 * ck;
       head.rotation.x = 0.06 * crEff - 0.04 * moveK - 0.16 * ck;
       head.rotation.y = Math.sin(time * 0.9) * 0.12;
