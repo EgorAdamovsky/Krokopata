@@ -132,7 +132,6 @@ export class Game {
     this.clipPending = false;
     // Выбранный вариант скачивания: интерфейс эфира и музыка ролика
     this.clipHud = true;
-    this.clipMusic = true;
     if (this.recorder) this.recorder.getUI = () => this.getClipOverlay();
 
     this.dom = {
@@ -238,7 +237,7 @@ export class Game {
       clipMeta: document.getElementById('clipMeta'),
       clipOpts: document.getElementById('clipOpts'),
       optHud: document.getElementById('optHud'),
-      optMusic: document.getElementById('optMusic'),
+      optClean: document.getElementById('optClean'),
       titleBest: document.getElementById('titleBest'),
       btnStart: document.getElementById('btnStart'),
       btnResume: document.getElementById('btnResume'),
@@ -797,11 +796,11 @@ export class Game {
     d.btnWatchGo?.addEventListener('click', () => this.openClip('gameover'));
     d.btnClipClose?.addEventListener('click', () => this.closeClip());
     d.optHud?.addEventListener('click', () => {
-      this.clipHud = !this.clipHud;
+      this.clipHud = true;
       this.renderClipScreen();
     });
-    d.optMusic?.addEventListener('click', () => {
-      this.clipMusic = !this.clipMusic;
+    d.optClean?.addEventListener('click', () => {
+      this.clipHud = false;
       this.renderClipScreen();
     });
     // QTE можно нажать и прямо по кольцу: кликом на компьютере или тапом на телефоне
@@ -1706,7 +1705,6 @@ export class Game {
     this.clipOpen = false;
     this.clipPending = false;
     this.clipHud = true;
-    this.clipMusic = true;
     this.chatLines = [];
     this.dom.clipOpts?.classList.add('hidden');
     const v = this.dom.clipVideo;
@@ -1812,7 +1810,7 @@ export class Game {
       btn.setAttribute('aria-pressed', on ? 'true' : 'false');
     };
     setChip(d.optHud, this.clipHud);
-    setChip(d.optMusic, this.clipMusic);
+    setChip(d.optClean, !this.clipHud);
     if (!clip || !clip.url) {
       if (v) {
         try {
@@ -1828,12 +1826,11 @@ export class Game {
       if (meta) meta.textContent = this.clipPending ? 'Собираем ролик для TikTok...' : 'Видео не записалось. Попробуй ещё дубль.';
       return;
     }
-    // Вариант записи: hudMusic, hud, cleanMusic или clean.
-    // Если нужного нет (например, браузер не дал звук), берём ближайший готовый.
+    // Вариант записи: hud (с интерфейсом эфира) или clean (чистый кадр).
+    // Если нужного нет, берём любой готовый.
     const variants = clip.variants || {};
-    const hudId = this.clipHud ? 'hud' : 'clean';
-    const key = `${hudId}${this.clipMusic ? 'Music' : ''}`;
-    const sel = variants[key] || variants[hudId] || variants.clean || clip;
+    const key = this.clipHud ? 'hud' : 'clean';
+    const sel = variants[key] || variants.hud || variants.clean || clip;
     const selUrl = sel.url || clip.url;
     if (v) {
       if (v.getAttribute('src') !== selUrl) {
@@ -1866,8 +1863,7 @@ export class Game {
     if (link) {
       const num = String(clipMeta.shift || this.shift).padStart(2, '0');
       const hudOn = sel.hud != null ? !!sel.hud : this.clipHud;
-      const musicOn = sel.music != null ? !!sel.music : this.clipMusic;
-      const tag = `${hudOn ? 'hud' : 'clean'}${musicOn ? '-music' : ''}`;
+      const tag = hudOn ? 'hud' : 'clean';
       link.setAttribute('href', selUrl);
       link.setAttribute('download', `krokopata-rolik-${num}-${tag}.${sel.ext || clip.ext || 'webm'}`);
       link.classList.remove('hidden');

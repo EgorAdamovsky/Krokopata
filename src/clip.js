@@ -1,9 +1,13 @@
 import { clamp, formatScore } from './config.js';
 
-// Запись ролика для TikTok: друг-оператор снимает игрока со стороны, кадр
-// обрезается под вертикаль 9:16, поверх дорисовывается интерфейс эфира,
-// а на выходе получается готовый видеофайл со звуком (простой бит).
-// Пишутся сразу четыре варианта: с интерфейсом и без, с музыкой и без неё.
+// Запись ролика для TikTok: друг-оператор снимает игрока со стороны,
+// кадр обрезается под вертикаль 9:16, поверх дорисовывается интерфейс эфира,
+// а на выходе получается готовый видеофайл со звуком игры.
+// Пишутся два варианта: с интерфейсом эфира и чистый кадр без него,
+// у обоих одна общая звуковая дорожка.
+const CAPTURE_FPS = 24;
+const CAPTURE_STEP = 1 / CAPTURE_FPS;
+
 const MIME_CANDIDATES = [
   'video/webm;codecs=vp9,opus',
   'video/webm;codecs=vp8,opus',
@@ -13,8 +17,8 @@ const MIME_CANDIDATES = [
   'video/mp4',
 ];
 
-// Порядок важен: первый готовый вариант становится главным (с HUD и музыкой)
-const VARIANT_IDS = ['hudMusic', 'hud', 'cleanMusic', 'clean'];
+// Порядок важен: первый готовый вариант становится главным (с интерфейсом)
+const VARIANT_IDS = ['hud', 'clean'];
 
 function pickMime() {
   if (typeof MediaRecorder === 'undefined') return '';
@@ -104,7 +108,7 @@ export class ClipRecorder {
     this.friend = friend;
     this.avatar = avatar;
     this.viewmodel = viewmodel;
-    // Общий звук игры: его шины (эффекты и эффекты с битом) идут в дорожки ролика
+    // Общий звук игры: его шины идут в звуковую дорожку ролика
     this.sound = sound;
 
     this.supported =
@@ -134,15 +138,15 @@ export class ClipRecorder {
     this.duration = 0;
     // Затемнение кадра 0..1: игра ставит его в конце записи, когда гибнет герой
     this.fade = 0;
-    // Активные рекордеры по вариантам: hudMusic, hud, cleanMusic, clean
+    // Активные рекордеры по вариантам: hud и clean
     this.recorders = null;
     this.streams = [];
     this.audio = null;
     this._urls = [];
     this._stopFinish = null;
     this._stopTimer = 0;
-    this._beatAt = 0;
-    this._beatIndex = 0;
+    // Накопитель времени для троттлинга кадров ролика
+    this._capAcc = 0;
 
     // Игра подменяет это, чтобы отдать цифры и чат для оверлея
     this.getUI = null;
@@ -169,12 +173,12 @@ export class ClipRecorder {
     let hudStream = null;
     let cleanStream = null;
     try {
-      hudStream = this.canvas.captureStream(30);
+      hudStream = this.canvas.captureStream(CAPTURE_FPS);
     } catch {
       hudStream = null;
     }
     try {
-      cleanStream = this.cleanCanvas.captureStream(30);
+      cleanStream = this.cleanCanvas.captureStream(CAPTURE_FPS);
     } catch {
       cleanStream = null;
     }
@@ -183,33 +187,28 @@ export class ClipRecorder {
     if (!cleanStream) cleanStream = hudStream;
     this.streams = [hudStream, cleanStream];
 
+    // Одна общая звуковая дорожка для обоих вариантов
     this._startAudio();
+    const audioT = this.audio && this.audio.track ? this.audio.track : null;
     const hudV = hudStream.getVideoTracks()[0] || null;
     const cleanV = cleanStream.getVideoTracks()[0] || null;
-    const aInfo = this.audio;
-    // Дорожка эффектов: звук игры целиком (удары, лопата, лягушки, крокодилы)
-    // Дорожка музыки: то же самое плюс бит ролика
-    const sfxT = aInfo && aInfo.trackSfx ? aInfo.trackSfx : aInfo && aInfo.trackMusic ? aInfo.trackMusic : null;
-    const musicT = aInfo && aInfo.trackMusic ? aInfo.trackMusic : sfxT;
 
+    // Два рекордера вместо четырёх: с интерфейсом эфира и чистый кадр
     const defs = [
-      ['hudMusic', hudV, musicT, true],
-      ['hud', hudV, sfxT, false],
-      ['cleanMusic', cleanV, musicT, true],
-      ['clean', cleanV, sfxT, false],
+      ['hud', hudV],
+      ['clean', cleanV],
     ];
     this.recorders = {};
     let started = 0;
-    for (const [id, v, a, isMusic] of defs) {
+    for (const [id, v] of defs) {
       if (!v) continue;
-      if (isMusic && !a) continue;
-      const tracks = a ? [v, a] : [v];
+      const tracks = audioT ? [v, audioT] : [v];
       let rec = null;
       let stream = null;
       try {
         stream = new MediaStream(tracks);
         const options = { mimeType: this.mime, videoBitsPerSecond: 2300000 };
-        if (a) options.audioBitsPerSecond = 128000;
+        if (audioT) options.audioBitsPerSecond = 128000;
         try {
           rec = new MediaRecorder(stream, options);
         } catch {
@@ -219,7 +218,7 @@ export class ClipRecorder {
         rec = null;
       }
       if (!rec) continue;
-      const entry = { id, rec, stream, chunks: [], done: false, started: false, hasAudio: !!a, hasMusic: isMusic && !!a };
+      const entry = { id, rec, stream, chunks: [], done: false, started: false, hasAudio: !!audioT };
       rec.ondataavailable = (e) => {
         if (e.data && e.data.size > 0) entry.chunks.push(e.data);
       };
@@ -229,7 +228,7 @@ export class ClipRecorder {
     }
     for (const entry of Object.values(this.recorders)) {
       try {
-        entry.rec.start(250);
+        entry.rec.start(500);
         entry.started = true;
         started += 1;
       } catch {
@@ -244,8 +243,7 @@ export class ClipRecorder {
     }
 
     this.recording = true;
-    this._beatAt = 0;
-    this._beatIndex = 0;
+    this._capAcc = CAPTURE_STEP; // первый кадр ролика пишем сразу
     return true;
   }
 
@@ -375,9 +373,8 @@ export class ClipRecorder {
         size: blob.size,
         w: this.w,
         h: this.h,
-        hud: id.startsWith('hud'),
+        hud: id === 'hud',
         audio: !!e.hasAudio,
-        music: !!e.hasMusic,
       };
       variants[id] = v;
       if (!main) main = v;
@@ -402,23 +399,11 @@ export class ClipRecorder {
     }
     this.streams = [];
     if (this.audio) {
-      if (this.audio.capture && this.sound && typeof this.sound.endCapture === 'function') {
+      if (this.sound && typeof this.sound.endCapture === 'function') {
         try {
           this.sound.endCapture();
         } catch {
           /* шины уже отключены */
-        }
-      }
-      try {
-        if (this.audio.master) this.audio.master.disconnect();
-      } catch {
-        /* уже отключён */
-      }
-      if (this.audio.ownCtx) {
-        try {
-          if (this.audio.ctx.state !== 'closed') this.audio.ctx.close();
-        } catch {
-          /* контекст уже закрыт */
         }
       }
       this.audio = null;
@@ -426,61 +411,28 @@ export class ClipRecorder {
   }
 
   // ============================================================
-  //  ЗВУК РОЛИКА: звук игры через общие шины и простой бит поверх
+  //  ЗВУК РОЛИКА: одна дорожка со звуком игры в оба варианта
   // ============================================================
 
   _startAudio() {
     this.audio = null;
     try {
       const sound = this.sound;
-      let ctx = null;
-      let capture = null;
-      let ownCtx = false;
-      let dest = null;
-      if (sound && sound.ctx) {
-        ctx = sound.ctx;
-        if (ctx.state === 'suspended') {
-          const p = ctx.resume();
-          if (p && p.catch) p.catch(() => {});
-        }
-        if (typeof sound.beginCapture === 'function') capture = sound.beginCapture();
+      if (!sound || typeof sound.beginCapture !== 'function') return;
+      const capture = sound.beginCapture();
+      const track = capture && capture.track ? capture.track : null;
+      if (!capture || !track) {
+        if (capture && typeof sound.endCapture === 'function') sound.endCapture();
+        return;
       }
-      let trackSfx = capture ? capture.trackSfx : null;
-      let trackMusic = capture ? capture.trackMusic : null;
-      if (!ctx || !capture || (!trackSfx && !trackMusic)) {
-        // Резерв: свой контекст только с битом, если общего звука ещё нет
-        const AC = window.AudioContext || window.webkitAudioContext;
-        if (!AC) return;
-        ctx = new AC();
-        ownCtx = true;
-        capture = null;
-        dest = ctx.createMediaStreamDestination();
-        const tracks = dest.stream.getAudioTracks();
-        if (!tracks.length) {
-          ctx.close();
-          return;
-        }
-        trackSfx = null;
-        trackMusic = tracks[0];
-      }
-      if (ctx.state === 'suspended') {
-        const p = ctx.resume();
+      // Если общий AudioContext ещё спит, будим его, чтобы звук попал в запись
+      if (sound.ctx && sound.ctx.state === 'suspended' && sound.ctx.resume) {
+        const p = sound.ctx.resume();
         if (p && p.catch) p.catch(() => {});
       }
-
-      const master = ctx.createGain();
-      master.gain.value = 0.5;
-      if (dest) master.connect(dest);
-      else if (capture) master.connect(capture.destMusic);
-
-      const len = Math.floor(ctx.sampleRate * 0.14);
-      const noise = ctx.createBuffer(1, len, ctx.sampleRate);
-      const data = noise.getChannelData(0);
-      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
-
-      this.audio = { ctx, ownCtx, capture, master, noise, trackSfx, trackMusic };
+      this.audio = { capture, track };
     } catch {
-      if (this.sound && this.sound.capture && typeof this.sound.endCapture === 'function') {
+      if (this.sound && typeof this.sound.endCapture === 'function') {
         try {
           this.sound.endCapture();
         } catch {
@@ -489,95 +441,6 @@ export class ClipRecorder {
       }
       this.audio = null;
     }
-  }
-
-  _scheduleBeat() {
-    const a = this.audio;
-    if (!a) return;
-    try {
-      const ctx = a.ctx;
-      const elapsed = (performance.now() - this.startedAt) / 1000;
-      const step = 60 / 124 / 2; // восьмые при 124 BPM
-      let guard = 0;
-      while (this._beatAt < elapsed + 0.28 && guard < 8) {
-        const when = ctx.currentTime + Math.max(0, this._beatAt - elapsed);
-        const i = this._beatIndex;
-        if (i % 4 === 0) this._kick(a, when);
-        if (i % 2 === 1) this._hat(a, when, 0.05);
-        else this._hat(a, when, 0.022);
-        if (i % 8 === 4) this._clap(a, when);
-        if (i % 4 === 0) this._bass(a, when, (i / 4) % 4 === 3 ? 73.42 : 55);
-        this._beatAt += step;
-        this._beatIndex += 1;
-        guard += 1;
-      }
-    } catch {
-      this.audio = null;
-    }
-  }
-
-  _kick(a, t) {
-    const ctx = a.ctx;
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(150, t);
-    osc.frequency.exponentialRampToValueAtTime(44, t + 0.12);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.55, t + 0.005);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
-    osc.connect(g).connect(a.master);
-    osc.start(t);
-    osc.stop(t + 0.18);
-  }
-
-  _hat(a, t, vol) {
-    const ctx = a.ctx;
-    const src = ctx.createBufferSource();
-    src.buffer = a.noise;
-    const hp = ctx.createBiquadFilter();
-    hp.type = 'highpass';
-    hp.frequency.value = 6500;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(vol, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.045);
-    src.connect(hp).connect(g).connect(a.master);
-    src.start(t);
-    src.stop(t + 0.06);
-  }
-
-  _clap(a, t) {
-    const ctx = a.ctx;
-    const src = ctx.createBufferSource();
-    src.buffer = a.noise;
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.value = 1700;
-    bp.Q.value = 0.9;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.2, t + 0.004);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
-    src.connect(bp).connect(g).connect(a.master);
-    src.start(t);
-    src.stop(t + 0.12);
-  }
-
-  _bass(a, t, freq) {
-    const ctx = a.ctx;
-    const osc = ctx.createOscillator();
-    const lp = ctx.createBiquadFilter();
-    const g = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(freq, t);
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(260, t);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.12, t + 0.02);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
-    osc.connect(lp).connect(g).connect(a.master);
-    osc.start(t);
-    osc.stop(t + 0.22);
   }
 
   // ============================================================
@@ -585,11 +448,21 @@ export class ClipRecorder {
   // ============================================================
 
   /** Отрисовать кадр с камеры друга в вертикальные канвасы ролика. Вызывать до основного рендера. */
-  capture(dt) {
+  capture(dt = CAPTURE_STEP) {
     if (!this.recording) return;
+    // Кадр ролика обновляем не каждый кадр игры, а 24 раза в секунду:
+    // второй рендер сцены заметно дешевле, а на видео разницы не видно
+    this._capAcc += dt;
+    if (this._capAcc < CAPTURE_STEP) return;
+    this._capAcc = Math.min(this._capAcc - CAPTURE_STEP, CAPTURE_STEP);
+
     const { renderer, scene, friend, avatar, viewmodel } = this;
     const gl = renderer.domElement;
-    if (!gl.width || !gl.height) return;
+    const sw = gl.width;
+    const sh = gl.height;
+    const w = this.w;
+    const h = this.h;
+    if (!sw || !sh) return;
 
     // Кадр со стороны: прячем лопату от первого лица и самого оператора, показываем игрока.
     // Видимость модели игрока возвращаем как была: в начале смены он виден и так.
@@ -601,50 +474,50 @@ export class ClipRecorder {
     avatar.group.visible = true;
     const shadowAuto = renderer.shadowMap.autoUpdate;
     renderer.shadowMap.autoUpdate = false;
-    // Кадр сначала рисуется в широкий канвас, а в ролик попадает его центральная
-    // вертикальная полоса. Камере нужен aspect канваса, иначе картинка сплющивается
-    // и кроп 9:16 вырезает только узкий кусок по центру.
-    const aspect = gl.width / gl.height;
-    if (Math.abs(friend.camera.aspect - aspect) > 0.0001) {
-      friend.camera.aspect = aspect;
-      friend.camera.updateProjectionMatrix();
+
+    // Кадр ролика рисуем не на весь экран, а в угол основного канваса размером
+    // с вертикальный кадр (или меньше, если экран меньше 9:16). Второй WebGL-контекст
+    // не нужен, а GPU тратит силы только на пиксели, которые попадут в видео.
+    // Камера смотрит с aspect 9:16, поэтому кадр заполняет канвас без кропа.
+    const pr = renderer.getPixelRatio() || 1;
+    const scale = Math.min(1, sw / w, sh / h);
+    const rw = Math.max(1, Math.floor(w * scale));
+    const rh = Math.max(1, Math.floor(h * scale));
+    const cam = friend.camera;
+    const aspect = w / h;
+    if (Math.abs(cam.aspect - aspect) > 0.0001) {
+      cam.aspect = aspect;
+      cam.updateProjectionMatrix();
     }
-    friend.camera.updateMatrixWorld(true);
-    renderer.render(scene, friend.camera);
+    cam.updateMatrixWorld(true);
+    const scissorWas = renderer.getScissorTest();
+    renderer.setScissorTest(true);
+    renderer.setViewport(0, 0, rw / pr, rh / pr);
+    renderer.setScissor(0, 0, rw / pr, rh / pr);
+    renderer.render(scene, cam);
+    renderer.setScissorTest(scissorWas);
+    renderer.setViewport(0, 0, sw / pr, sh / pr);
+
     renderer.shadowMap.autoUpdate = shadowAuto;
     avatar.group.visible = avWas;
     friend.group.visible = friendWas;
     viewmodel.root.visible = vmWas;
 
-    const w = this.w;
-    const h = this.h;
-    const sw = gl.width;
-    const sh = gl.height;
-    const target = w / h;
-    let cw = sw;
-    let ch = sh;
-    let sx = 0;
-    let sy = 0;
-    if (sw / sh > target) {
-      cw = sh * target;
-      sx = (sw - cw) / 2;
-    } else {
-      ch = sw / target;
-      sy = (sh - ch) / 2;
-    }
+    // В буфере WebGL кадр лежит в левом нижнем углу, то есть внизу картинки
+    const sy = sh - rh;
 
     // Чистый кадр без интерфейса: лицо штыка и персонажи как есть
     const cctx = this.cleanCtx;
     if (cctx) {
       try {
-        cctx.drawImage(gl, sx, sy, cw, ch, 0, 0, w, h);
+        cctx.drawImage(gl, 0, sy, rw, rh, 0, 0, w, h);
       } catch {
         /* кадр не готов */
       }
     }
     // Кадр с интерфейсом эфира
     const ctx = this.ctx;
-    ctx.drawImage(gl, sx, sy, cw, ch, 0, 0, w, h);
+    ctx.drawImage(gl, 0, sy, rw, rh, 0, 0, w, h);
     // Затемнение (конец записи при гибели): гаснет и чистый кадр, и кадр с эфиром,
     // а интерфейс эфира поверх остаётся, как будто стрим оборвался
     const fade = clamp(this.fade || 0, 0, 1);
@@ -666,9 +539,7 @@ export class ClipRecorder {
       ctx.restore();
     }
     this._drawOverlay(ctx, w, h);
-    this._scheduleBeat();
   }
-
   _drawOverlay(ctx, w, h) {
     const ui = this.getUI ? this.getUI() : null;
     const k = w / 540;

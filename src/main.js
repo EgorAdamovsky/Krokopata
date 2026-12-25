@@ -22,7 +22,10 @@ async function boot() {
 
   const canvas = document.getElementById('game');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+  // Потолок плотности пикселей 1.5 вместо 1.75: на телефонах картинка почти та же,
+  // а видеокарта рисует заметно меньше пикселей
+  const pixelRatioCap = () => Math.min(window.devicePixelRatio || 1, 1.5);
+  renderer.setPixelRatio(pixelRatioCap());
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -41,6 +44,11 @@ async function boot() {
   camera.add(viewLight);
 
   const world = buildWorld(scene, renderer);
+  // На телефонах и планшетах тени считаем в половинном разрешении: глазу почти не видно, а FPS выше
+  const coarse = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || (navigator.maxTouchPoints || 0) > 0;
+  if (coarse && world.sunLight && world.sunLight.shadow) {
+    world.sunLight.shadow.mapSize.set(1024, 1024);
+  }
   const fx = new FX(scene, camera, document.getElementById('popups'));
   const viewmodel = createViewmodel(camera);
   const sound = new AudioManager();
@@ -51,7 +59,7 @@ async function boot() {
   const game = new Game({ scene, camera, renderer, world, fx, viewmodel, sound, friend, avatar, recorder });
 
   window.addEventListener('resize', () => {
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    renderer.setPixelRatio(pixelRatioCap());
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
@@ -73,7 +81,7 @@ async function boot() {
         game.frame(dt, elapsed);
       }
       // Кадр ролика рисуется до основного вида, иначе в записи оказался бы вид от первого лица
-      recorder.capture(dt);
+      recorder.capture(dt * frames);
       renderer.render(scene, camera);
       return { elapsed: +elapsed.toFixed(2), mode: game.mode };
     },

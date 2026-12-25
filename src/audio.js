@@ -195,34 +195,28 @@ export class AudioManager {
   }
 
   /**
-   * Включить запись звука в ролик: два стерео-выхода, только эффекты и эффекты с битом.
-   * Возвращает объект с дорожками trackSfx и trackMusic.
+   * Включить запись звука в ролик: один стерео-выход со всем звуком игры
+   * (эффекты, петли и музыка). Возвращает объект с дорожкой track.
    */
   beginCapture() {
     const ctx = this._makeCtx();
     if (!ctx || !this.sfxBus || !this.loopBus) return null;
     if (this.capture) this.endCapture();
     try {
-      const destSfx = ctx.createMediaStreamDestination();
-      const destMusic = ctx.createMediaStreamDestination();
-      const gainSfx = ctx.createGain();
-      const gainMusic = ctx.createGain();
-      gainSfx.gain.value = 1;
-      gainMusic.gain.value = 1;
-      this.sfxBus.connect(gainSfx);
-      this.loopBus.connect(gainSfx);
-      gainSfx.connect(destSfx);
-      this.sfxBus.connect(gainMusic);
-      this.loopBus.connect(gainMusic);
-      gainMusic.connect(destMusic);
-      this.capture = {
-        destSfx,
-        destMusic,
-        gainSfx,
-        gainMusic,
-        trackSfx: destSfx.stream.getAudioTracks()[0] || null,
-        trackMusic: destMusic.stream.getAudioTracks()[0] || null,
-      };
+      const dest = ctx.createMediaStreamDestination();
+      const gain = ctx.createGain();
+      gain.gain.value = 1;
+      this.sfxBus.connect(gain);
+      this.loopBus.connect(gain);
+      gain.connect(dest);
+      const track = dest.stream.getAudioTracks()[0] || null;
+      if (!track) {
+        this.sfxBus.disconnect(gain);
+        this.loopBus.disconnect(gain);
+        gain.disconnect();
+        return null;
+      }
+      this.capture = { dest, gain, track };
       return this.capture;
     } catch {
       this.capture = null;
@@ -234,19 +228,17 @@ export class AudioManager {
     const c = this.capture;
     if (!c) return;
     this.capture = null;
-    for (const [bus, gain] of [[this.sfxBus, c.gainSfx], [this.loopBus, c.gainSfx], [this.sfxBus, c.gainMusic], [this.loopBus, c.gainMusic]]) {
+    for (const bus of [this.sfxBus, this.loopBus]) {
       try {
-        bus.disconnect(gain);
+        bus.disconnect(c.gain);
       } catch {
         /* уже отключено */
       }
     }
-    for (const gain of [c.gainSfx, c.gainMusic]) {
-      try {
-        gain.disconnect();
-      } catch {
-        /* уже отключено */
-      }
+    try {
+      c.gain.disconnect();
+    } catch {
+      /* уже отключено */
     }
   }
 
