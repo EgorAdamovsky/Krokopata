@@ -244,8 +244,17 @@ function makeSignTexture({ width = 1024, height = 320, bg = '#5c3a23', fg = '#ff
     ctx.fill();
   }
 
+  // Текст подгоняется под ширину щита, иначе длинная строка обрезается по краям канваса
+  const maxTextWidth = width - Math.max(70, height * 0.2);
   for (const line of lines) {
-    ctx.font = `${line.weight || 900} ${line.size}px ${line.family || '"Russo One", "Arial Black", sans-serif'}`;
+    const family = line.family || '"Russo One", "Arial Black", sans-serif';
+    const weight = line.weight || 900;
+    let size = line.size;
+    ctx.font = `${weight} ${size}px ${family}`;
+    while (size > 14 && ctx.measureText(line.text).width > maxTextWidth) {
+      size -= 2;
+      ctx.font = `${weight} ${size}px ${family}`;
+    }
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     if (line.shadow !== false) {
@@ -292,6 +301,667 @@ function createSign({ angle, radius, y, width, height, texture, postHeight = 5.6
     group.add(post);
   }
   return group;
+}
+
+// Угол между направлениями в пределах (-PI, PI], нужен для расчистки кустов у новых вывесок
+function angleDelta(a, b) {
+  return Math.atan2(Math.sin(a - b), Math.cos(a - b));
+}
+
+function angleNear(a, center, half) {
+  return Math.abs(angleDelta(a, center)) < half;
+}
+
+function finishTexture(c) {
+  const texture = new THREE.CanvasTexture(c);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  return texture;
+}
+
+function paintBoardFrame(ctx, width, height, bg, border, trim = 'rgba(255,228,178,0.22)') {
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+  for (let i = 0; i < 18; i++) {
+    const y = rand(0, height);
+    ctx.strokeStyle = `rgba(40, 22, 10, ${rand(0.04, 0.1)})`;
+    ctx.lineWidth = rand(1, 2.4);
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    for (let x = 0; x <= width; x += 56) ctx.lineTo(x, y + Math.sin(x * 0.013 + i * 1.7) * 3);
+    ctx.stroke();
+  }
+  const lw = Math.max(8, Math.round(height * 0.05));
+  ctx.strokeStyle = border;
+  ctx.lineWidth = lw;
+  ctx.strokeRect(lw / 2, lw / 2, width - lw, height - lw);
+  const inset = Math.max(16, height * 0.085);
+  ctx.strokeStyle = trim;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(inset, inset, width - inset * 2, height - inset * 2);
+  for (const [nx, ny] of [
+    [inset, inset],
+    [width - inset, inset],
+    [inset, height - inset],
+    [width - inset, height - inset],
+  ]) {
+    ctx.fillStyle = 'rgba(25, 12, 7, 0.55)';
+    ctx.beginPath();
+    ctx.arc(nx + 2, ny + 2, 7, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(206, 174, 130, 0.8)';
+    ctx.beginPath();
+    ctx.arc(nx, ny, 5, 0, TAU);
+    ctx.fill();
+  }
+}
+
+function drawFittedText(ctx, text, x, y, maxWidth, size, color, opts = {}) {
+  const weight = opts.weight || 900;
+  const family = opts.family || '"Russo One", "Arial Black", sans-serif';
+  let s = size;
+  ctx.font = `${weight} ${s}px ${family}`;
+  while (s > 12 && ctx.measureText(text).width > maxWidth) {
+    s -= 2;
+    ctx.font = `${weight} ${s}px ${family}`;
+  }
+  ctx.textAlign = opts.align || 'center';
+  ctx.textBaseline = 'middle';
+  if (opts.shadow !== false) {
+    ctx.fillStyle = 'rgba(20, 9, 5, 0.35)';
+    ctx.fillText(text, x + 2, y + 3);
+  }
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
+}
+
+// Силуэт крокодила в профиль для информационного щита
+function drawCrocSilhouette(ctx, x, y, s, color, eyeColor) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(s, s);
+  ctx.fillStyle = color;
+  // Хвост
+  ctx.beginPath();
+  ctx.moveTo(-38, -6);
+  ctx.quadraticCurveTo(-110, -18, -182, -2);
+  ctx.quadraticCurveTo(-112, 8, -42, 19);
+  ctx.closePath();
+  ctx.fill();
+  // Туловище
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 78, 30, 0, 0, TAU);
+  ctx.fill();
+  // Шея
+  ctx.beginPath();
+  ctx.ellipse(68, -8, 34, 22, -0.08, 0, TAU);
+  ctx.fill();
+  // Верхняя челюсть
+  ctx.beginPath();
+  ctx.moveTo(82, -26);
+  ctx.quadraticCurveTo(140, -23, 178, -8);
+  ctx.quadraticCurveTo(187, -2, 176, 4);
+  ctx.quadraticCurveTo(130, 8, 86, 10);
+  ctx.closePath();
+  ctx.fill();
+  // Приоткрытая нижняя челюсть
+  ctx.beginPath();
+  ctx.moveTo(92, 12);
+  ctx.quadraticCurveTo(134, 12, 158, 10);
+  ctx.lineTo(90, 24);
+  ctx.closePath();
+  ctx.fill();
+  // Лапы с пальцами
+  for (const [lx, lw] of [[-46, 20], [34, 22]]) {
+    roundedRect(ctx, lx - lw / 2, 18, lw, 28, 6);
+    ctx.fill();
+    roundedRect(ctx, lx - 17, 43, 34, 10, 4);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(lx - 13, 51);
+    ctx.lineTo(lx - 10, 59);
+    ctx.lineTo(lx - 5, 51);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(lx + 1, 51);
+    ctx.lineTo(lx + 4, 59);
+    ctx.lineTo(lx + 9, 51);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // Гребень на спине
+  for (let i = 0; i < 7; i++) {
+    const sx = -64 + i * 17;
+    const sy = -20 - Math.sin((i / 6) * Math.PI) * 7;
+    ctx.beginPath();
+    ctx.moveTo(sx - 6, sy + 8);
+    ctx.lineTo(sx, sy - 8);
+    ctx.lineTo(sx + 7, sy + 9);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // Глаз
+  ctx.fillStyle = eyeColor;
+  ctx.beginPath();
+  ctx.arc(98, -14, 3.8, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+}
+
+function makeArrowBoardTexture({ text, bg, fg, dir = 1 }) {
+  const W = 768;
+  const H = 136;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  for (let i = 0; i < 5; i++) {
+    ctx.fillStyle = i % 2 ? 'rgba(0, 0, 0, 0.06)' : 'rgba(255, 255, 255, 0.05)';
+    ctx.fillRect(0, (i * H) / 5, W, H / 5);
+  }
+  ctx.strokeStyle = 'rgba(30, 16, 10, 0.8)';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(5, 5, W - 10, H - 10);
+
+  // Наконечник стрелки рисуем сами, чтобы не зависеть от шрифтовых значков
+  const ax = dir < 0 ? 26 : W - 26;
+  ctx.fillStyle = fg;
+  ctx.beginPath();
+  ctx.moveTo(ax, H / 2);
+  ctx.lineTo(ax - dir * 76, 28);
+  ctx.lineTo(ax - dir * 76, 108);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(30, 16, 10, 0.55)';
+  ctx.lineWidth = 5;
+  ctx.stroke();
+
+  const region = W - 150;
+  const tx = dir < 0 ? 104 + region / 2 : 46 + region / 2;
+  drawFittedText(ctx, text, tx, H / 2 + 3, region - 26, 62, fg);
+
+  const bx = dir < 0 ? W - 36 : 36;
+  for (const by of [28, H - 28]) {
+    ctx.fillStyle = 'rgba(25, 12, 7, 0.55)';
+    ctx.beginPath();
+    ctx.arc(bx + 2, by + 2, 6, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(214, 184, 140, 0.85)';
+    ctx.beginPath();
+    ctx.arc(bx, by, 5, 0, TAU);
+    ctx.fill();
+  }
+  return finishTexture(c);
+}
+
+function makeFenceSignTexture({ title, sub, bg = '#f4e6c8', titleColor = '#a33122', borderColor = '#3b2417', bandColor = '#a33122' }) {
+  const W = 1024;
+  const H = 350;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d');
+  paintBoardFrame(ctx, W, H, bg, borderColor, 'rgba(255, 235, 200, 0.35)');
+  ctx.fillStyle = bandColor;
+  ctx.fillRect(36, 36, W - 72, 26);
+  ctx.fillRect(36, H - 62, W - 72, 26);
+  drawFittedText(ctx, title, W / 2, 142, W - 150, 92, titleColor);
+  drawFittedText(ctx, sub, W / 2, 246, W - 160, 42, '#3d2818', {
+    family: '"Rubik", sans-serif',
+    weight: 800,
+    shadow: false,
+  });
+  return finishTexture(c);
+}
+
+function makeInfoBoardTexture() {
+  const W = 920;
+  const H = 700;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d');
+  const bg = '#f0debc';
+  paintBoardFrame(ctx, W, H, bg, '#4b2d1b', 'rgba(255, 240, 205, 0.45)');
+
+  // Шапка щита
+  ctx.fillStyle = '#2f6a50';
+  ctx.fillRect(38, 38, W - 76, 104);
+  ctx.strokeStyle = '#f2b544';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(38, 38, W - 76, 104);
+  drawFittedText(ctx, 'ПАМЯТКА ПОСЕТИТЕЛЮ', W / 2, 92, W - 140, 58, '#ffe9bf');
+
+  // Светлое поле с силуэтом
+  ctx.fillStyle = '#e2cda3';
+  roundedRect(ctx, 64, 162, W - 128, 250, 22);
+  ctx.fill();
+  ctx.strokeStyle = '#b79a6f';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  drawCrocSilhouette(ctx, W / 2 + 6, 282, 1.62, '#3f2a1b', '#e2cda3');
+  // Пунктирная линия «воды» под крокодилом
+  ctx.strokeStyle = 'rgba(47, 106, 80, 0.55)';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  for (let x = 120; x <= W - 120; x += 12) {
+    const y = 388 + Math.sin(x * 0.06) * 4;
+    if (x === 120) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+
+  drawFittedText(ctx, 'ЭТО КРОКОДИЛ.', W / 2, 458, W - 140, 54, '#8a321d');
+  drawFittedText(ctx, 'ОН БЫСТРЕЕ, ЧЕМ КАЖЕТСЯ.', W / 2, 520, W - 150, 40, '#3d2818', { shadow: false });
+  drawFittedText(ctx, 'НЕ КОРМИТЬ. НЕ ГЛАДИТЬ. НЕ ДОГОНЯТЬ.', W / 2, 578, W - 130, 36, '#3d2818', { shadow: false });
+  drawFittedText(ctx, 'ПРИ ВСТРЕЧЕ УЛЫБАЙТЕСЬ. ОН ЭТО ЛЮБИТ.', W / 2, 634, W - 150, 29, '#7c5336', {
+    family: '"Rubik", sans-serif',
+    weight: 800,
+    shadow: false,
+  });
+  return finishTexture(c);
+}
+
+function makeArchTexture() {
+  const W = 1536;
+  const H = 384;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d');
+  paintBoardFrame(ctx, W, H, '#1f5642', '#e8b04a', 'rgba(255, 220, 140, 0.55)');
+
+  drawFittedText(ctx, 'ЗООПАРК', W / 2, 92, W - 300, 86, '#ffe9bf');
+  drawFittedText(ctx, '«ЗУБАСТИК»', W / 2, 216, W - 380, 152, '#ffd166');
+  drawFittedText(ctx, 'ВОЛЬЕР С КРОКОДИЛАМИ · ОСТОРОЖНО, ОНИ МИЛЫЕ', W / 2, 332, W - 220, 34, '#fff0d2', {
+    family: '"Rubik", sans-serif',
+    weight: 800,
+    shadow: false,
+  });
+
+  // Маленькие лапы-отпечатки по бокам от названия, с запасом от кавычек
+  ctx.fillStyle = 'rgba(255, 209, 102, 0.75)';
+  for (const side of [-1, 1]) {
+    const px = W / 2 + side * 652;
+    for (const [dx, dy, r] of [[0, 22, 16], [-23, -6, 10], [23, -6, 10], [-10, -25, 9], [10, -25, 9]]) {
+      ctx.beginPath();
+      ctx.arc(px + dx, 208 + dy, r, 0, TAU);
+      ctx.fill();
+    }
+  }
+  return finishTexture(c);
+}
+
+function makeTicketSignTexture() {
+  const W = 960;
+  const H = 270;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d');
+  paintBoardFrame(ctx, W, H, '#a83628', '#2c170d', 'rgba(255, 220, 150, 0.5)');
+  drawFittedText(ctx, 'КАССА', W / 2, 104, W - 220, 122, '#ffd166');
+  drawFittedText(ctx, 'БИЛЕТЫ · СУВЕНИРЫ · НАКЛЕЙКИ', W / 2, 204, W - 150, 40, '#fff0d2', {
+    family: '"Rubik", sans-serif',
+    weight: 800,
+    shadow: false,
+  });
+  return finishTexture(c);
+}
+
+function createSignpost(angle, radius) {
+  const group = new THREE.Group();
+  const p = polar(angle, radius);
+  group.position.set(p.x, 0, p.z);
+  group.rotation.y = angle + Math.PI;
+
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x4f2f1b, roughness: 0.92, flatShading: true });
+  const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 4.25, 0.22), woodMat);
+  post.position.y = 2.125;
+  post.castShadow = true;
+  group.add(post);
+  const cap = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.36, 4), woodMat);
+  cap.position.y = 4.43;
+  cap.rotation.y = Math.PI / 4;
+  cap.castShadow = true;
+  group.add(cap);
+
+  const boards = [
+    { text: 'БАССЕЙН', dir: -1, y: 3.75, bg: '#2f6f73', fg: '#fff0cf' },
+    { text: 'КАССА', dir: 1, y: 3.2, bg: '#d9a03a', fg: '#3a2412' },
+    { text: 'ВЫХОД', dir: 1, y: 2.65, bg: '#b54c38', fg: '#fff0cf' },
+  ];
+  const bw = 2.6;
+  const bh = 0.5;
+  for (const b of boards) {
+    const tex = makeArrowBoardTexture({ text: b.text, bg: b.bg, fg: b.fg, dir: b.dir });
+    const board = new THREE.Group();
+    board.position.set(b.dir * (bw / 2 - 0.08), b.y, 0.03);
+    board.rotation.z = b.dir * 0.025;
+    const box = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, 0.06), woodMat);
+    box.castShadow = true;
+    board.add(box);
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(bw - 0.04, bh - 0.04), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8 }));
+    face.position.z = 0.034;
+    board.add(face);
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(bw - 0.04, bh - 0.04), face.material);
+    back.position.z = -0.034;
+    back.rotation.y = Math.PI;
+    board.add(back);
+    group.add(board);
+  }
+  return group;
+}
+
+function createFenceSign({ angle, y = 1.98, width = 2.7, height = 0.92, texture }) {
+  const group = new THREE.Group();
+  // Плакат висит на кронштейнах перед жердями, чтобы столбы и жерди не резали текст
+  const p = polar(angle, FENCE_R - 0.38);
+  group.position.set(p.x, y, p.z);
+  group.rotation.y = angle + Math.PI;
+
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x3d2314, roughness: 0.9, flatShading: true });
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(width + 0.16, height + 0.16, 0.1), frameMat);
+  frame.castShadow = true;
+  group.add(frame);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(width, height), new THREE.MeshStandardMaterial({ map: texture, roughness: 0.8 }));
+  face.position.z = 0.056;
+  group.add(face);
+  // Кронштейны уходят за забор к жердям
+  const armGeo = new THREE.BoxGeometry(0.12, 0.12, 0.34);
+  for (const sx of [-1, 1]) {
+    for (const sy of [-1, 1]) {
+      const arm = new THREE.Mesh(armGeo, frameMat);
+      arm.position.set(sx * (width / 2 - 0.45), sy * (height / 2 - 0.14), -0.2);
+      group.add(arm);
+    }
+  }
+  return group;
+}
+
+function createTicketBooth() {
+  const g = new THREE.Group();
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0x7d4b2c, roughness: 0.92, flatShading: true });
+  const wallDark = new THREE.MeshStandardMaterial({ color: 0x5a3320, roughness: 0.94, flatShading: true });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0xa83628, roughness: 0.86, flatShading: true });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x3b2316, roughness: 0.9, flatShading: true });
+  const doorMat = new THREE.MeshStandardMaterial({ color: 0x2f6f73, roughness: 0.8, flatShading: true });
+  const glowMat = new THREE.MeshStandardMaterial({ color: 0xffd991, emissive: 0xffa63e, emissiveIntensity: 1.05, roughness: 0.5, flatShading: true });
+  const creamMat = new THREE.MeshStandardMaterial({ color: 0xf4e6c8, roughness: 0.85, flatShading: true });
+  const redMat = new THREE.MeshStandardMaterial({ color: 0xb9483b, roughness: 0.85, flatShading: true });
+
+  // Основание и будка
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.22, 2.5), trimMat);
+  plinth.position.y = 0.11;
+  g.add(plinth);
+  const walls = new THREE.Mesh(new THREE.BoxGeometry(3.0, 2.5, 2.2), wallMat);
+  walls.position.y = 1.47;
+  walls.castShadow = true;
+  walls.receiveShadow = true;
+  g.add(walls);
+  for (let i = 0; i < 3; i++) {
+    const plank = new THREE.Mesh(new THREE.BoxGeometry(3.03, 0.08, 0.07), wallDark);
+    plank.position.set(0, 0.62 + i * 0.6, 1.11);
+    g.add(plank);
+  }
+
+  // Крыша
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(3.55, 0.16, 2.75), roofMat);
+  roof.position.y = 2.8;
+  roof.castShadow = true;
+  g.add(roof);
+  const parapet = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.14, 0.12), trimMat);
+  parapet.position.set(0, 2.92, 1.3);
+  g.add(parapet);
+
+  // Дверь слева
+  const door = new THREE.Mesh(new THREE.BoxGeometry(0.72, 1.85, 0.07), doorMat);
+  door.position.set(-0.95, 1.17, 1.13);
+  g.add(door);
+  const doorWindow = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.05), glowMat);
+  doorWindow.position.set(-0.95, 1.72, 1.18);
+  g.add(doorWindow);
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 5), new THREE.MeshStandardMaterial({ color: 0xffd166, roughness: 0.35, metalness: 0.5 }));
+  knob.position.set(-0.7, 1.08, 1.2);
+  g.add(knob);
+
+  // Окно кассы
+  const windowPane = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.85, 0.06), glowMat);
+  windowPane.position.set(0.52, 1.62, 1.13);
+  g.add(windowPane);
+  for (const [w, h, x, y] of [
+    [1.55, 0.1, 0.52, 2.1],
+    [1.55, 0.1, 0.52, 1.14],
+    [0.1, 1.1, -0.26, 1.62],
+    [0.1, 1.1, 1.3, 1.62],
+  ]) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.09), trimMat);
+    bar.position.set(x, y, 1.14);
+    g.add(bar);
+  }
+  const counter = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.1, 0.36), creamMat);
+  counter.position.set(0.52, 1.08, 1.32);
+  counter.castShadow = true;
+  g.add(counter);
+  // Колокольчик и стопка билетов на стойке
+  const bell = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.12, 8), new THREE.MeshStandardMaterial({ color: 0xffd166, roughness: 0.3, metalness: 0.6 }));
+  bell.position.set(0.08, 1.19, 1.34);
+  g.add(bell);
+  const tickets = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.05, 0.18), creamMat);
+  tickets.position.set(0.95, 1.15, 1.34);
+  tickets.rotation.y = 0.3;
+  g.add(tickets);
+
+  // Полосатый навес из чередующихся панелей
+  const panelCount = 7;
+  const panelW = 3.04 / panelCount;
+  for (let i = 0; i < panelCount; i++) {
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(panelW, 0.05, 0.95), i % 2 ? redMat : creamMat);
+    panel.position.set(-1.52 + panelW * (i + 0.5), 2.24, 1.52);
+    panel.rotation.x = 0.4;
+    panel.castShadow = true;
+    g.add(panel);
+  }
+
+  // Вывеска на крыше
+  const signTex = makeTicketSignTexture();
+  const signFrame = new THREE.Mesh(new THREE.BoxGeometry(2.75, 0.8, 0.1), trimMat);
+  signFrame.position.set(0, 3.3, 1.08);
+  signFrame.castShadow = true;
+  g.add(signFrame);
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.62, 0.7), new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.8 }));
+  sign.position.set(0, 3.3, 1.135);
+  g.add(sign);
+  // Опоры вывески
+  for (const sx of [-1.05, 1.05]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.5, 0.1), trimMat);
+    leg.position.set(sx, 2.98, 1.13);
+    g.add(leg);
+  }
+
+  const light = new THREE.PointLight(0xffb45c, 8, 9, 2);
+  light.position.set(0.4, 1.9, 2.0);
+  g.add(light);
+  g.userData.glowMats = [glowMat];
+  g.userData.light = light;
+  return g;
+}
+
+function createArch() {
+  const g = new THREE.Group();
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x9a7b5c, roughness: 0.93, flatShading: true });
+  const stoneDark = new THREE.MeshStandardMaterial({ color: 0x745c47, roughness: 0.95, flatShading: true });
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x3d2416, roughness: 0.9, flatShading: true });
+  const brassMat = new THREE.MeshStandardMaterial({ color: 0xd9a441, roughness: 0.4, metalness: 0.55, flatShading: true });
+  const lampMat = new THREE.MeshStandardMaterial({ color: 0xffe0a0, emissive: 0xffa63e, emissiveIntensity: 1.1, roughness: 0.4, flatShading: true });
+
+  const pillarX = 3.25;
+  for (const side of [-1, 1]) {
+    const x = side * pillarX;
+    const base = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.5, 1.15), stoneDark);
+    base.position.set(x, 0.25, 0);
+    base.castShadow = true;
+    base.receiveShadow = true;
+    g.add(base);
+    const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.84, 3.75, 0.84), stoneMat);
+    shaft.position.set(x, 2.37, 0);
+    shaft.castShadow = true;
+    g.add(shaft);
+    for (const yy of [0.95, 2.4, 3.85]) {
+      const band = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.14, 0.94), stoneDark);
+      band.position.set(x, yy, 0);
+      g.add(band);
+    }
+    const capital = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.3, 1.12), stoneDark);
+    capital.position.set(x, 4.38, 0);
+    capital.castShadow = true;
+    g.add(capital);
+
+    // Фонарь на столбе
+    const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.2, 0.22, 6), brassMat);
+    lampBase.position.set(x, 4.65, 0);
+    g.add(lampBase);
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 6), lampMat);
+    lamp.position.set(x, 4.95, 0);
+    g.add(lamp);
+    const lampCap = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.26, 6), brassMat);
+    lampCap.position.set(x, 5.3, 0);
+    g.add(lampCap);
+  }
+
+  // Перекладины и щит
+  const beamTop = new THREE.Mesh(new THREE.BoxGeometry(7.4, 0.28, 0.5), woodMat);
+  beamTop.position.set(0, 5.72, 0);
+  beamTop.castShadow = true;
+  g.add(beamTop);
+
+  const plaqueFrame = new THREE.Mesh(new THREE.BoxGeometry(5.9, 1.52, 0.22), woodMat);
+  plaqueFrame.position.set(0, 4.95, 0);
+  plaqueFrame.castShadow = true;
+  g.add(plaqueFrame);
+  const archTex = makeArchTexture();
+  const faceMat = new THREE.MeshStandardMaterial({ map: archTex, roughness: 0.78 });
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(5.66, 1.34), faceMat);
+  face.position.set(0, 4.95, 0.118);
+  g.add(face);
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(5.66, 1.34), faceMat);
+  back.position.set(0, 4.95, -0.118);
+  back.rotation.y = Math.PI;
+  g.add(back);
+
+  const light = new THREE.PointLight(0xffb45c, 12, 13, 2);
+  light.position.set(0, 4.7, 1.1);
+  g.add(light);
+  g.userData.glowMats = [lampMat];
+  g.userData.light = light;
+  return g;
+}
+
+function createFlowerBed(x, z, count = 7) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x9a8878, roughness: 0.95, flatShading: true });
+  const soilMat = new THREE.MeshStandardMaterial({ color: 0x4f3524, roughness: 1, flatShading: true });
+  const border = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.085, 5, 12), stoneMat);
+  border.rotation.x = Math.PI / 2;
+  border.position.y = 0.01;
+  g.add(border);
+  const soil = new THREE.Mesh(new THREE.CircleGeometry(0.7, 12), soilMat);
+  soil.rotation.x = -Math.PI / 2;
+  soil.position.y = -0.02;
+  g.add(soil);
+
+  const stemGeo = new THREE.CylinderGeometry(0.018, 0.026, 1, 5);
+  const stemMat = new THREE.MeshStandardMaterial({ color: 0x3f7a44, roughness: 0.9, flatShading: true });
+  const leafGeo = new THREE.SphereGeometry(1, 5, 4);
+  const leafMat = new THREE.MeshStandardMaterial({ color: 0x4a8a4c, roughness: 0.9, flatShading: true });
+  const headGeo = new THREE.SphereGeometry(0.12, 6, 4);
+  const coreGeo = new THREE.SphereGeometry(0.05, 5, 4);
+  const coreMat = new THREE.MeshStandardMaterial({ color: 0xffd166, roughness: 0.7, flatShading: true });
+  const colors = [0xff6b5e, 0xffb347, 0xff8fb3, 0xf4e6c8, 0xb78cff, 0xff7a45];
+  const mats = colors.map((col) => new THREE.MeshStandardMaterial({ color: col, roughness: 0.8, flatShading: true }));
+  for (let i = 0; i < count; i++) {
+    const a = (i / count) * TAU + rand(-0.35, 0.35);
+    const r = i === 0 ? 0 : rand(0.24, 0.52);
+    const fx = Math.sin(a) * r;
+    const fz = Math.cos(a) * r;
+    const h = rand(0.34, 0.62);
+    const stem = new THREE.Mesh(stemGeo, stemMat);
+    stem.scale.y = h;
+    stem.position.set(fx, h / 2 - 0.02, fz);
+    stem.rotation.z = rand(-0.12, 0.12);
+    g.add(stem);
+    const leaf = new THREE.Mesh(leafGeo, leafMat);
+    leaf.scale.set(0.11, 0.025, 0.055);
+    leaf.position.set(fx + 0.08, h * 0.45, fz);
+    leaf.rotation.z = -0.5;
+    g.add(leaf);
+    const head = new THREE.Mesh(headGeo, mats[i % mats.length]);
+    head.scale.set(1, 0.55, 1);
+    head.position.set(fx + stem.rotation.z * -h * 0.5, h + 0.02, fz);
+    g.add(head);
+    const core = new THREE.Mesh(coreGeo, coreMat);
+    core.position.set(head.position.x, h + 0.085, fz);
+    g.add(core);
+  }
+  return g;
+}
+
+function createBunting(scene, { fromPost, toPost, postCount = 46, colors }) {
+  const step = TAU / postCount;
+  const dir = toPost > fromPost ? 1 : -1;
+  const spans = Math.abs(toPost - fromPost);
+  const topY = 2.66;
+  const sag = 0.16;
+  const R = FENCE_R - 0.02;
+  const ropeMat = new THREE.MeshStandardMaterial({ color: 0xd6c199, roughness: 1 });
+  const ropeGeo = new THREE.CylinderGeometry(0.018, 0.018, 1, 4);
+  const flagGeo = new THREE.BufferGeometry();
+  flagGeo.setAttribute('position', new THREE.Float32BufferAttribute([-0.14, 0, 0, 0.14, 0, 0, 0, -0.38, 0], 3));
+  flagGeo.setIndex([0, 1, 2]);
+  flagGeo.computeVertexNormals();
+  const flagMats = colors.map((col) => new THREE.MeshStandardMaterial({ color: col, roughness: 0.85, side: THREE.DoubleSide, flatShading: true }));
+  const up = new THREE.Vector3(0, 1, 0);
+  let flagIndex = 0;
+
+  const ropePoint = (a, t) => {
+    const p = polar(a, R);
+    return new THREE.Vector3(p.x, topY - sag * Math.sin(Math.PI * t), p.z);
+  };
+
+  for (let s = 0; s < spans; s++) {
+    const a0 = (fromPost + dir * s) * step;
+    const a1 = (fromPost + dir * (s + 1)) * step;
+    // Веревка провисает между соседними столбами
+    const segs = 4;
+    let prev = ropePoint(a0, 0);
+    for (let k = 1; k <= segs; k++) {
+      const t = k / segs;
+      const next = ropePoint(a0 + (a1 - a0) * t, t);
+      const v = next.clone().sub(prev);
+      const rope = new THREE.Mesh(ropeGeo, ropeMat);
+      rope.position.copy(prev).addScaledVector(v, 0.5);
+      rope.scale.y = v.length();
+      rope.quaternion.setFromUnitVectors(up, v.clone().normalize());
+      scene.add(rope);
+      prev = next;
+    }
+    // Два флажка на пролет
+    for (const t of [0.33, 0.67]) {
+      const a = a0 + (a1 - a0) * t;
+      const pt = ropePoint(a, t);
+      const flag = new THREE.Mesh(flagGeo, flagMats[flagIndex % flagMats.length]);
+      flagIndex++;
+      flag.position.copy(pt);
+      flag.rotation.y = a;
+      flag.rotation.z = rand(-0.08, 0.08);
+      scene.add(flag);
+    }
+  }
+  return flagIndex;
 }
 
 function createFrondGeometry(length) {
@@ -1054,7 +1724,9 @@ export function buildWorld(scene, renderer) {
       { text: 'ПЛАНОВОЕ КУПАНИЕ · ЕЖЕДНЕВНО · ПРИ ЛЮБОЙ ПОГОДЕ', size: 40, y: 222, color: '#ffeccf' },
     ],
   });
-  scene.add(createSign({ angle: Math.PI, radius: 22.0, y: 3.45, width: 9.0, height: 1.76, texture: backSignTex, postHeight: 5.6 }));
+  // Все щиты стоят вплотную к забору с внутренней стороны, чтобы столбы и жерди не резали надписи
+  const SIGN_R = FENCE_R - 0.45;
+  scene.add(createSign({ angle: Math.PI, radius: SIGN_R, y: 3.45, width: 9.0, height: 1.76, texture: backSignTex, postHeight: 5.6 }));
 
   const rulesTex = makeSignTexture({
     width: 760,
@@ -1071,7 +1743,7 @@ export function buildWorld(scene, renderer) {
       { text: '(ПУНКТ 4, ШУТКА. НАВЕРНОЕ.)', size: 27, y: 440, color: '#7c5336', shadow: false, family: '"Rubik", sans-serif', weight: 800 },
     ],
   });
-  scene.add(createSign({ angle: 1.12, radius: 21.9, y: 3.15, width: 4.1, height: 3.02, texture: rulesTex, postHeight: 5.2 }));
+  scene.add(createSign({ angle: 1.12, radius: SIGN_R, y: 3.15, width: 4.1, height: 3.02, texture: rulesTex, postHeight: 5.2 }));
 
   const cautionTex = makeSignTexture({
     width: 960,
@@ -1084,7 +1756,78 @@ export function buildWorld(scene, renderer) {
       { text: 'ЗАДУМАЛИСЬ · НЕ ПОВОРАЧИВАЙСЯ К НИМ СПИНОЙ', size: 35, y: 220, color: '#ffeccf' },
     ],
   });
-  scene.add(createSign({ angle: 3.95, radius: 21.9, y: 3.05, width: 4.9, height: 1.63, texture: cautionTex, postHeight: 5.2 }));
+  scene.add(createSign({ angle: 3.86, radius: SIGN_R, y: 3.05, width: 4.9, height: 1.63, texture: cautionTex, postHeight: 5.2 }));
+
+  // Входная арка, касса, указатель, памятка и плакаты на заборе (п.1)
+  const arch = createArch();
+  const archP = polar(0, 21.75);
+  arch.position.set(archP.x, 0, archP.z);
+  arch.rotation.y = Math.PI;
+  scene.add(arch);
+
+  const kiosk = createTicketBooth();
+  const kioskAngle = -0.48;
+  const kioskP = polar(kioskAngle, 24.7);
+  kiosk.position.set(kioskP.x, 0, kioskP.z);
+  kiosk.rotation.y = kioskAngle + Math.PI;
+  scene.add(kiosk);
+
+  const signpost = createSignpost(0.78, 22.4);
+  scene.add(signpost);
+
+  // Памятка стоит вплотную к забору с внутренней стороны: столбы и жерди остаются позади щита
+  const infoSign = createSign({
+    angle: -0.72,
+    radius: SIGN_R,
+    y: 3.1,
+    width: 3.6,
+    height: 2.74,
+    texture: makeInfoBoardTexture(),
+    postHeight: 4.6,
+  });
+  scene.add(infoSign);
+
+  const feedSign = createFenceSign({
+    angle: 0.36,
+    y: 1.98,
+    texture: makeFenceSignTexture({
+      title: 'НЕ КОРМИТЬ!',
+      sub: 'КРОКОДИЛЫ И ТАК ЗЛЫЕ. ПРОВЕРЕНО.',
+      bandColor: '#a33122',
+    }),
+  });
+  scene.add(feedSign);
+  const swimSign = createFenceSign({
+    angle: -0.3,
+    y: 1.98,
+    texture: makeFenceSignTexture({
+      title: 'НЕ КУПАТЬСЯ!',
+      sub: 'ЗДЕСЬ КУПАЮТСЯ ТОЛЬКО КРОКОДИЛЫ.',
+      bandColor: '#2f6f73',
+    }),
+  });
+  scene.add(swimSign);
+
+  const flowerBeds = [];
+  for (const fa of [0.245, -0.245]) {
+    const fp = polar(fa, 22.45);
+    const bed = createFlowerBed(fp.x, fp.z, 7);
+    scene.add(bed);
+    flowerBeds.push(bed);
+  }
+
+  // Гирлянды флажков на свободных пролетах забора, подальше от табличек
+  const buntingColors = [0xff6b5e, 0xffd166, 0x2f8f8a, 0xf4e6c8, 0xb78cff, 0xff9a4a];
+  let buntingFlags = 0;
+  buntingFlags += createBunting(scene, { fromPost: 19, toPost: 21, colors: buntingColors });
+  buntingFlags += createBunting(scene, { fromPost: 31, toPost: 33, colors: buntingColors });
+  buntingFlags += createBunting(scene, { fromPost: 38, toPost: 40, colors: buntingColors });
+  buntingFlags += createBunting(scene, { fromPost: 5, toPost: 3, colors: buntingColors });
+
+  world.zooGlow = [...arch.userData.glowMats, ...kiosk.userData.glowMats];
+  world.zooLights = [arch.userData.light, kiosk.userData.light];
+  for (const l of world.zooLights) l.userData.dayIntensity = l.intensity;
+  world.zoo = { arch, kiosk, signpost, infoSign, feedSign, swimSign, flowerBeds, buntingFlags };
 
   // Будка инвентаря
   const shack = createShack();
@@ -1129,6 +1872,8 @@ export function buildWorld(scene, renderer) {
   ];
   for (let i = 0; i < 34; i++) {
     const a = (i / 34) * TAU + rand(-0.08, 0.08);
+    // Не сажаем кусты перед аркой, кассой и указателем
+    if (angleNear(a, 0, 0.28) || angleNear(a, -0.48, 0.16) || angleNear(a, 0.78, 0.09)) continue;
     const R = rand(23.2, 26.2);
     const p = polar(a, R);
     const s = rand(0.65, 1.5);
@@ -1141,6 +1886,7 @@ export function buildWorld(scene, renderer) {
   // Второй, более высокий ярус кустов, закрывает пустую полосу за забором
   for (let i = 0; i < 28; i++) {
     const a = (i / 28) * TAU + rand(-0.1, 0.1);
+    if (angleNear(a, 0, 0.3) || angleNear(a, -0.48, 0.18)) continue;
     const R = rand(27.5, 33.5);
     const p = polar(a, R);
     const s = rand(1.4, 2.7);
@@ -1156,6 +1902,7 @@ export function buildWorld(scene, renderer) {
   for (let i = 0; i < 22; i++) {
     const a = (i / 22) * TAU + rand(-0.1, 0.1);
     if (a > 2.25 && a < 2.65) continue; // не загораживаем будку
+    if (angleNear(a, 0, 0.24) || angleNear(a, -0.48, 0.17)) continue; // и вход с кассой
     const R = rand(26.5, 45);
     const p = polar(a, R);
     const tree = createRoundTree({
@@ -1594,6 +2341,12 @@ export function buildWorld(scene, renderer) {
     if (world.shackGlow) {
       for (const mat of world.shackGlow) mat.emissiveIntensity = on ? 2.6 : 1.05;
       world.shackLight.intensity = on ? 16 : 9;
+    }
+    if (world.zooGlow) {
+      for (const mat of world.zooGlow) mat.emissiveIntensity = on ? 2.6 : 1.1;
+    }
+    if (world.zooLights) {
+      for (const l of world.zooLights) l.intensity = on ? l.userData.dayIntensity * 1.7 : l.userData.dayIntensity;
     }
     renderer.toneMappingExposure = on ? 1.04 : 1.12;
   };
