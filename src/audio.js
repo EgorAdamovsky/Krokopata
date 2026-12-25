@@ -439,6 +439,128 @@ export class AudioManager {
     noise.stop(now + 0.5);
   }
 
+  /** Короткий шумовой всплеск с фильтром: основа шагов, песка и скрежета. */
+  _noiseBurst(ctx, out, opts = {}) {
+    const { dur = 0.1, freq = 900, q = 0.8, type = 'bandpass', vol = 0.3, sweepTo = 0, attack = 0.008, delay = 0, curve = 1 } = opts;
+    const now = ctx.currentTime + delay;
+    const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i += 1) {
+      const k = i / len;
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - k, curve);
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = type;
+    filter.frequency.setValueAtTime(Math.max(30, freq), now);
+    if (sweepTo > 0) filter.frequency.exponentialRampToValueAtTime(Math.max(30, sweepTo), now + dur);
+    filter.Q.value = q;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), now + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    src.connect(filter).connect(g).connect(out);
+    src.start(now);
+    src.stop(now + dur + 0.02);
+  }
+
+  /** Короткий тон с падением высоты: низ для шагов, удара и перелаза. */
+  _toneSweep(ctx, out, opts = {}) {
+    const { from = 110, to = 50, dur = 0.1, vol = 0.25, type = 'sine', delay = 0 } = opts;
+    const now = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(Math.max(20, from), now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, to), now + dur);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), now + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(g).connect(out);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+  }
+
+  _synthStart(opts = {}) {
+    if (this.muted || !this.unlocked) return null;
+    const ctx = this._makeCtx();
+    const out = this.sfxBus || (ctx && ctx.destination);
+    if (!ctx || !out) return null;
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    const vol = Math.max(0, Math.min(1, opts.vol ?? 1));
+    if (vol <= 0) return null;
+    return { ctx, out, vol };
+  }
+
+  /** Шаг по песку: шуршащий всплеск и мягкий низ, в приседе глуше и тише. */
+  synthStep(opts = {}) {
+    const s = this._synthStart(opts);
+    if (!s) return;
+    const { ctx, out, vol } = s;
+    const soft = !!opts.soft;
+    const rate = opts.rate ?? 1;
+    this._noiseBurst(ctx, out, {
+      dur: soft ? 0.075 : 0.11,
+      freq: (soft ? 560 : 820) * rate,
+      sweepTo: (soft ? 250 : 360) * rate,
+      q: 0.7,
+      vol: vol * (soft ? 0.32 : 0.5),
+      attack: 0.006,
+    });
+    this._toneSweep(ctx, out, {
+      from: (soft ? 72 : 108) * rate,
+      to: (soft ? 46 : 52) * rate,
+      dur: soft ? 0.07 : 0.1,
+      vol: vol * (soft ? 0.22 : 0.4),
+    });
+  }
+
+  /** Черпание песка лопатой: шорох втыка, глухой подхват и второй шорох на подъёме. */
+  synthDig(opts = {}) {
+    const s = this._synthStart(opts);
+    if (!s) return;
+    const { ctx, out, vol } = s;
+    const rate = opts.rate ?? 1;
+    this._noiseBurst(ctx, out, { dur: 0.22, freq: 1600 * rate, sweepTo: 420 * rate, q: 0.9, vol: vol * 0.55, attack: 0.012 });
+    this._toneSweep(ctx, out, { from: 135 * rate, to: 58 * rate, dur: 0.13, vol: vol * 0.4 });
+    this._noiseBurst(ctx, out, { dur: 0.16, freq: 520 * rate, sweepTo: 1300 * rate, q: 0.8, vol: vol * 0.4, attack: 0.02, delay: 0.13 });
+  }
+
+  /** Кучка говна на лопате: чавкающий шлепок с пузырящимся тоном. */
+  synthSquelch(opts = {}) {
+    const s = this._synthStart(opts);
+    if (!s) return;
+    const { ctx, out, vol } = s;
+    const rate = opts.rate ?? 1;
+    this._noiseBurst(ctx, out, { dur: 0.2, freq: 420 * rate, sweepTo: 110 * rate, q: 1.6, type: 'lowpass', vol: vol * 0.6, attack: 0.012 });
+    this._noiseBurst(ctx, out, { dur: 0.12, freq: 260 * rate, sweepTo: 140 * rate, q: 5, vol: vol * 0.5, attack: 0.01, delay: 0.07 });
+    this._toneSweep(ctx, out, { from: 190 * rate, to: 62 * rate, dur: 0.22, vol: vol * 0.42, type: 'triangle' });
+  }
+
+  /** Перелаз через забор: скрежет по железу и глухой удар, с приземлением тяжелее. */
+  synthClimb(opts = {}) {
+    const s = this._synthStart(opts);
+    if (!s) return;
+    const { ctx, out, vol } = s;
+    const land = !!opts.land;
+    this._noiseBurst(ctx, out, {
+      dur: land ? 0.2 : 0.17,
+      freq: (land ? 950 : 1900) * (opts.rate ?? 1),
+      sweepTo: land ? 260 : 650,
+      q: land ? 0.8 : 2.2,
+      vol: vol * (land ? 0.5 : 0.42),
+      attack: 0.008,
+    });
+    this._toneSweep(ctx, out, {
+      from: land ? 120 : 170,
+      to: land ? 44 : 78,
+      dur: land ? 0.18 : 0.13,
+      vol: vol * (land ? 0.6 : 0.38),
+    });
+  }
+
   _applyLoopVolumes() {
     for (const loop of Object.values(this.loops)) {
       if (!loop.gain) continue;

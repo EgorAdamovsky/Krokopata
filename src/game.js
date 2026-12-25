@@ -63,6 +63,7 @@ const DEATH_LINES = TEXTS.death.operatorLines;
 const TT_VIEWERS = TEXTS.viewerNames;
 const TT_USER_COLORS = TEXTS.viewerColors;
 const TT_AUTO_CHAT = TEXTS.autoChat;
+const OPERATOR = TEXTS.operator;
 const icoText = (s) => String(s ?? '').replace(/⛏️?/g, SHOVEL_ICO);
 const escapeHtml = (s) =>
   String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -320,6 +321,11 @@ export class Game {
     if (this.app) this.app.classList.toggle('is-mobile', this.mobile);
     this.lockAcquiredAt = 0;
     this._hudCache = {};
+    // Друг-оператор: пауза между репликами и память последних фраз по типу события
+    this._opLast = -1e9;
+    this._opKindAt = {};
+    this._opPick = {};
+    this._opVoice = null;
     this.tt = {
       likes: 0,
       comments: 0,
@@ -363,6 +369,7 @@ export class Game {
       bobPhase: 0,
       speedFactor: 0,
       stepAcc: 0,
+      footAcc: 0,
       crouch: 0,
       dead: false,
     };
@@ -724,6 +731,7 @@ export class Game {
 
   toggleMute() {
     const muted = this.sound.toggleMute();
+    if (muted) this.operatorShutUp();
     this.dom.muteBtn.textContent = muted ? '🔇' : '🔊';
     this.dom.muteBtn.setAttribute('aria-label', muted ? TEXTS.a11y.muteOn : TEXTS.a11y.muteOff);
     this.dom.muteBtn.classList.toggle('is-muted', muted);
@@ -1236,6 +1244,7 @@ export class Game {
       this.beginCutscene(opts.cutscene, n);
       return;
     }
+    this.operatorSay(this.night ? 'night' : 'start');
     this.lockPointer();
   }
 
@@ -1276,6 +1285,7 @@ export class Game {
 
   pause() {
     if (this.mode !== 'playing') return;
+    this.operatorShutUp();
     this.mode = 'paused';
     this.attackHeld = false;
     clearKeys(this.keys);
@@ -1306,6 +1316,7 @@ export class Game {
 
   toMenu() {
     if (this.trailer) this.trailer.stop();
+    this.operatorShutUp();
     this.mode = 'title';
     this.cutscene = null;
     this.dom.screenCutscene.classList.add('hidden');
@@ -1366,6 +1377,7 @@ export class Game {
 
   finishShift() {
     if (this.mode !== 'playing') return;
+    this.operatorSay('win');
     this.mode = 'result';
     this.attackHeld = false;
     clearKeys(this.keys);
@@ -1436,6 +1448,7 @@ export class Game {
 
   startDeath() {
     if (this.mode !== 'playing') return;
+    this.operatorShutUp();
     this.mode = 'dying';
     this.player.dead = true;
     this.player.hp = 0;
@@ -1805,7 +1818,7 @@ export class Game {
     const d = this.dom;
     this.mode = 'climb';
     this.cutscene = null;
-    this.climb = { t: 0, lift: 0, climb: -1 };
+    this.climb = { t: 0, lift: 0, climb: -1, footAcc: 0, climbSnd: 0, landed: false };
     this.attackHeld = false;
     clearKeys(this.keys);
     this.exitPointerLock();
@@ -1857,6 +1870,7 @@ export class Game {
       this.avatar.group.visible = true;
     }
     this.sound.setDuck(0.75);
+    this.operatorSay('climb');
     this.updateClimb(0, 0);
   }
 
@@ -1894,6 +1908,16 @@ export class Game {
       z = lerp(CLIMB.wallZ, CLIMB.landZ, easeInOut(u));
       lift = CLIMB.lift * Math.sin(Math.PI * u);
       climb = u;
+      // Скрежет на подтягивании и тяжёлый удар при спрыге внутрь вольера
+      if (!c.climbSnd && u >= 0.12) {
+        c.climbSnd = 1;
+        this.sound.synthClimb({ vol: 0.8 });
+      }
+      if (!c.landed && u >= 0.88) {
+        c.landed = true;
+        this.sound.synthClimb({ vol: 0.9, land: true });
+        this.sound.synthStep({ vol: 0.75, rate: 0.9 });
+      }
       p.speedFactor = lerp(p.speedFactor, 0, 1 - Math.exp(-stepDt * 16));
     } else {
       // Бег по вольеру до старта смены: по диагонали от пролёта в заборе к центру
@@ -1913,6 +1937,11 @@ export class Game {
     p.pitch = -0.07;
     p.crouch = 0;
     p.bobPhase += moved * 2.15;
+    c.footAcc += moved;
+    if (c.footAcc > 0.95) {
+      c.footAcc = 0;
+      this.sound.synthStep({ vol: 0.55, rate: rand(0.92, 1.08) });
+    }
     c.lift = lift;
     c.climb = climb;
 
@@ -2002,6 +2031,7 @@ export class Game {
     if (this.friend && Math.hypot(this.friend.x - p.x, this.friend.z - p.z) > 5) {
       this.friend.snapTo(p.x, p.z, p.yaw);
     }
+    this.operatorSay(this.night ? 'night' : 'start');
     this.lockPointer();
   }
 
@@ -2162,6 +2192,8 @@ export class Game {
     const dpos = new THREE.Vector3(p.x - Math.sin(p.yaw) * 1.15, 0.1, p.z - Math.cos(p.yaw) * 1.15);
     this.fx.digBurst(dpos);
     this.sound.play('sandThrow', { vol: 0.62, rate: 0.62, minGap: 0 });
+    this.sound.synthDig({ vol: 0.85, rate: rand(0.94, 1.06) });
+    this.operatorSay('loaded');
     this.popup(this.frontPopupPos(1.9), TEXTS.popups.sandLoaded, 'dig', this.mobile ? TEXTS.popups.sandLoadedSubMobile : TEXTS.popups.sandLoadedSubPc);
     this.fovPunch += 1.5;
     this.trauma = Math.min(1, this.trauma + 0.06);
@@ -2243,6 +2275,7 @@ export class Game {
     p.poopPuff = 0;
     this.viewmodel.startDig(0.26);
     this.sound.play('swing', { vol: 0.36, rate: 0.92, minGap: 0 });
+    this.sound.synthSquelch({ vol: 0.55, rate: 1.12 });
     return this.finishPoopScoop(pile);
   }
 
@@ -2258,6 +2291,8 @@ export class Game {
     this.fx.stinkPuff(pos, 6);
     this.fx.ring(pos, 0xd9a25c, 0.95, 0.22);
     this.sound.play('sandThrow', { vol: 0.55, rate: 0.72, minGap: 0 });
+    this.sound.synthSquelch({ vol: 0.85, rate: rand(0.92, 1.04) });
+    this.operatorSay('poop');
     const pts = POOP.scoopScore;
     this.score += pts;
     this.stats.poops += 1;
@@ -2465,6 +2500,8 @@ export class Game {
     this.hitStop = Math.max(this.hitStop, heavy ? 0.115 : 0.085);
     this.punchScore();
     this.pushChat(result.chased ? pt.chaseToast : stink ? pt.poopBonkToast : isCrit ? pt.critToast : pt.bonkToast, heavy);
+    if (mult >= 4) this.operatorSay('combo');
+    else this.operatorSay(sneak ? 'sneak' : stink ? 'poop' : isCrit || result.chased ? 'crit' : 'bonk');
 
     if (sneak) {
       this.sound.play('grunt', { vol: 0.5, rate: rand(0.8, 0.9), minGap: 0 });
@@ -2625,6 +2662,8 @@ export class Game {
     this.trauma = Math.min(1, this.trauma + (isPoop ? 0.42 : 0.3));
     this.fovPunch += isPoop ? 4.4 : 3.2;
     this.pushChat(isPoop ? TEXTS.popups.poopFaceToast : TEXTS.popups.sandFaceToast, true);
+    if (mult >= 4) this.operatorSay('combo');
+    else this.operatorSay(isPoop ? 'poop' : 'sand');
     this.hitStop = Math.max(this.hitStop, isPoop ? 0.09 : 0.06);
     if (this.night) this.emitNoise(c.x, c.z, NIGHT.noiseDive * 0.75, c);
     else this.alertNearby(c, 8, 0.3);
@@ -2658,6 +2697,7 @@ export class Game {
       this.hitStop = Math.max(this.hitStop, 0.055);
       this.sound.play('sandHit', { vol: 0.9, rate: 0.78, minGap: 0 });
       this.pushChat(res.fled ? pt.stinkToast : pt.poopFaceToast2, true);
+      this.operatorSay(mult >= 4 ? 'combo' : 'poop');
       if (res.fled) {
         if (!this.night) this.alertNearby(c, 7, 0.28);
       } else if (this.night) {
@@ -2908,6 +2948,7 @@ export class Game {
     this.hitStop = Math.max(this.hitStop, 0.13);
     this.counterT = 0.5;
     this.pushChat(TEXTS.qte.counterToast, true);
+    this.operatorSay('counter');
 
     if (this.night) {
       this.emitNoise(croc.x, croc.z, NIGHT.noiseBonk, croc);
@@ -2965,7 +3006,11 @@ export class Game {
     p.bobPhase += 1.2;
     this.clampPlayer();
 
-    if (p.hp <= 0) this.startDeath();
+    if (p.hp <= 0) {
+      this.startDeath();
+      return;
+    }
+    this.operatorSay(p.hp <= 2 ? 'lowHp' : 'hurt');
   }
 
   // ============================================================
@@ -3052,6 +3097,12 @@ export class Game {
         p.stepAcc = 0;
         this.fx.sandPuff(new THREE.Vector3(p.x + rand(-0.15, 0.15), 0.06, p.z + rand(-0.15, 0.15)), sneaking ? 1 : 2);
         if (this.night && !sneaking) this.emitNoise(p.x, p.z, NIGHT.noiseStep);
+      }
+      // Шаги звучат по своей дистанции: бег чаще, тихий шаг реже и глуше
+      p.footAcc += moved;
+      if (p.footAcc > (sneaking ? 0.78 : 1.12)) {
+        p.footAcc = 0;
+        this.sound.synthStep({ vol: sneaking ? 0.42 : 0.62, soft: sneaking, rate: rand(0.92, 1.1) });
       }
     }
     const curSpeed = dt > 0 ? moved / dt : 0;
@@ -3419,6 +3470,59 @@ export class Game {
     }
   }
 
+  /** Реплика друга-оператора: строка в чат (и в оверлей ролика) плюс озвучка браузером. */
+  operatorSay(kind, opts = {}) {
+    const lines = OPERATOR.lines[kind];
+    if (!lines || !lines.length) return false;
+    if (this.mode === 'title' || this.mode === 'trailer' || this.mode === 'paused' || this.mode === 'cutscene') return false;
+    const now = performance.now();
+    const cd = (OPERATOR.cooldown || 3) * 1000;
+    if (!opts.force && now - this._opLast < cd) return false;
+    if (!opts.force && now - (this._opKindAt[kind] ?? -1e9) < cd * 2.2) return false;
+    let idx = Math.floor(Math.random() * lines.length);
+    if (lines.length > 1 && this._opPick[kind] === idx) idx = (idx + 1) % lines.length;
+    this._opPick[kind] = idx;
+    const line = lines[idx];
+    this._opLast = now;
+    this._opKindAt[kind] = now;
+    this.pushChat(line, false, TEXTS.tiktok.operatorName);
+    this._operatorSpeak(line);
+    return true;
+  }
+
+  _operatorSpeak(text) {
+    if (!text || this.sound.muted) return;
+    try {
+      const synth = window.speechSynthesis;
+      const Utter = window.SpeechSynthesisUtterance;
+      if (!synth || !Utter) return;
+      synth.cancel();
+      const u = new Utter(text);
+      u.lang = 'ru-RU';
+      u.rate = OPERATOR.rate;
+      u.pitch = OPERATOR.pitch;
+      u.volume = 1;
+      const voices = synth.getVoices ? synth.getVoices() : [];
+      const ru =
+        voices.find((v) => /^ru/i.test(v.lang) && /google|yandex|milena|alena|dmitr|pavel/i.test(v.name)) ||
+        voices.find((v) => /^ru/i.test(v.lang));
+      if (ru) u.voice = ru;
+      this._opVoice = u;
+      synth.speak(u);
+    } catch {
+      /* голос не повод ронять игру */
+    }
+  }
+
+  operatorShutUp() {
+    try {
+      if (window.speechSynthesis && this._opVoice) window.speechSynthesis.cancel();
+    } catch {
+      /* ignore */
+    }
+    this._opVoice = null;
+  }
+
   pushChat(text, big = false, overrideNick = null) {
     const nick = overrideNick || (big ? 'krokopata_live' : pick(TT_VIEWERS));
     const color = overrideNick ? '#00f2ea' : big ? '#ffe066' : pick(TT_USER_COLORS);
@@ -3738,6 +3842,7 @@ export class Game {
     this._hudCache = {};
     this.updateHUD(true);
     // Запись ролика уже идёт с самого начала смены, здесь её не перезапускаем
+    this.operatorSay(this.night ? 'night' : 'start');
     this.lockPointer();
   }
 
