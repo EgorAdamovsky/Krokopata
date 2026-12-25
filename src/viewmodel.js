@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { clamp, lerp, easeInOut, easeOutCubic, SHOVEL, SAND } from './config.js';
 
 // Лопата держится справа, штык — на уровне лица, черенок уходит вниз к перчатке
-const SHOVEL_POS = new THREE.Vector3(0.52, -0.56, -1.06);
-const SHOVEL_ROT = new THREE.Euler(0.16, -0.34, -0.46, 'XYZ');
+const SHOVEL_POS = new THREE.Vector3(0.18, -0.38, -0.82);
+const SHOVEL_ROT = new THREE.Euler(0.32, -0.12, -0.08, 'XYZ');
 const SHOVEL_SCALE = 0.64;
 const SAND_DUR = 0.44;
 
@@ -432,30 +432,30 @@ export function createViewmodel(camera) {
         if (t < 0.11) {
           const k = easeInOut(t / 0.11);
           // Замах: поднимаем лопату вверх-назад
-          rz += -0.35 * k;
-          rx += -0.75 * k;
-          ry += 0.18 * k;
-          px += 0.08 * k;
-          py += 0.32 * k;
-          pz += 0.08 * k;
+          rz += -0.25 * k;
+          rx += -1.0 * k;
+          ry += 0.12 * k;
+          px += 0.05 * k;
+          py += 0.45 * k;
+          pz += 0.1 * k;
         } else if (t < 0.255) {
           const k = easeInOut((t - 0.11) / 0.145);
           // Удар: резко вниз-вперёд
-          rz += lerp(-0.35, 0.45, k);
-          rx += lerp(-0.75, 1.15, k);
-          ry += lerp(0.18, -0.12, k);
-          px += lerp(0.08, -0.35, k);
-          py += lerp(0.32, -0.55, k);
-          pz += lerp(0.08, -0.25, k);
+          rz += lerp(-0.25, 0.35, k);
+          rx += lerp(-1.0, 1.4, k);
+          ry += lerp(0.12, -0.08, k);
+          px += lerp(0.05, -0.25, k);
+          py += lerp(0.45, -0.7, k);
+          pz += lerp(0.1, -0.2, k);
           smearK = clamp((t - 0.11) / 0.145, 0, 1);
         } else {
           const k = easeInOut(clamp((t - 0.255) / (SHOVEL.duration - 0.255), 0, 1));
-          rz += lerp(0.45, -0.08, k);
-          rx += lerp(1.15, 0, k);
-          ry += lerp(-0.12, 0, k);
-          px += lerp(-0.35, 0.03, k);
-          py += lerp(-0.55, 0.02, k);
-          pz += lerp(-0.25, 0, k);
+          rz += lerp(0.35, -0.08, k);
+          rx += lerp(1.4, 0, k);
+          ry += lerp(-0.08, 0, k);
+          px += lerp(-0.25, 0.03, k);
+          py += lerp(-0.7, 0.02, k);
+          pz += lerp(-0.2, 0, k);
           if (k > 0.55) {
             const back = Math.sin(((k - 0.55) / 0.45) * Math.PI);
             rz += -0.035 * back;
