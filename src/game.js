@@ -2249,7 +2249,6 @@ export class Game {
     const p = this.player;
     if (this.swingT >= 0) return false;
     if (p.sandLoaded || this.pooped || p.sandCooldown > 0) return false;
-    if (Math.hypot(p.vx, p.vz) > 1.2) return false;
     if (this.getAimedPoop()) return this.startPoopScoop();
     if (!this.getAimedCroc('shovel') && p.pitch < SAND.digPitch) return this.startSandDig();
     return false;
