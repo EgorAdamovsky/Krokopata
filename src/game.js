@@ -729,6 +729,42 @@ export class Game {
     }
   }
 
+  /** Телефон: игра уже развёрнута на весь экран? */
+  isFullscreen() {
+    return !!(document.fullscreenElement || document.webkitFullscreenElement);
+  }
+
+  /**
+   * Телефон: развернуть игру на весь экран по первому же касанию.
+   * Браузер разрешает requestFullscreen только из жеста пользователя, поэтому метод
+   * зовётся из обработчиков touchend и click. Если браузер фуллскрин не умеет
+   * (например, Safari на iPhone), тихо остаёмся в окне: вёрстка уже подстроена под него.
+   */
+  enterFullscreen() {
+    if (!this.mobile || this.isFullscreen()) return;
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!req) return;
+    try {
+      const res = req.call(el);
+      if (res && typeof res.catch === 'function') res.catch(() => {});
+    } catch {
+      /* играем в окне */
+    }
+  }
+
+  /** В полном экране просим альбомную ориентацию, чтобы телефон не пришлось крутить вручную. */
+  lockLandscape() {
+    try {
+      const so = window.screen && window.screen.orientation;
+      if (!so || typeof so.lock !== 'function') return;
+      const res = so.lock('landscape');
+      if (res && typeof res.catch === 'function') res.catch(() => {});
+    } catch {
+      /* систему не переспорить, оверлей «поверни телефон» подскажет */
+    }
+  }
+
   toggleMute() {
     const muted = this.sound.toggleMute();
     if (muted) this.operatorShutUp();
@@ -804,10 +840,25 @@ export class Game {
     this.updateOrientation();
     window.addEventListener('resize', () => this.updateOrientation());
     window.addEventListener('orientationchange', () => this.updateOrientation());
+    window.visualViewport?.addEventListener('resize', () => this.updateOrientation());
     if (window.matchMedia) {
       const mq = window.matchMedia('(orientation: portrait)');
       if (mq.addEventListener) mq.addEventListener('change', () => this.updateOrientation());
       else if (mq.addListener) mq.addListener(() => this.updateOrientation());
+    }
+    // Телефон: первое же касание разворачивает игру на весь экран (п.14).
+    // Слушаем и touchend (кнопки с preventDefault на touchstart не дают click), и click.
+    if (this.mobile) {
+      const goFull = () => this.enterFullscreen();
+      document.addEventListener('touchend', goFull, { capture: true, passive: true });
+      document.addEventListener('click', goFull, true);
+      const onFullscreen = () => {
+        this.updateOrientation();
+        if (this.isFullscreen()) this.lockLandscape();
+        window.dispatchEvent(new Event('resize'));
+      };
+      document.addEventListener('fullscreenchange', onFullscreen);
+      document.addEventListener('webkitfullscreenchange', onFullscreen);
     }
     d.muteBtn.addEventListener('click', () => {
       this.sound.unlock();

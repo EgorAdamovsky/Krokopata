@@ -60,12 +60,23 @@ async function boot() {
   const recorder = new ClipRecorder({ renderer, scene, camera, friend, avatar, viewmodel, sound });
   const game = new Game({ scene, camera, renderer, world, fx, viewmodel, sound, friend, avatar, recorder });
 
-  window.addEventListener('resize', () => {
+  // Размер берём у самой сцены (#app прибит к видимому окну через 100dvh),
+  // чтобы на телефоне кадр не уезжал под адресную строку и не обрезался
+  const appEl = document.getElementById('app');
+  const applyResize = () => {
+    const w = Math.max(1, (appEl && appEl.clientWidth) || window.innerWidth);
+    const h = Math.max(1, (appEl && appEl.clientHeight) || window.innerHeight);
     renderer.setPixelRatio(pixelRatioCap());
-    renderer.setSize(window.innerWidth, window.innerHeight, false);
-    camera.aspect = window.innerWidth / window.innerHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
     camera.updateProjectionMatrix();
-  });
+  };
+  window.addEventListener('resize', applyResize);
+  window.addEventListener('orientationchange', applyResize);
+  window.visualViewport?.addEventListener('resize', applyResize);
+  document.addEventListener('fullscreenchange', applyResize);
+  document.addEventListener('webkitfullscreenchange', applyResize);
+  applyResize();
 
   let last = performance.now();
   let elapsed = 0;

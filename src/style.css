@@ -40,6 +40,7 @@ body {
   width: 100%;
   height: 100%;
   overflow: hidden;
+  overscroll-behavior: none;
   background: #1a0f0a;
   color: var(--cream);
   font-family: var(--body);
@@ -55,11 +56,18 @@ button {
   cursor: pointer;
 }
 
+/* Сцена прибита к видимому окну: 100dvh следует за адресной строкой телефона,
+   а 100vh остаётся запасным вариантом для старых браузеров */
 #app {
-  position: relative;
-  width: 100vw;
+  position: fixed;
+  inset: 0;
+  width: 100%;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -2495,7 +2503,7 @@ button {
 #app.is-mobile .tutorial { display: none !important; }
 
 #app.is-mobile .objective {
-  top: 8px;
+  top: calc(8px + env(safe-area-inset-top, 0px));
   bottom: auto;
   left: 50%;
   min-width: 104px;
@@ -2518,7 +2526,7 @@ button {
 #app.is-mobile .hud-bottom-left {
   left: calc(8px + env(safe-area-inset-left, 0px));
   bottom: auto;
-  top: 92px;
+  top: calc(92px + env(safe-area-inset-top, 0px));
   width: 134px;
   gap: 5px;
 }
@@ -2526,7 +2534,7 @@ button {
 #app.is-mobile .hud-bottom-right {
   right: calc(8px + env(safe-area-inset-right, 0px));
   bottom: auto;
-  top: 72px;
+  top: calc(72px + env(safe-area-inset-top, 0px));
   width: 134px;
   gap: 5px;
 }
@@ -2566,9 +2574,9 @@ button {
 }
 
 #app.is-mobile .stealth-hud {
-  top: 64px;
+  top: calc(64px + env(safe-area-inset-top, 0px));
   right: auto;
-  left: 150px;
+  left: calc(150px + env(safe-area-inset-left, 0px));
   font-size: 9px;
   padding: 4px 8px 3px;
 }
@@ -2611,11 +2619,11 @@ button {
 
 /* Альбомная ориентация телефона: всё ещё компактнее */
 @media (max-height: 520px) {
-  #app.is-mobile .hud-bottom-left { top: 64px; width: 124px; }
-  #app.is-mobile .hud-bottom-right { top: 64px; right: auto; left: calc(140px + env(safe-area-inset-left, 0px)); width: 124px; }
+  #app.is-mobile .hud-bottom-left { top: calc(64px + env(safe-area-inset-top, 0px)); width: 124px; }
+  #app.is-mobile .hud-bottom-right { top: calc(64px + env(safe-area-inset-top, 0px)); right: auto; left: calc(140px + env(safe-area-inset-left, 0px)); width: 124px; }
   /* Справа от цели: пауза и звук занимают 98px, счётчики ужаты, чтобы не наезжать на цель */
   #app.is-mobile .tt-actions {
-    top: 8px;
+    top: calc(8px + env(safe-area-inset-top, 0px));
     right: calc(104px + env(safe-area-inset-right, 0px));
     transform: none;
     flex-direction: row;
@@ -2654,10 +2662,19 @@ button {
   #app.is-mobile .tutorial { display: none !important; }
 }
 
-/* Совсем узкий альбом (до 660px): прячем счётчик «поделиться», чтобы верхняя строка не наезжала на цель */
-@media (max-height: 520px) and (max-width: 660px) {
-  #app.is-mobile .tt-actions { gap: 3px; }
+/* Узкий альбом (до 740px): прячем счётчик «поделиться» и ужимаем иконки, чтобы верхняя строка не наезжала на цель */
+@media (max-height: 520px) and (max-width: 740px) {
+  #app.is-mobile .tt-actions {
+    gap: 2px;
+    right: calc(102px + env(safe-area-inset-right, 0px));
+  }
+  #app.is-mobile .tt-act { width: 26px; }
+  #app.is-mobile .tt-act__icon { font-size: 17px; }
+  #app.is-mobile .tt-act__count { font-size: 8px; }
+  #app.is-mobile .tt-disc { width: 26px; height: 26px; font-size: 12px; }
   #app.is-mobile .tt-act--share { display: none; }
+  #app.is-mobile .objective { min-width: 96px; padding: 4px 8px 5px; }
+  #app.is-mobile .objective__label { font-size: 7px; letter-spacing: 0.08em; }
 }
 
 /* ============ TikTok-стиль экранов, QTE и стелс ============ */
@@ -3617,7 +3634,7 @@ a.title-kicker:hover {
 #app.is-mobile .stat-panel--sand.is-digging .stat-panel__value { font-size: 9px; letter-spacing: 0; }
 
 #app.is-mobile .stealth-hud {
-  top: 70px;
+  top: calc(70px + env(safe-area-inset-top, 0px));
   left: 50%;
   right: auto;
   transform: translateX(-50%);
@@ -3711,25 +3728,76 @@ a.title-kicker:hover {
 
 @media (max-height: 520px) {
   #app.is-mobile .stealth-hud {
-    top: 70px;
+    top: calc(70px + env(safe-area-inset-top, 0px));
   }
 
   #app.is-mobile .hud-bottom-left {
-    top: 86px;
+    top: calc(86px + env(safe-area-inset-top, 0px));
   }
 
   #app.is-mobile .hud-bottom-right {
-    top: 86px;
+    top: calc(86px + env(safe-area-inset-top, 0px));
   }
 
   /* Альбомный телефон: титул без нижней подписи, ссылка на TikTok остаётся в плашке сверху */
   #app.is-mobile .screen--title {
-    padding-top: 10px;
-    padding-bottom: 10px;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) 10px calc(16px + env(safe-area-inset-left, 0px));
   }
 
   #app.is-mobile .screen--title .title-foot {
     display: none;
+  }
+
+  /* Альбомный телефон: титул ужат по высоте, чтобы все кнопки влезали без прокрутки.
+     Логотип считается от высоты экрана, а не от ширины (иначе на 667x375 он занимал полэкрана),
+     кнопки встают в одну строку: «В ЭФИР» и три малые */
+  #app.is-mobile .screen--title .title-content {
+    width: min(640px, 100%);
+    gap: 6px;
+  }
+
+  #app.is-mobile .screen--title .logo__line {
+    font-size: clamp(40px, 12vh, 64px);
+  }
+
+  #app.is-mobile .screen--title .title-lead {
+    font-size: 13px;
+    line-height: 1.3;
+  }
+
+  #app.is-mobile .screen--title .title-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    width: auto;
+    gap: 8px;
+    margin-top: 2px;
+  }
+
+  #app.is-mobile .screen--title .title-actions .btn {
+    width: auto;
+  }
+
+  #app.is-mobile .screen--title .title-actions .btn--xl {
+    padding: 10px 22px;
+    font-size: 20px;
+    min-height: 0;
+  }
+
+  #app.is-mobile .screen--title .title-actions .title-help-btn {
+    padding: 8px 14px;
+    font-size: 12px;
+    min-height: 0;
+  }
+
+  #app.is-mobile .screen--title .title-best {
+    padding: 4px 10px 3px;
+    font-size: 11.5px;
+  }
+
+  /* С открытой панелью «КНОПКИ» кнопки титула остаются на месте, а карточки идут под ними */
+  #app.is-mobile .screen--title.is-controls-open .title-actions {
+    width: 100%;
   }
 
   /* Низкий экран: с открытой панелью «КНОПКИ» прячем логотип и лид, карточки в три колонки */
