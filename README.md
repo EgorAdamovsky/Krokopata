@@ -6,6 +6,8 @@
 
 🎮 **Играть:** [egoradamovsky.github.io/Krokopata](https://egoradamovsky.github.io/Krokopata/)
 
+📱 **TikTok автора:** [@krokopata_live](https://www.tiktok.com/@krokopata_live)
+
 Работает в браузере на компьютере и на телефоне.
 
 ## Как играть
