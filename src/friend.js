@@ -23,6 +23,18 @@ const FRONT_LEAD = 0.3;
 export const CLIMB_SPOT = { x: -3.2, z: 15.0 };
 const FRIEND_BOUND = ARENA.playerBound + 0.5;
 const FRIEND_FOV = 56;
+// Гибель героя в записи: друг пятится, ругается по чату, бежит к забору, а если
+// за ним погнался крокодил, оборачивается и получает укус. Телефон падает на песок.
+export const DEATH = {
+  shockT: 0.75,    // друг в шоке пятится и снимает упавшего героя
+  runSpeed: 4.9,   // бежит к забору
+  catchDist: 4.3,  // крокодил подобрался, друг замирает и оборачивается
+  chaseSpeed: 7.4, // скорость крокодила, который погнался за оператором
+  fallT: 0.55,     // телефон падает на песок
+  fadeT: 0.6,      // затемнение в конце записи
+  escapeEnd: 4.4,  // конец записи, если друг убежал
+  eatenEnd: 7.0,   // конец записи, если друга съели (обычно обрывается раньше, после укуса)
+};
 
 function mat(color, opts = {}) {
   return new THREE.MeshStandardMaterial({ color, roughness: 0.82, metalness: 0.02, ...opts });
@@ -231,6 +243,8 @@ export function createFriend(scene) {
   const camera = new THREE.PerspectiveCamera(FRIEND_FOV, 9 / 16, 0.08, 320);
   camera.position.set(0.42, 1.98, -0.52);
   group.add(camera);
+  // Рабочее положение телефона в руке: после падения камеры в гибели его возвращаем сюда
+  const CAM_HOME = new THREE.Vector3(0.42, 1.98, -0.52);
 
   const _spot = { x: 0, z: 0 };
 
@@ -278,9 +292,178 @@ export function createFriend(scene) {
       this.phase = 0;
       this.moveK = 0;
       this.frontK = fk;
+      // После гибели телефон мог остаться лежать на песке: возвращаем его в руку
+      this._deathInit = false;
+      this._deathPhase = '';
+      this._deathPhaseT = 0;
+      camera.position.copy(CAM_HOME);
+      if (camera.fov !== FRIEND_FOV) {
+        camera.fov = FRIEND_FOV;
+        camera.updateProjectionMatrix();
+      }
       this._ready = true;
       group.position.set(this.x, 0, this.z);
       group.rotation.y = this.yaw;
+    },
+
+    // Гибель героя: друг снимает падение, пятится, убегает к забору, а если за ним
+    // гонится крокодил (info.eaten), оборачивается к нему и получает укус (info.biteT).
+    // После укуса телефон падает на песок и камера заваливается набок, как в хоррор-находке.
+    _dying(dt, time, info) {
+      const stepDt = clamp(dt, 0, 0.1);
+      const t = Math.max(0, info.deathT || 0);
+      const threat = info.threat || null;
+      const eaten = !!info.eaten;
+      const biteT = typeof info.biteT === 'number' ? info.biteT : -1;
+      const bitten = biteT >= 0;
+      const p = info;
+
+      if (!this._deathInit) {
+        this._deathInit = true;
+        this._deathPhase = 'shock';
+        this._deathPhaseT = 0;
+        // Точка у забора, куда друг бежит от крокодилов: по радиусу от центра арены
+        const rr = Math.hypot(this.x, this.z) || 1;
+        const exitR = FRIEND_BOUND - 0.35;
+        this._deathExit = { x: (this.x / rr) * exitR, z: (this.z / rr) * exitR };
+        this.vx = 0;
+        this.vz = 0;
+        this.phase = 0;
+      }
+
+      const setPhase = (ph) => {
+        if (this._deathPhase === ph) return;
+        this._deathPhase = ph;
+        this._deathPhaseT = 0;
+      };
+      const toX = p.x - this.x;
+      const toZ = p.z - this.z;
+      const toD = Math.hypot(toX, toZ) || 1;
+      const ex = this._deathExit.x;
+      const ez = this._deathExit.z;
+      const eX = ex - this.x;
+      const eZ = ez - this.z;
+      const eD = Math.hypot(eX, eZ);
+      const thrD = threat ? Math.hypot(threat.x - this.x, threat.z - this.z) : Infinity;
+
+      if (!bitten) {
+        if (this._deathPhase === 'shock' && t >= DEATH.shockT) setPhase('flee');
+        if (this._deathPhase === 'shock') {
+          // Пятится от упавшего героя, держит его в кадре
+          this.x -= (toX / toD) * 1.1 * stepDt;
+          this.z -= (toZ / toD) * 1.1 * stepDt;
+          clampToArena(this.x, this.z, _spot);
+          this.x = _spot.x;
+          this.z = _spot.z;
+          this.yaw = Math.atan2(-toX, -toZ);
+        } else if (this._deathPhase === 'flee') {
+          // Бежит к ближайшему забору; если крокодил подобрался, замирает и оборачивается
+          this.yaw = Math.atan2(-eX, -eZ);
+          if (eD > 0.12) {
+            const sp = Math.min(DEATH.runSpeed, eD / Math.max(stepDt, 0.001));
+            this.x += (eX / eD) * sp * stepDt;
+            this.z += (eZ / eD) * sp * stepDt;
+          }
+          clampToArena(this.x, this.z, _spot);
+          this.x = _spot.x;
+          this.z = _spot.z;
+          if (eaten && thrD < DEATH.catchDist) setPhase('turn');
+          else if (eD <= 0.14) setPhase('turn');
+        } else {
+          // У забора: если его сейчас съедят, смотрит на крокодила, иначе снимает вольер
+          const tx = eaten && threat ? threat.x : p.x;
+          const tz = eaten && threat ? threat.z : p.z;
+          const wantYaw = Math.atan2(-(tx - this.x), -(tz - this.z));
+          this.yaw += wrapAngle(wantYaw - this.yaw) * (1 - Math.exp(-stepDt * 8));
+        }
+      }
+
+      // Ноги и руки: в шоке пятится, в беге машет, в стойке поднимает руки
+      const phase = this._deathPhase;
+      const running = !bitten && phase === 'flee';
+      if (running) this.phase += stepDt * 11.5;
+      else if (!bitten) this.phase += stepDt * 4.5;
+      const swing = Math.sin(this.phase) * 0.66 * (running ? 1 : 0);
+      legL.rotation.x = running ? swing : 0.1;
+      legR.rotation.x = running ? -swing : -0.1;
+      armL.rotation.set(running ? -1.5 + swing * 0.5 : -2.25, 0, running ? -0.1 : -0.3);
+      armR.rotation.set(running ? -1.35 - swing * 0.3 : -1.65, 0, 0.22);
+      upper.position.y = 0.86 + Math.abs(Math.sin(this.phase)) * 0.05 * (running ? 1 : 0);
+      upper.rotation.x = running ? -0.2 : 0.06;
+      upper.rotation.z = running ? Math.sin(this.phase) * 0.05 : 0;
+      head.rotation.set(0, 0, 0);
+
+      this.recording = true;
+      ledMat.emissiveIntensity = Math.sin(time * 9) > -0.15 ? 2.8 : 0.3;
+
+      group.position.set(this.x, 0, this.z);
+      group.rotation.y = this.yaw;
+      group.updateMatrixWorld(true);
+
+      camera.position.copy(CAM_HOME);
+      let fov = FRIEND_FOV;
+      const side = info.deathSide || 1;
+      if (bitten) {
+        // Укус: телефон выпадает из рук, падает на песок и заваливается набок.
+        // В кадре морда крокодила, тряска затухает, как в хоррор-находке.
+        const u = clamp((t - biteT) / DEATH.fallT, 0, 1);
+        const k = 1 - Math.pow(1 - u, 2.4);
+        const bounce = u >= 1 ? 0 : Math.abs(Math.sin(u * Math.PI * 2)) * 0.1 * (1 - u);
+        camera.position.set(CAM_HOME.x + 0.22 * k, 1.98 + (0.24 - 1.98) * k + bounce, CAM_HOME.z - 0.36 * k);
+        const tx = threat ? threat.x : this.x - Math.sin(this.yaw) * 3;
+        const tz = threat ? threat.z : this.z - Math.cos(this.yaw) * 3;
+        const settle = clamp((t - biteT - DEATH.fallT) / 0.45, 0, 1);
+        const sh = 0.3 + 0.7 * (1 - settle);
+        camera.lookAt(
+          tx + (Math.sin(time * 9.3) * 0.09 + Math.sin(time * 21.7) * 0.03) * sh,
+          0.6 + Math.sin(time * 11.1 + 0.6) * 0.06 * sh,
+          tz + (Math.sin(time * 7.7 + 1.9) * 0.09 + Math.sin(time * 13.3) * 0.03) * sh,
+        );
+        camera.rotateZ(k * 1.05 * side + Math.sin(time * 5.3) * 0.05 * (1 - settle) + Math.sin(time * 1.9) * 0.05);
+        fov = FRIEND_FOV + 8 * (1 - settle);
+      } else if (phase === 'shock') {
+        // Шок: камера дрожит и смотрит на упавшего героя
+        const fk = clamp(t / 0.85, 0, 1);
+        const sh = 0.5 + 0.5 * (1 - clamp(t / DEATH.shockT, 0, 1));
+        camera.lookAt(
+          p.x + (Math.sin(time * 22.3) * 0.05 + Math.sin(time * 37.1) * 0.018) * sh,
+          1.06 - 0.62 * fk + Math.sin(time * 19.7 + 0.4) * 0.045 * sh,
+          p.z + (Math.sin(time * 18.1 + 1.1) * 0.05 + Math.sin(time * 31.3) * 0.018) * sh,
+        );
+        camera.rotateZ(Math.sin(time * 16.7) * 0.05 * sh + Math.sin(time * 2.1) * 0.03);
+        fov = FRIEND_FOV - 3 * sh;
+      } else if (phase === 'flee') {
+        // Бег: телефон смотрит вперёд, кадр скачет на каждом шаге
+        const fx = -Math.sin(this.yaw);
+        const fz = -Math.cos(this.yaw);
+        const step = Math.abs(Math.sin(this.phase));
+        camera.position.set(CAM_HOME.x + Math.cos(this.phase) * 0.03, CAM_HOME.y + step * 0.07, CAM_HOME.z);
+        // Смотрит на пару метров вперёд и чуть вниз: видно песок и забор, к которому бежит
+        camera.lookAt(
+          this.x + fx * 1.9 + Math.sin(time * 17.3) * 0.12 + Math.cos(this.phase) * 0.1,
+          1.12 + step * 0.1 + Math.sin(time * 23.1 + 0.5) * 0.07,
+          this.z + fz * 1.9 + Math.sin(time * 15.1 + 1.7) * 0.12,
+        );
+        camera.rotateZ(Math.sin(time * 14.3) * 0.05 + Math.cos(this.phase) * 0.06 + 0.04);
+        fov = FRIEND_FOV - 4;
+      } else {
+        // Стоит у забора: смотрит на крокодила (или на вольер) и дрожит
+        const tx = eaten && threat ? threat.x : p.x;
+        const tz = eaten && threat ? threat.z : p.z;
+        const ty = eaten && threat ? 0.95 : 0.5;
+        camera.lookAt(
+          tx + Math.sin(time * 24.1) * 0.06 + Math.sin(time * 39.3) * 0.02,
+          ty + Math.sin(time * 20.7 + 0.8) * 0.05,
+          tz + Math.sin(time * 19.3 + 1.4) * 0.06 + Math.sin(time * 33.7) * 0.02,
+        );
+        camera.rotateZ(Math.sin(time * 15.7) * 0.06 + Math.sin(time * 28.3) * 0.025 + Math.sin(time * 1.7) * 0.03);
+        fov = FRIEND_FOV - (eaten ? 9 : 2);
+      }
+      if (Math.abs(camera.fov - fov) > 0.02) {
+        camera.fov += (fov - camera.fov) * (1 - Math.exp(-stepDt * 10));
+        camera.updateProjectionMatrix();
+      }
+      camera.updateMatrixWorld(true);
     },
 
     update(dt, time, info) {
@@ -291,6 +474,21 @@ export function createFriend(scene) {
         this.recording = false;
         this._ready = false;
         return;
+      }
+      if (info.mode === 'dying') {
+        this._dying(dt, time, info);
+        return;
+      }
+      if (this._deathInit) {
+        // Гибель закончилась экраном «ТЕБЯ СЪЕЛИ»: возвращаем телефон в руку
+        this._deathInit = false;
+        this._deathPhase = '';
+        this._deathPhaseT = 0;
+        camera.position.copy(CAM_HOME);
+        if (camera.fov !== FRIEND_FOV) {
+          camera.fov = FRIEND_FOV;
+          camera.updateProjectionMatrix();
+        }
       }
       group.visible = info.mode !== 'cutscene';
       const p = info;
@@ -398,7 +596,7 @@ export function createFriend(scene) {
       // в узком кадре 9:16 даже небольшой запас вперёд по взгляду уводит его к краю.
       const climbing = info.mode === 'climb' || (typeof p.climb === 'number' ? p.climb >= 0 : lift > 0.02);
       // Когда герой лезет наверх, оператор чуть поднимает телефон, чтобы видеть его поверх жерди
-      camera.position.y = 1.98 + clamp(lift * 0.26, 0, 0.45);
+      camera.position.set(CAM_HOME.x, 1.98 + clamp(lift * 0.26, 0, 0.45), CAM_HOME.z);
       const lead = info.dead ? 0.3 : climbing ? 0.02 : BEHIND_LEAD + (FRONT_LEAD - BEHIND_LEAD) * fk;
       const lookX = p.x + fwdX * lead + Math.sin(time * 7.1) * 0.04 + Math.sin(time * 12.7 + 1.3) * 0.014 + clamp(this.vx, -6, 6) * 0.03;
       const lookY = 1.06 - cr * 0.38 + lift * 1.02 + Math.sin(time * 8.3 + 0.7) * 0.032 + Math.sin(time * 15.1) * 0.011;

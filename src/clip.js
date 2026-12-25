@@ -130,6 +130,8 @@ export class ClipRecorder {
     this.clip = null;
     this.startedAt = 0;
     this.duration = 0;
+    // Затемнение кадра 0..1: игра ставит его в конце записи, когда гибнет герой
+    this.fade = 0;
     // Активные рекордеры по вариантам: hudMusic, hud, cleanMusic, clean
     this.recorders = null;
     this.streams = [];
@@ -160,6 +162,7 @@ export class ClipRecorder {
     this.clip = null;
     this.startedAt = performance.now();
     this.duration = 0;
+    this.fade = 0;
 
     let hudStream = null;
     let cleanStream = null;
@@ -590,6 +593,26 @@ export class ClipRecorder {
     // Кадр с интерфейсом эфира
     const ctx = this.ctx;
     ctx.drawImage(gl, sx, sy, cw, ch, 0, 0, w, h);
+    // Затемнение (конец записи при гибели): гаснет и чистый кадр, и кадр с эфиром,
+    // а интерфейс эфира поверх остаётся, как будто стрим оборвался
+    const fade = clamp(this.fade || 0, 0, 1);
+    if (fade > 0.004) {
+      const fill = `rgba(0, 0, 0, ${fade})`;
+      if (cctx) {
+        try {
+          cctx.save();
+          cctx.fillStyle = fill;
+          cctx.fillRect(0, 0, w, h);
+          cctx.restore();
+        } catch {
+          /* кадр не готов */
+        }
+      }
+      ctx.save();
+      ctx.fillStyle = fill;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
     this._drawOverlay(ctx, w, h);
     this._scheduleBeat();
   }

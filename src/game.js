@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Crocodile } from './crocodile.js';
 import { PoopPile } from './poop.js';
-import { CLIMB_SPOT } from './friend.js';
+import { CLIMB_SPOT, DEATH } from './friend.js';
 import {
   ARENA,
   SHIFT_NAMES,
@@ -52,6 +52,12 @@ const CLIMB = {
   runT: 2.3,
   lift: 1.55,
 };
+// Что оператор кричит в чат, пока гибнет герой (по секундам от начала гибели)
+const DEATH_LINES = [
+  [0.3, 'я же говорил, не лезь к ним!'],
+  [1.5, 'всё, всё, я сваливаю!'],
+  [2.8, 'ты мне за камеру заплатишь!'],
+];
 // Своя иконка лопаты вместо эмодзи: ⛏️ это кирка, а 🪏 есть не во всех шрифтах
 const SHOVEL_ICO = '<span class="shovel-ico" aria-hidden="true"></span>';
 const icoText = (s) => String(s ?? '').replace(/⛏️?/g, SHOVEL_ICO);
@@ -286,6 +292,16 @@ export class Game {
     this.deathT = 0;
     this.deathRollSign = 1;
     this.pendingGameoverSound = -1;
+    // Гибель в записи: друг ругается, убегает к забору, а может и сам попасть в пасть
+    this.deathFriendEaten = false;
+    this.deathBiteT = -1;
+    this.deathEater = null;
+    this.deathDur = DEATH.escapeEnd;
+    this._deathChat = 0;
+    this._eaterPrevState = '';
+    this._eaterBit = false;
+    this._prevFriendPhase = '';
+    this._deathTarget = { x: 0, z: 0 };
     this.everLocked = false;
     this.mobile = typeof window !== 'undefined' && ('ontouchstart' in window || (navigator.maxTouchPoints || 0) > 0);
     if (this.app) this.app.classList.toggle('is-mobile', this.mobile);
@@ -1084,6 +1100,14 @@ export class Game {
     this.endDelay = 0;
     this.deathT = 0;
     this.pendingGameoverSound = -1;
+    this.deathFriendEaten = false;
+    this.deathBiteT = -1;
+    this.deathEater = null;
+    this.deathDur = DEATH.escapeEnd;
+    this._deathChat = 0;
+    this._eaterPrevState = '';
+    this._eaterBit = false;
+    this._prevFriendPhase = '';
 
     this.player = this.makePlayer();
     this.shiftStartScore = this.score;
@@ -1352,16 +1376,111 @@ export class Game {
     this.runBest = this.recordBest();
     this.sound.setDuck(0.4);
     this.sound.play('hurt', { vol: 1, rate: 0.82, minGap: 0 });
-    // Ролик обрывается на самом укусе, дальше уже экран «ТЕБЯ СЪЕЛИ»
-    this.endClip('gameover');
+
+    // Гибель пишется в ролик до конца: друг ругается, убегает, а если за ним
+    // гонится крокодил, может и сам попасть в пасть.
+    const f = this.friend;
+    const land = [];
+    for (const c of this.crocs) {
+      if (c.inPool || c.state === 'dive' || c.state === 'swim') continue;
+      land.push(c);
+    }
+    this.deathBiteT = -1;
+    this.deathEater = null;
+    this._deathChat = 0;
+    this._eaterBit = false;
+    this._prevFriendPhase = '';
+    this.deathFriendEaten = !!f && land.length > 0 && Math.random() < 0.6;
+    let eater = null;
+    if (this.deathFriendEaten) {
+      let bestD = Infinity;
+      for (const c of land) {
+        const d = Math.hypot(c.x - f.x, c.z - f.z);
+        if (d < bestD) {
+          bestD = d;
+          eater = c;
+        }
+      }
+      if (eater) {
+        // Крокодил бросает героя и гонится за оператором: на время гибели ему прибавляем прыти
+        this.deathEater = eater;
+        eater._deathChase = eater.chaseSpeed;
+        eater._deathTurn = eater.turnSpeed;
+        eater.chaseSpeed = Math.max(eater.chaseSpeed, DEATH.chaseSpeed);
+        eater.turnSpeed = Math.max(eater.turnSpeed, 2.2);
+        this._eaterPrevState = eater.state;
+        if (eater.state !== 'chase' && eater.state !== 'windup' && eater.state !== 'lunge' && eater.state !== 'recover') {
+          eater.attackCooldown = 0.35;
+          eater.setState('chase');
+        }
+      } else {
+        this.deathFriendEaten = false;
+      }
+    }
+    this.deathDur = this.deathFriendEaten ? DEATH.eatenEnd : DEATH.escapeEnd;
+  }
+
+  /** Крокодилы во время гибели: один (если есть) гонится за оператором, остальные замирают. */
+  updateDyingCrocs(dt) {
+    if (dt <= 0) return;
+    const f = this.friend;
+    const e = this.deathFriendEaten ? this.deathEater : null;
+    const chasing = !!e && this.deathBiteT < 0;
+    if (e && f) {
+      this._deathTarget.x = f.x;
+      this._deathTarget.z = f.z;
+    }
+    for (const c of this.crocs) {
+      if (c === e) {
+        // До укуса едак гонится за оператором, после укуса доедает и остаётся мордой к нему
+        c.update(dt, { playerPos: this._deathTarget, playerActive: chasing, playerSneaking: false });
+        c.clampLand(false);
+      } else {
+        c.update(dt, { playerPos: this.player, playerActive: false, playerSneaking: false });
+      }
+    }
+    if (!chasing || !f) return;
+    const was = this._eaterPrevState;
+    if (e.state === 'windup' && was !== 'windup') {
+      this.sound.play('hiss', { vol: 0.9, rate: 0.7, minGap: 0 });
+    }
+    // Укус засчитывается в середине выпада: biteResolved встаёт не на первом кадре
+    const bitNow = e.state === 'lunge' && e.biteResolved;
+    if (bitNow && !this._eaterBit) {
+      // Крокодил добрался до оператора
+      this.deathBiteT = this.deathT;
+      this.sound.play('snap', { vol: 1, rate: 0.78, minGap: 0 });
+      this.sound.play('hurt', { vol: 0.8, rate: 1.25, minGap: 0 });
+      this.pushChat('ОПЕРАТОРА ТОЖЕ СЪЕЛИ!', true);
+    }
+    this._eaterBit = bitNow;
+    this._eaterPrevState = e.state;
+  }
+
+  /** Вернуть крокодилу-едаку обычную скорость (после гибели). */
+  restoreDeathEater() {
+    const e = this.deathEater;
+    if (e) {
+      if (typeof e._deathChase === 'number') e.chaseSpeed = e._deathChase;
+      if (typeof e._deathTurn === 'number') e.turnSpeed = e._deathTurn;
+      delete e._deathChase;
+      delete e._deathTurn;
+    }
+    this._eaterBit = false;
+    this.deathEater = null;
   }
 
   showGameOver() {
     this.mode = 'gameover';
+    this.pushChat('ЭФИР ОБОРВАН!', true);
     this.showScreen('gameover');
     this.setHudVisible(false);
     this.dom.crocLabels.classList.add('hidden');
     this.dom.lowHealth.style.opacity = '0';
+    if (this.recorder) this.recorder.fade = 0;
+    this.restoreDeathEater();
+    // Ролик обрывается на самом экране «ТЕБЯ СЪЕЛИ»: в нём вся гибель целиком
+    this.endClip('gameover');
 
     const d = this.dom;
     d.goSub.textContent = `Ролик ${this.shift} · «${SHIFT_NAMES[(this.shift - 1) % SHIFT_NAMES.length]}». ${this.run.poops > 0 ? `Говно-бонков: ${this.run.poops}. ` : ''}Чат требует ещё дубль.`;
@@ -1383,7 +1502,9 @@ export class Game {
     if (this.recorder) {
       this.recorder.cancel();
       this.recorder.clear();
+      this.recorder.fade = 0;
     }
+    this.restoreDeathEater();
     this.clip = null;
     this.clipOpen = false;
     this.clipPending = false;
@@ -1418,6 +1539,7 @@ export class Game {
     if (this.friend) this.friend.snapTo(p.x, p.z, p.yaw);
     if (this.avatar) this.avatar.reset();
     if (this.recorder) {
+      this.recorder.fade = 0;
       this.recorder.start({
         shift: this.shift,
         name: SHIFT_NAMES[(this.shift - 1) % SHIFT_NAMES.length],
@@ -1837,6 +1959,12 @@ export class Game {
         frontAngle,
         lift: mode === 'climb' && this.climb ? this.climb.lift : 0,
         climb: mode === 'climb' && this.climb ? this.climb.climb : -1,
+        eaten: mode === 'dying' && this.deathFriendEaten,
+        biteT: mode === 'dying' ? this.deathBiteT : -1,
+        threat:
+          mode === 'dying' && this.deathFriendEaten && this.deathEater
+            ? { x: this.deathEater.x, z: this.deathEater.z }
+            : null,
       });
     }
     if (this.avatar) {
@@ -3565,14 +3693,40 @@ export class Game {
           this.sound.play('gameover', { vol: 0.85, minGap: 0 });
         }
       }
+      // Друг ругается в чат по ходу гибели
+      while (this._deathChat < DEATH_LINES.length && this.deathT >= DEATH_LINES[this._deathChat][0]) {
+        this.pushChat(DEATH_LINES[this._deathChat][1], false, 'оператор');
+        this._deathChat += 1;
+      }
       this.world.update(realDt, time);
       this.fx.update(realDt);
-      this.updateCrocs(realDt, false);
+      this.updateDyingCrocs(realDt);
       this.updateCamera(realDt, time, true);
       this.camera.updateMatrixWorld(true);
       this.updateFriend(realDt, time);
+      // Смена фаз друга: реплики в чат в ключевые моменты
+      const fp = this.friend ? this.friend._deathPhase : '';
+      if (fp !== this._prevFriendPhase) {
+        if (fp === 'turn') {
+          if (this.deathFriendEaten) this.pushChat('ааа, не подходи!', false, 'оператор');
+          else this.pushChat('я на заборе, снимаю!', false, 'оператор');
+        }
+        this._prevFriendPhase = fp;
+      }
+      // После укуса другу хватает пары секунд на песке, дольше ждать нечего
+      if (this.deathBiteT >= 0 && this.deathDur > this.deathBiteT + DEATH.fallT + 2.0) {
+        this.deathDur = this.deathBiteT + DEATH.fallT + 2.0;
+      }
+      // Затемнение в конце записи и обрыв на экране «ТЕБЯ СЪЕЛИ»
+      if (this.recorder) {
+        const left = this.deathDur - this.deathT;
+        this.recorder.fade = left < DEATH.fadeT ? clamp(1 - left / DEATH.fadeT, 0, 1) : 0;
+      }
       this.updateOverlays();
-      if (this.deathT >= 1.0) this.showGameOver();
+      if (this.deathT >= this.deathDur) {
+        if (this.recorder) this.recorder.fade = 0;
+        this.showGameOver();
+      }
       return;
     }
 
