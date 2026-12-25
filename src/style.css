@@ -2485,8 +2485,8 @@ button {
 
 .joy-base {
   position: absolute;
-  left: 16px;
-  bottom: 18px;
+  left: calc(16px + env(safe-area-inset-left, 0px));
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
   width: 112px;
   height: 112px;
   border-radius: 50%;
@@ -2511,8 +2511,8 @@ button {
 
 .mobile-buttons {
   position: absolute;
-  right: 12px;
-  bottom: 16px;
+  right: calc(12px + env(safe-area-inset-right, 0px));
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   display: grid;
   grid-template-columns: 70px 78px;
   grid-template-rows: 70px 78px;
@@ -2601,8 +2601,8 @@ button {
 #app.is-mobile .tutorial { display: none !important; }
 
 #app.is-mobile .hud-top-left {
-  top: 8px;
-  left: 8px;
+  top: calc(8px + env(safe-area-inset-top, 0px));
+  left: calc(8px + env(safe-area-inset-left, 0px));
   gap: 5px;
 }
 
@@ -2636,7 +2636,7 @@ button {
 
 /* Панели уходят из нижних углов наверх, чтобы не спорить с джойстиком и кнопками */
 #app.is-mobile .hud-bottom-left {
-  left: 8px;
+  left: calc(8px + env(safe-area-inset-left, 0px));
   bottom: auto;
   top: 92px;
   width: 134px;
@@ -2644,7 +2644,7 @@ button {
 }
 
 #app.is-mobile .hud-bottom-right {
-  right: 8px;
+  right: calc(8px + env(safe-area-inset-right, 0px));
   bottom: auto;
   top: 72px;
   width: 134px;
@@ -2678,10 +2678,10 @@ button {
 #app.is-mobile .lock-hint { display: none !important; }
 
 #app.is-mobile .mute-btn {
-  top: 6px;
-  right: 6px;
-  padding: 5px 7px 4px;
-  font-size: 9px;
+  top: calc(4px + env(safe-area-inset-top, 0px));
+  right: calc(6px + env(safe-area-inset-right, 0px));
+  padding: 0;
+  font-size: 18px;
   z-index: 85;
 }
 
@@ -2698,7 +2698,7 @@ button {
 /* TikTok UI на телефоне: вертикальная колонка справа, чат над джойстиком */
 #app.is-mobile .tt-top {
   top: 34px;
-  right: 8px;
+  right: calc(8px + env(safe-area-inset-right, 0px));
   left: auto;
   gap: 6px;
   flex-direction: row-reverse;
@@ -2709,7 +2709,7 @@ button {
 #app.is-mobile .tt-top__views span { font-size: 11px; }
 
 #app.is-mobile .tt-actions {
-  right: 4px;
+  right: calc(4px + env(safe-area-inset-right, 0px));
   top: 50%;
   transform: translateY(-52%);
   gap: 9px;
@@ -2721,8 +2721,8 @@ button {
 #app.is-mobile .tt-heart { font-size: calc(18px * var(--s, 1)); }
 
 #app.is-mobile .tt-chat {
-  left: 8px;
-  bottom: 140px;
+  left: calc(8px + env(safe-area-inset-left, 0px));
+  bottom: calc(140px + env(safe-area-inset-bottom, 0px));
   width: min(200px, 52vw);
   max-height: 96px;
   gap: 3px;
@@ -2735,38 +2735,45 @@ button {
 /* Альбомная ориентация телефона: всё ещё компактнее */
 @media (max-height: 520px) {
   #app.is-mobile .hud-bottom-left { top: 64px; width: 124px; }
-  #app.is-mobile .hud-bottom-right { top: 64px; right: auto; left: 140px; width: 124px; }
+  #app.is-mobile .hud-bottom-right { top: 64px; right: auto; left: calc(140px + env(safe-area-inset-left, 0px)); width: 124px; }
   #app.is-mobile .tt-top {
     top: 8px;
     right: auto;
-    left: 124px;
+    left: calc(124px + env(safe-area-inset-left, 0px));
     flex-direction: row;
   }
+  /* Справа от цели: пауза и звук занимают 98px, счётчики ужаты, чтобы не наезжать на цель */
   #app.is-mobile .tt-actions {
-    top: 10px;
-    right: 92px;
+    top: 8px;
+    right: calc(104px + env(safe-area-inset-right, 0px));
     transform: none;
     flex-direction: row;
     align-items: flex-start;
-    gap: 10px;
+    gap: 4px;
   }
-  #app.is-mobile .tt-act { flex-direction: column; width: 40px; gap: 0; }
-  #app.is-mobile .tt-act__icon { font-size: 21px; }
-  #app.is-mobile .tt-disc { width: 32px; height: 32px; font-size: 14px; margin-top: 0; }
+  #app.is-mobile .tt-act { flex-direction: column; width: 30px; gap: 0; }
+  #app.is-mobile .tt-act__icon { font-size: 19px; }
+  #app.is-mobile .tt-act__count { font-size: 8.5px; letter-spacing: 0; }
+  #app.is-mobile .tt-disc { width: 28px; height: 28px; font-size: 13px; margin-top: 0; }
   #app.is-mobile .tt-hearts { display: none; }
   #app.is-mobile .tt-chat {
-    bottom: 132px;
-    left: 8px;
+    bottom: calc(142px + env(safe-area-inset-bottom, 0px));
+    left: calc(8px + env(safe-area-inset-left, 0px));
     width: 190px;
-    max-height: 70px;
+    max-height: 60px;
   }
   #app.is-mobile .tt-msg:nth-last-child(n + 3) { display: none; }
   /* Альбомный телефон: джойстик и кнопки крупные, под большой палец */
-  #app.is-mobile .joy-base { left: 14px; bottom: 12px; width: 124px; height: 124px; }
+  #app.is-mobile .joy-base {
+    left: calc(14px + env(safe-area-inset-left, 0px));
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    width: 124px;
+    height: 124px;
+  }
   #app.is-mobile .joy-knob { width: 54px; height: 54px; margin: -27px 0 0 -27px; }
   #app.is-mobile .mobile-buttons {
-    right: 14px;
-    bottom: 12px;
+    right: calc(14px + env(safe-area-inset-right, 0px));
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
     grid-template-columns: 88px 100px;
     grid-template-rows: 88px 100px;
     gap: 8px;
@@ -2776,6 +2783,12 @@ button {
   #app.is-mobile .mobile-btn--sand { font-size: 11px; }
   #app.is-mobile .announcer { top: 30%; }
   #app.is-mobile .tutorial { display: none !important; }
+}
+
+/* Совсем узкий альбом (до 660px): прячем счётчик «поделиться», чтобы верхняя строка не наезжала на цель */
+@media (max-height: 520px) and (max-width: 660px) {
+  #app.is-mobile .tt-actions { gap: 3px; }
+  #app.is-mobile .tt-act--share { display: none; }
 }
 
 /* ============ TikTok-стиль экранов, QTE и стелс ============ */
@@ -3648,10 +3661,10 @@ a.title-kicker:hover {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   padding: 0;
-  font-size: 17px;
+  font-size: 18px;
   letter-spacing: 0;
   -webkit-tap-highlight-color: transparent;
 }
@@ -3662,20 +3675,20 @@ a.title-kicker:hover {
 #app.is-mobile .mobile-pause {
   display: flex;
   position: absolute;
-  top: 6px;
-  right: 52px;
+  top: calc(4px + env(safe-area-inset-top, 0px));
+  right: calc(54px + env(safe-area-inset-right, 0px));
   z-index: 85;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border-radius: 10px;
   border: 1px solid var(--panel-line);
   background: rgba(24, 13, 9, 0.78);
   color: var(--cream);
   font-family: var(--body);
-  font-size: 17px;
+  font-size: 18px;
   line-height: 1;
   pointer-events: auto;
   -webkit-tap-highlight-color: transparent;
@@ -4518,8 +4531,14 @@ a.title-kicker:hover {
     font-size: 11.5px;
   }
 
+  /* Кнопка закрытия всегда видна внизу справки: длинный текст листается под ней */
   .modal--guide .btn-row {
+    position: sticky;
+    bottom: -12px;
+    z-index: 2;
     margin-top: 9px;
+    padding: 14px 0 12px;
+    background: linear-gradient(180deg, rgba(29, 16, 11, 0), #1d100b 42%);
   }
 }
 

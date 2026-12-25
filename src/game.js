@@ -1349,8 +1349,9 @@ export class Game {
     }
     this.sound.uiClick({ big: true });
     if (this.mode === 'playing') {
-      if (this.viewMode === 'tp') this.popup(this.frontPopupPos(2.6), 'ВИД ОТ 3 ЛИЦА', 'dig', 'V, вернуть');
-      else this.popup(this.frontPopupPos(2.6), 'ВИД ОТ 1 ЛИЦА', 'dig', 'V, сменить');
+      const viewKey = this.mobile ? 'ПАУЗА' : 'V';
+      if (this.viewMode === 'tp') this.popup(this.frontPopupPos(2.6), 'ВИД ОТ 3 ЛИЦА', 'dig', `${viewKey}, вернуть`);
+      else this.popup(this.frontPopupPos(2.6), 'ВИД ОТ 1 ЛИЦА', 'dig', `${viewKey}, сменить`);
     }
   }
 
@@ -2264,7 +2265,7 @@ export class Game {
     const dpos = new THREE.Vector3(p.x - Math.sin(p.yaw) * 1.15, 0.1, p.z - Math.cos(p.yaw) * 1.15);
     this.fx.digBurst(dpos);
     this.sound.play('sandThrow', { vol: 0.62, rate: 0.62, minGap: 0 });
-    this.popup(this.frontPopupPos(1.9), 'ПЕСОК НАБРАН!', 'dig', 'ПКМ, швырнуть в пасть');
+    this.popup(this.frontPopupPos(1.9), 'ПЕСОК НАБРАН!', 'dig', this.mobile ? 'жми ⛱️, швырнуть в пасть' : 'ПКМ, швырнуть в пасть');
     this.fovPunch += 1.5;
     this.trauma = Math.min(1, this.trauma + 0.06);
     if (this.night) this.emitNoise(p.x, p.z, SAND.digNoise);
@@ -2316,7 +2317,7 @@ export class Game {
     this.stats.poops += 1;
     this.punchScore();
     this.pushChat('Куча на лопате! ⛏️');
-    this.popup(pos, pick(SCOOP_WORDS), 'poop', `+${pts}  жми ПКМ ещё раз`);
+    this.popup(pos, pick(SCOOP_WORDS), 'poop', `+${pts}  жми ${this.mobile ? '⛱️' : 'ПКМ'} ещё раз`);
     this.viewmodel.onHit(false);
     this.trauma = Math.min(1, this.trauma + 0.12);
     if (this.night) this.emitNoise(p.x, p.z, POOP.throwNoise);
@@ -3265,6 +3266,8 @@ export class Game {
     const throwWord = poopReady ? 'ГОВНО!' : 'ПЕСОК!';
     const scooping = p.poopDigT >= 0;
     const digging = p.digT >= 0;
+    // На телефоне песка набирает кнопка ⛱️, а не ЛКМ
+    const digHint = this.mobile ? '⛱️: ПЕСОК' : 'ЛКМ: ПЕСОК';
 
     // Подсказка у прицела только про действие: «БОНК!», «КРИТ!», «КОПАЮ…» и «ЧЕРПАЮ…» дублировали крестик и панель лопаты
     let state = 'idle';
@@ -3280,7 +3283,7 @@ export class Game {
         hint = throwReady ? `КРИТ / ${throwWord}` : '';
       } else {
         state = throwReady ? 'mouth' : 'mouth-wait';
-        hint = throwReady ? throwWord : digging ? '' : 'ЛКМ: ПЕСОК';
+        hint = throwReady ? throwWord : digging ? '' : digHint;
       }
     } else if (shovelT) {
       if (shovelT.isSleeping()) {
@@ -3296,7 +3299,7 @@ export class Game {
       state = 'dig';
     } else if (!sandLoaded && !poopLoaded && !scooping && p.pitch < SAND.digPitch) {
       state = 'dig';
-      hint = 'ЛКМ: ПЕСОК';
+      hint = digHint;
     }
 
     if (this.dom.crosshair.dataset.state !== state) this.dom.crosshair.dataset.state = state;
