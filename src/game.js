@@ -2414,10 +2414,8 @@ export class Game {
     // Догнал убегающего или попал в крит: удар звучит и трясёт экран как самый тяжёлый
     const heavy = isCrit || stink || result.chased;
     this.viewmodel.onHit(heavy);
-    // Тройной слой: звонкий хлоп, низкий «бум» и живой синтез сверху для веса
-    this.sound.play('bonk', { vol: heavy ? 1.0 : 0.95, rate: isCrit ? 0.86 : result.chased ? 0.95 : undefined, minGap: 0 });
-    this.sound.play('bonk', { vol: heavy ? 0.5 : 0.32, rate: isCrit ? 0.6 : result.chased ? 0.64 : 0.68, variant: 1, minGap: 0 });
-    this.sound.synthBonk({ crit: heavy, vol: heavy ? 1 : 0.88 });
+    // Один жирный сэмпл, без слоёв и синтеза: так удар звучит чище и смешнее
+    this.sound.play('bonk', { vol: heavy ? 1.0 : 0.95, rate: heavy ? 0.78 : undefined, minGap: 0 });
     this.trauma = Math.min(1, this.trauma + (heavy ? 0.92 : 0.7));
     this.fovPunch += heavy ? 14 : 10;
     this.hitStop = Math.max(this.hitStop, heavy ? 0.115 : 0.085);
@@ -2827,9 +2825,7 @@ export class Game {
     this.viewmodel.onHit(true);
     this.viewmodel.onDodge();
     this.sound.play('dodge', { vol: 0.8, rate: 1.15, minGap: 0 });
-    this.sound.play('bonk', { vol: 1.0, rate: 0.84, minGap: 0 });
-    this.sound.play('bonk', { vol: 0.55, rate: 0.58, variant: 1, minGap: 0 });
-    this.sound.synthBonk({ crit: true, vol: 1 });
+    this.sound.play('bonk', { vol: 1.0, rate: 0.74, minGap: 0 });
     if (result.fled) this.sound.play('grunt', { vol: 0.95, rate: rand(0.92, 1.04), minGap: 0 });
     this.trauma = Math.min(1, this.trauma + 1.0);
     this.fovPunch += 18;

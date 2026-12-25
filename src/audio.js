@@ -3,9 +3,10 @@ const BASE = `${import.meta.env.BASE_URL}audio/`;
 const SFX_DEFS = {
   swing: [{ file: 'swing-whoosh.mp3', vol: 0.5, rate: [0.9, 1.05] }],
   dodge: [{ file: 'swing-whoosh.mp3', vol: 0.55, rate: [1.32, 1.5] }],
+  // Один чистый сэмпл, чуть ниже по тону: так удар звучит жирнее и смешнее
   bonk: [
-    { file: 'shovel-bonk-1.mp3', vol: 1.0, rate: [0.94, 1.07] },
-    { file: 'shovel-bonk-2.mp3', vol: 0.95, rate: [0.92, 1.06] },
+    { file: 'shovel-bonk-1.mp3', vol: 1.0, rate: [0.84, 0.96] },
+    { file: 'shovel-bonk-2.mp3', vol: 0.96, rate: [0.82, 0.94] },
   ],
   grunt: [{ file: 'croc-grunt.mp3', vol: 0.8, rate: [0.92, 1.08] }],
   sandThrow: [{ file: 'sand-throw.mp3', vol: 0.85, rate: [0.94, 1.08] }],
@@ -163,7 +164,25 @@ export class AudioManager {
       src.playbackRate.value = rate;
       const gain = ctx.createGain();
       gain.gain.value = vol;
-      src.connect(gain).connect(this.sfxBus);
+      if (name === 'bonk') {
+        // Жирный мемный бонк: подъём низа, мягкий клип и лёгкий запас громкости
+        const shelf = ctx.createBiquadFilter();
+        shelf.type = 'lowshelf';
+        shelf.frequency.value = 170;
+        shelf.gain.value = 8;
+        const shaper = ctx.createWaveShaper();
+        const curve = new Float32Array(1024);
+        for (let i = 0; i < 1024; i += 1) {
+          const x = (i / 1023) * 2 - 1;
+          curve[i] = Math.tanh(x * 1.7) / Math.tanh(1.7);
+        }
+        shaper.curve = curve;
+        const post = ctx.createGain();
+        post.gain.value = 1.35;
+        src.connect(shelf).connect(shaper).connect(post).connect(gain).connect(this.sfxBus);
+      } else {
+        src.connect(gain).connect(this.sfxBus);
+      }
       src.start(0);
     } catch {
       /* звук не повод ронять игру */
@@ -228,63 +247,6 @@ export class AudioManager {
       } catch {
         /* уже отключено */
       }
-    }
-  }
-
-  /**
-   * Сочный слой удара поверх сэмплов: низкий бум в грудь, деревянный тук черенка
-   * и короткий металлический звон широкого штыка. Критический удар ниже и тяжелее.
-   */
-  synthBonk(opts = {}) {
-    if (this.muted || !this.unlocked) return;
-    const ctx = this._makeCtx();
-    const out = this.sfxBus || (ctx && ctx.destination);
-    if (!ctx || !out) return;
-    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-    const now = ctx.currentTime;
-    const crit = !!opts.crit;
-    const vol = Math.max(0, Math.min(1, opts.vol ?? 0.9));
-    if (vol <= 0) return;
-
-    // Низкий бум: частота падает, звук уходит в живот
-    const boom = ctx.createOscillator();
-    const boomGain = ctx.createGain();
-    boom.type = 'sine';
-    boom.frequency.setValueAtTime(crit ? 135 : 165, now);
-    boom.frequency.exponentialRampToValueAtTime(crit ? 36 : 48, now + 0.17);
-    boomGain.gain.setValueAtTime(0.0001, now);
-    boomGain.gain.exponentialRampToValueAtTime(0.85 * vol, now + 0.007);
-    boomGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
-    boom.connect(boomGain).connect(out);
-    boom.start(now);
-    boom.stop(now + 0.28);
-
-    // Деревянный «тук»: черенок отдаёт в ладони
-    const knock = ctx.createOscillator();
-    const knockGain = ctx.createGain();
-    knock.type = 'triangle';
-    knock.frequency.setValueAtTime(crit ? 360 : 420, now);
-    knock.frequency.exponentialRampToValueAtTime(150, now + 0.06);
-    knockGain.gain.setValueAtTime(0.0001, now);
-    knockGain.gain.exponentialRampToValueAtTime(0.5 * vol, now + 0.004);
-    knockGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.1);
-    knock.connect(knockGain).connect(out);
-    knock.start(now);
-    knock.stop(now + 0.12);
-
-    // Звон штыка: две высокие нотки с быстрым затуханием
-    for (const [freq, gain] of crit ? [[1480, 0.24], [2210, 0.16]] : [[1760, 0.2], [2640, 0.12]]) {
-      const ring = ctx.createOscillator();
-      const ringGain = ctx.createGain();
-      ring.type = 'sine';
-      ring.frequency.setValueAtTime(freq, now);
-      ring.frequency.exponentialRampToValueAtTime(freq * 0.86, now + 0.14);
-      ringGain.gain.setValueAtTime(0.0001, now);
-      ringGain.gain.exponentialRampToValueAtTime(gain * vol, now + 0.005);
-      ringGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
-      ring.connect(ringGain).connect(out);
-      ring.start(now);
-      ring.stop(now + 0.18);
     }
   }
 

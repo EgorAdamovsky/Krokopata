@@ -917,8 +917,7 @@ export class Trailer {
       g.fx.bonkBurst(core, cam.position);
       g.fx.ring(core, 0xffe066, 2.3, 0.34);
       g.fx.ring(core, 0xfff3b0, 1.4, 0.26);
-      g.sound.play('bonk', { vol: 1, rate: 0.8, minGap: 0 });
-      g.sound.synthBonk({ crit: true, vol: 1 });
+      g.sound.play('bonk', { vol: 1, rate: 0.76, minGap: 0 });
       this._kick(0.9);
       this.flash = 0.55;
     }
