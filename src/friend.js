@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ARENA, SHOVEL, clamp, wrapAngle } from './config.js';
+import { mergeRigid } from './batch.js';
 
 // Друг-оператор и модель самого тиктокера. Оба собраны из округлых форм
 // (капсулы, сферы, цилиндры) в том же стилизованном духе, что и крокодилы.
@@ -193,6 +194,16 @@ function shadowed(group) {
   return group;
 }
 
+/** Склеить меши внутри каждой жёсткой группы персонажа (п.17): elbows, knees, голова, телефон, лопата. */
+function mergeRigidTree(root) {
+  const groups = [];
+  root.traverse((o) => {
+    if (o.isGroup) groups.push(o);
+  });
+  // Снизу вверх: сначала дети, потом родители
+  for (let i = groups.length - 1; i >= 0; i--) mergeRigid(groups[i]);
+}
+
 // fk = 0: сзади-справа, fk = 1: впереди-справа под углом frontAngle.
 // Между ними друг обходит игрока по дуге сбоку.
 function targetSpot(px, pz, yaw, side, fk, frontAngle, out) {
@@ -369,6 +380,7 @@ export function createFriend(scene) {
 
   group.add(upper);
   shadowed(group);
+  mergeRigidTree(group);
   scene.add(group);
 
   // Камера друга смотрит со стороны на игрока. Она в группе, поэтому едет вместе с ним.
@@ -987,6 +999,7 @@ export function createAvatar(scene) {
   upper.add(shovel);
 
   shadowed(root);
+  mergeRigidTree(root);
   scene.add(root);
 
   let crouchCur = 0;

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp, lerp, easeInOut, easeOutCubic, SHOVEL, SAND } from './config.js';
+import { mergeRigid } from './batch.js';
 
 const SHOVEL_SCALE = 0.58;
 const SAND_DUR = 0.44;
@@ -332,6 +333,9 @@ export function createViewmodel(camera) {
       obj.receiveShadow = false;
     }
   });
+  // Сборка лопаты и рук (п.17): детали, которые не двигаются друг относительно друга,
+  // склеиваются по материалам в один меш на материал
+  for (const g of [shovel, sandHeap, poopHeap, armRight, armLeft]) mergeRigid(g);
 
   // ================= СОСТОЯНИЕ АНИМАЦИЙ =================
   let swingT = -1;

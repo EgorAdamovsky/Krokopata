@@ -23,14 +23,23 @@ async function boot() {
   }
 
   const canvas = document.getElementById('game');
+  // Телефон или планшет: тени в половинном разрешении, потолок плотности пикселей ниже
+  const coarse = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || (navigator.maxTouchPoints || 0) > 0;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   // Потолок плотности пикселей 1.5 вместо 1.75: на телефонах картинка почти та же,
-  // а видеокарта рисует заметно меньше пикселей
-  const pixelRatioCap = () => Math.min(window.devicePixelRatio || 1, 1.5);
-  renderer.setPixelRatio(pixelRatioCap());
+  // а видеокарта рисует заметно меньше пикселей. Адаптивный quality ниже опускает
+  // разрешение ещё, если кадры начинают запаздывать (п.17).
+  const baseDpr = () => Math.min(window.devicePixelRatio || 1, coarse ? 1.4 : 1.5);
+  let quality = 1;
+  const applyPixelRatio = () => renderer.setPixelRatio(Math.max(0.5, baseDpr() * quality));
+  applyPixelRatio();
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  // Тени пересчитываем не каждый кадр, а через кадр: за 16 мс крокодилы и пальмы
+  // почти не сдвигаются, а теневой проход стоит пару миллисекунд (п.17)
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.12;
@@ -47,7 +56,6 @@ async function boot() {
 
   const world = buildWorld(scene, renderer);
   // На телефонах и планшетах тени считаем в половинном разрешении: глазу почти не видно, а FPS выше
-  const coarse = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || (navigator.maxTouchPoints || 0) > 0;
   if (coarse && world.sunLight && world.sunLight.shadow) {
     world.sunLight.shadow.mapSize.set(1024, 1024);
   }
@@ -66,7 +74,7 @@ async function boot() {
   const applyResize = () => {
     const w = Math.max(1, (appEl && appEl.clientWidth) || window.innerWidth);
     const h = Math.max(1, (appEl && appEl.clientHeight) || window.innerHeight);
-    renderer.setPixelRatio(pixelRatioCap());
+    applyPixelRatio();
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
@@ -95,6 +103,7 @@ async function boot() {
       }
       // Кадр ролика рисуется до основного вида, иначе в записи оказался бы вид от первого лица
       recorder.capture(dt * frames);
+      renderer.shadowMap.needsUpdate = true;
       renderer.render(scene, camera);
       return { elapsed: +elapsed.toFixed(2), mode: game.mode };
     },
@@ -167,12 +176,46 @@ async function boot() {
     },
   };
 
+  // Адаптивное разрешение (п.17): если средний кадр стабильно дольше ~24 мс,
+  // опускаем плотность пикселей шагами по 0.15 и возвращаем, когда снова просторно
+  let frameEma = 1 / 60;
+  let slowFor = 0;
+  let fastFor = 0;
+  let shadowTick = 0;
+  function adaptQuality(rawDt) {
+    if (rawDt > 0.25) return; // вкладка была скрыта или кадр подвис, не считаем
+    frameEma += (rawDt - frameEma) * 0.08;
+    if (frameEma > 0.024) {
+      fastFor = 0;
+      slowFor += rawDt;
+      if (slowFor > 1.1 && quality > 0.4) {
+        quality = Math.max(0.4, quality - 0.15);
+        slowFor = 0;
+        applyPixelRatio();
+      }
+    } else if (frameEma < 0.0185) {
+      slowFor = 0;
+      fastFor += rawDt;
+      if (fastFor > 6 && quality < 1) {
+        quality = Math.min(1, quality + 0.1);
+        fastFor = 0;
+        applyPixelRatio();
+      }
+    } else {
+      slowFor = 0;
+      fastFor = 0;
+    }
+  }
+
   function frame(now) {
     requestAnimationFrame(frame);
-    const dt = Math.min((now - last) / 1000, 0.05);
+    const rawDt = (now - last) / 1000;
+    const dt = Math.min(rawDt, 0.05);
     last = now;
     elapsed += dt;
+    adaptQuality(rawDt);
     game.frame(dt, elapsed);
+    if ((shadowTick++ & 1) === 0) renderer.shadowMap.needsUpdate = true;
     recorder.capture(dt);
     renderer.render(scene, camera);
   }

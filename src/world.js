@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ARENA, rand, clamp } from './config.js';
+import { mergeRigid, batchStatic } from './batch.js';
 
 const POOL = ARENA.pool;
 const FENCE_R = ARENA.fenceRadius;
@@ -910,20 +911,14 @@ function createFlowerBed(x, z, count = 7) {
   return g;
 }
 
-function createBunting(scene, { fromPost, toPost, postCount = 46, colors }) {
+function createBunting(scene, { fromPost, toPost, postCount = 46, ropeMat, flagGeo, flagMats }) {
   const step = TAU / postCount;
   const dir = toPost > fromPost ? 1 : -1;
   const spans = Math.abs(toPost - fromPost);
   const topY = 2.66;
   const sag = 0.16;
   const R = FENCE_R - 0.02;
-  const ropeMat = new THREE.MeshStandardMaterial({ color: 0xd6c199, roughness: 1 });
   const ropeGeo = new THREE.CylinderGeometry(0.018, 0.018, 1, 4);
-  const flagGeo = new THREE.BufferGeometry();
-  flagGeo.setAttribute('position', new THREE.Float32BufferAttribute([-0.14, 0, 0, 0.14, 0, 0, 0, -0.38, 0], 3));
-  flagGeo.setIndex([0, 1, 2]);
-  flagGeo.computeVertexNormals();
-  const flagMats = colors.map((col) => new THREE.MeshStandardMaterial({ color: col, roughness: 0.85, side: THREE.DoubleSide, flatShading: true }));
   const up = new THREE.Vector3(0, 1, 0);
   let flagIndex = 0;
 
@@ -1817,12 +1812,22 @@ export function buildWorld(scene, renderer) {
   }
 
   // Гирлянды флажков на свободных пролетах забора, подальше от табличек
+  // Материалы и геометрия флажков общие на все гирлянды, чтобы они слились в один меш (п.17)
   const buntingColors = [0xff6b5e, 0xffd166, 0x2f8f8a, 0xf4e6c8, 0xb78cff, 0xff9a4a];
+  const buntingRopeMat = new THREE.MeshStandardMaterial({ color: 0xd6c199, roughness: 1 });
+  const buntingFlagGeo = new THREE.BufferGeometry();
+  buntingFlagGeo.setAttribute('position', new THREE.Float32BufferAttribute([-0.14, 0, 0, 0.14, 0, 0, 0, -0.38, 0], 3));
+  buntingFlagGeo.setIndex([0, 1, 2]);
+  buntingFlagGeo.computeVertexNormals();
+  const buntingFlagMats = buntingColors.map(
+    (col) => new THREE.MeshStandardMaterial({ color: col, roughness: 0.85, side: THREE.DoubleSide, flatShading: true }),
+  );
+  const buntingOpts = { ropeMat: buntingRopeMat, flagGeo: buntingFlagGeo, flagMats: buntingFlagMats };
   let buntingFlags = 0;
-  buntingFlags += createBunting(scene, { fromPost: 19, toPost: 21, colors: buntingColors });
-  buntingFlags += createBunting(scene, { fromPost: 31, toPost: 33, colors: buntingColors });
-  buntingFlags += createBunting(scene, { fromPost: 38, toPost: 40, colors: buntingColors });
-  buntingFlags += createBunting(scene, { fromPost: 5, toPost: 3, colors: buntingColors });
+  buntingFlags += createBunting(scene, { fromPost: 19, toPost: 21, ...buntingOpts });
+  buntingFlags += createBunting(scene, { fromPost: 31, toPost: 33, ...buntingOpts });
+  buntingFlags += createBunting(scene, { fromPost: 38, toPost: 40, ...buntingOpts });
+  buntingFlags += createBunting(scene, { fromPost: 5, toPost: 3, ...buntingOpts });
 
   world.zooGlow = [...arch.userData.glowMats, ...kiosk.userData.glowMats];
   world.zooLights = [arch.userData.light, kiosk.userData.light];
@@ -2407,6 +2412,25 @@ export function buildWorld(scene, renderer) {
     dust.rotation.y = time * 0.012;
     dust.position.y = Math.sin(time * 0.25) * 0.35;
   };
+
+  // Сборка мира (п.17): статичные меши склеиваются по материалам, чтобы не
+  // тратить сотни draw call на столбы, камни, кусты, таблички и флажки.
+  // Динамику (небо, пальмы, деревья, облака, птиц, кувшинки, пламя, воду)
+  // не трогаем; в облаках, пальмах и деревьях склеиваем только жёсткие части.
+  for (const palm of world.palms) {
+    mergeRigid(palm.group);
+    batchStatic(palm.top);
+  }
+  for (const tree of world.trees) batchStatic(tree.top);
+  for (const cloud of world.clouds) mergeRigid(cloud.group);
+  const moving = [sky, sunDisc, halo, dust, fireflies, water.mesh, world.grass];
+  for (const palm of world.palms) moving.push(palm.group);
+  for (const tree of world.trees) moving.push(tree.group);
+  for (const cloud of world.clouds) moving.push(cloud.group);
+  for (const bird of world.birds) moving.push(bird.group);
+  for (const pad of world.lilyPads) moving.push(pad.mesh);
+  for (const torch of world.torches) moving.push(torch.flame);
+  batchStatic(scene, { skip: moving });
 
   return world;
 }

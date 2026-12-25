@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ARENA, NIGHT, SHOVEL, clamp, lerp, rand, wrapAngle, easeOutCubic } from './config.js';
+import { mergeRigid } from './batch.js';
 
 const POOL = ARENA.pool;
 const MODEL_SCALE = 0.84;
@@ -194,6 +195,24 @@ export class Crocodile {
       ringFill: new THREE.MeshBasicMaterial({ color: 0xff3b2f, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }),
     };
     const M = this.mats;
+    // Общая кожа с вершинными цветами (п.17): туловище, брюхо, челюсть, пасть,
+    // язык, зубы и тёмные шипы сливаются в один меш на каждую жёсткую часть.
+    // Свечение при ударе идёт через emissiveIntensity этой кожи.
+    const skin = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.84,
+      metalness: 0,
+      flatShading: true,
+      vertexColors: true,
+      emissive: 0xffffff,
+      emissiveIntensity: 0,
+    });
+    M.skin = skin;
+    const rebind = new Map(
+      [M.body, M.dark, M.belly, M.jaw, M.mouth, M.tongue, M.tooth].map((m) => [m, { material: skin, color: m.color }]),
+    );
+    // Глаза, зрачки и брови шевелятся отдельно, их не сливаем
+    const keepHead = [];
     const rig = this.rig;
 
     // --- Туловище: цепочка из пяти сегментов от шеи к хвосту ---
@@ -251,10 +270,12 @@ export class Crocodile {
       const eye = addPart(hp, new THREE.SphereGeometry(0.095, 8, 6), M.eye, [side * 0.265, 0.225, 0.26], [1, 0.95, 0.9]);
       const pupil = addPart(hp, new THREE.SphereGeometry(0.04, 6, 5), M.pupil, [side * 0.32, 0.235, 0.305], [0.38, 1.05, 0.62]);
       this.eyes.push({ eye, pupil });
+      keepHead.push(eye, pupil);
       // Бровастая надбровная дуга: двигается отдельно, показывая злость, испуг или сон
       const brow = addPart(hp, new THREE.BoxGeometry(0.26, 0.085, 0.27), M.dark, [side * 0.25, 0.315, 0.23]);
       brow.rotation.z = -side * 0.16;
       brow.rotation.x = -0.12;
+      keepHead.push(brow);
       this.brows.push({ mesh: brow, side, y: brow.position.y });
       addPart(hp, new THREE.SphereGeometry(0.055, 6, 5), M.dark, [side * 0.085, 0.115, 1.16], [1, 0.7, 1.2]);
       addPart(hp, new THREE.SphereGeometry(0.024, 5, 4), M.nostril, [side * 0.085, 0.153, 1.2], [1, 0.6, 1.2]);
@@ -429,6 +450,23 @@ export class Crocodile {
         claw.rotation.x = Math.PI / 2;
       }
       this.legs.push({ group, shin, foot, phase: def.phase, side, baseY: 0.55 });
+    }
+
+    // --- Сборка модели (п.17): каждая жёсткая часть — один меш кожи, ---
+    // --- вместо десятков сфер и конусов. Глаза, зрачки и брови остаются отдельными. ---
+    for (const seg of this.bodySegs) mergeRigid(seg, { rebind });
+    mergeRigid(this.headPivot, { skip: keepHead, rebind });
+    mergeRigid(this.jawPivot, { rebind });
+    for (const seg of this.tail) mergeRigid(seg, { rebind });
+    for (const leg of this.legs) {
+      mergeRigid(leg.group, { rebind });
+      mergeRigid(leg.shin, { rebind });
+      mergeRigid(leg.foot, { rebind });
+    }
+    // Исходные материалы ушли в кожу: освобождаем их и убираем из списка
+    for (const key of ['body', 'belly', 'jaw', 'mouth', 'tongue', 'tooth']) {
+      M[key].dispose();
+      delete this.mats[key];
     }
 
     // --- Красное кольцо-телеграф под крокодилом ---
@@ -1148,10 +1186,7 @@ export class Crocodile {
 
     // Свечение материалов при ударе
     const emissive = this.flash * 0.9;
-    this.mats.body.emissiveIntensity = emissive;
-    this.mats.dark.emissiveIntensity = emissive;
-    this.mats.belly.emissiveIntensity = emissive;
-    this.mats.jaw.emissiveIntensity = emissive;
+    this.mats.skin.emissiveIntensity = emissive;
     const targetGlow = sleeping ? 0 : state === 'windup' ? 1 : state === 'lunge' ? 0.85 : raging ? 0.6 : state === 'chase' ? 0.3 : state === 'recover' ? 0.2 : 0;
     this.eyeGlow += (targetGlow - this.eyeGlow) * (1 - Math.exp(-dt * 8));
     const nightEye = this.night ? (sleeping ? 0.05 : state === 'idle' ? 0.55 : 1.15) : 0;
