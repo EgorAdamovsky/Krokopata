@@ -219,8 +219,6 @@ export class Game {
       clipOpts: document.getElementById('clipOpts'),
       optHud: document.getElementById('optHud'),
       optClean: document.getElementById('optClean'),
-      clipCredits: document.getElementById('clipCredits'),
-      clipMusicTitle: document.getElementById('clipMusicTitle'),
       titleBest: document.getElementById('titleBest'),
       btnStart: document.getElementById('btnStart'),
       btnResume: document.getElementById('btnResume'),
@@ -776,6 +774,13 @@ export class Game {
   bindUI() {
     const d = this.dom;
 
+    // Музыка играет с самого начала (п.15): первый же жест на странице, даже на титуле
+    // (тап, клик или клавиша), будит AudioContext, и цикл music.mp3 стартует сразу.
+    const unlockOnGesture = () => this.sound.unlock();
+    for (const ev of ['pointerdown', 'touchend', 'keydown', 'click']) {
+      document.addEventListener(ev, unlockOnGesture, { capture: true, passive: true });
+    }
+
     d.btnStart.addEventListener('click', () => {
       this.sound.unlock();
       this.startNewGame({ intro: true });
@@ -1251,8 +1256,6 @@ export class Game {
     this.pooped = false;
     this.viewmodel.setPoopLoaded(false);
     this.clearPoops();
-    // В каждой смене свой реальный трек: он звучит в игре и пишется в ролик
-    this.sound.setMusic(this.shift - 1);
     this.resetTikTok();
     this.dom.btnSneak?.classList.remove('is-active');
 
@@ -1698,12 +1701,10 @@ export class Game {
     if (this.avatar) this.avatar.reset();
     if (this.recorder) {
       this.recorder.fade = 0;
-      const tr = this.sound && this.sound.currentTrack;
       this.recorder.start({
         shift: this.shift,
         name: SHIFT_NAMES[(this.shift - 1) % SHIFT_NAMES.length],
         night: this.night,
-        music: tr ? { id: tr.id, title: tr.title, author: tr.author, source: tr.source, license: tr.license } : null,
       });
     }
     this.pushChat(TEXTS.tiktok.climbLines[0], false, TEXTS.tiktok.operatorName);
@@ -1788,7 +1789,6 @@ export class Game {
       }
       if (link) link.classList.add('hidden');
       if (opts) opts.classList.add('hidden');
-      if (d.clipCredits) d.clipCredits.classList.add('hidden');
       if (meta) meta.textContent = this.clipPending ? TEXTS.clip.collecting : TEXTS.clip.error;
       return;
     }
@@ -1818,13 +1818,6 @@ export class Game {
     }
     if (opts) opts.classList.toggle('hidden', Object.keys(variants).length === 0);
     const clipMeta = clip.meta || {};
-    // Атрибуция музыки по лицензии CC BY 4.0: название трека, автор и ссылки
-    if (d.clipCredits) {
-      const m = clipMeta.music;
-      const hasMusic = !!(m && m.title);
-      d.clipCredits.classList.toggle('hidden', !hasMusic);
-      if (hasMusic && d.clipMusicTitle) d.clipMusicTitle.textContent = m.title;
-    }
     if (meta) {
       const name = clipMeta.name ? `«${clipMeta.name}» · ` : '';
       const sizeMb = (sel.size / (1024 * 1024)).toFixed(1).replace('.', ',');
@@ -3406,12 +3399,6 @@ export class Game {
   //  TIKTOK UI: живой оверлей прямого эфира
   // ============================================================
 
-  /** Подпись звука эфира: название трека и автор, как в TikTok. */
-  musicLabel() {
-    const tr = this.sound && this.sound.currentTrack;
-    return tr ? `${tr.title} · ${tr.author}` : '';
-  }
-
   resetTikTok() {
     const t = this.tt;
     this.chatLines = [];
@@ -3422,7 +3409,7 @@ export class Game {
     t.viewers = 0;
     t.chatT = 1.0;
     t.heartT = 0.35;
-    t.sound = this.musicLabel() || TEXTS.tiktok.soundOriginal;
+    t.sound = TEXTS.tiktok.soundOriginal;
     t.shown = { likes: 0, comments: 0, fav: 0, share: 0, viewers: 0 };
     const d = this.dom;
     if (d.tiktokChat) d.tiktokChat.replaceChildren();
@@ -3512,11 +3499,11 @@ export class Game {
       this.pushChat(pick(TT_AUTO_CHAT));
     }
 
-    {
-      const want = this.musicLabel() || (this.night ? TEXTS.tiktok.soundNight : TEXTS.tiktok.soundOriginal);
+    if (d.ttSoundTitle) {
+      const want = this.night ? TEXTS.tiktok.soundNight : TEXTS.tiktok.soundOriginal;
       if (t.sound !== want) {
         t.sound = want;
-        if (d.ttSoundTitle) d.ttSoundTitle.textContent = want;
+        d.ttSoundTitle.textContent = want;
       }
     }
   }
