@@ -139,6 +139,9 @@ export class Game {
       tutorialSteps: document.getElementById('tutorialSteps'),
       btnHelp: document.getElementById('btnHelp'),
       controlsPanel: document.getElementById('controlsPanel'),
+      btnGuide: document.getElementById('btnGuide'),
+      screenGuide: document.getElementById('screenGuide'),
+      btnGuideClose: document.getElementById('btnGuideClose'),
       screenCutscene: document.getElementById('screenCutscene'),
       csKicker: document.getElementById('csKicker'),
       csChapter: document.getElementById('csChapter'),
@@ -409,7 +412,37 @@ export class Game {
       clip: this.dom.screenClip,
     };
     for (const el of Object.values(map)) el.classList.add('hidden');
+    if (this.isGuideOpen()) this.closeGuide();
     if (name && map[name]) map[name].classList.remove('hidden');
+  }
+
+  isGuideOpen() {
+    return !!(this.dom.screenGuide && !this.dom.screenGuide.classList.contains('hidden'));
+  }
+
+  openGuide() {
+    const d = this.dom;
+    if (!d.screenGuide || this.mode !== 'title') return;
+    // Панель «КНОПКИ» под справкой не нужна
+    d.controlsPanel.classList.add('hidden');
+    d.btnHelp.setAttribute('aria-expanded', 'false');
+    d.controlsPanel.closest('.screen')?.classList.remove('is-controls-open');
+    // На узком экране кнопка звука оказалась бы поверх угла окна
+    d.muteBtn.classList.add('hidden');
+    d.screenGuide.classList.remove('hidden');
+    d.screenGuide.scrollTop = 0;
+    const modal = d.screenGuide.querySelector('.modal');
+    if (modal) modal.scrollTop = 0;
+  }
+
+  closeGuide() {
+    const d = this.dom;
+    if (!d.screenGuide) return;
+    d.screenGuide.classList.add('hidden');
+    d.screenGuide.scrollTop = 0;
+    const modal = d.screenGuide.querySelector('.modal');
+    if (modal) modal.scrollTop = 0;
+    if (this.mode === 'title') d.muteBtn.classList.remove('hidden');
   }
 
   setHudVisible(v) {
@@ -432,6 +465,7 @@ export class Game {
     this.setHudVisible(false);
     this.hideLabels();
     this.fx.reset();
+    this.closeGuide();
     this.showScreen('title');
     this.updateBestUI();
     this.camera.fov = ARENA.titleFov;
@@ -678,6 +712,12 @@ export class Game {
       d.btnHelp.setAttribute('aria-expanded', open ? 'true' : 'false');
       d.controlsPanel.closest('.screen')?.classList.toggle('is-controls-open', open);
     });
+    d.btnGuide?.addEventListener('click', () => this.openGuide());
+    d.btnGuideClose?.addEventListener('click', () => this.closeGuide());
+    d.screenGuide?.addEventListener('click', (e) => {
+      // Клик или тап по затемнению вокруг окна закрывает справку
+      if (e.target === d.screenGuide) this.closeGuide();
+    });
     d.csNext.addEventListener('click', () => this.advanceCutscene());
     d.csSkip.addEventListener('click', () => this.endCutscene(true));
     d.screenCutscene.addEventListener('click', (e) => {
@@ -806,6 +846,15 @@ export class Game {
         if (code === 'Escape') {
           e.preventDefault();
           this.closeClip();
+        }
+        return;
+      }
+
+      // Открыта справка: Esc и Enter закрывают её, а не запускают эфир
+      if (this.isGuideOpen()) {
+        if (code === 'Escape' || code === 'Enter' || code === 'NumpadEnter') {
+          e.preventDefault();
+          this.closeGuide();
         }
         return;
       }
@@ -1027,6 +1076,7 @@ export class Game {
   // ============================================================
 
   startNewGame(opts = {}) {
+    this.closeGuide();
     this.resetClip();
     this.run = { bonks: 0, crits: 0, sandHits: 0, sent: 0, hitsTaken: 0, bestCombo: 0, time: 0, shifts: 0, poops: 0 };
     this.score = 0;

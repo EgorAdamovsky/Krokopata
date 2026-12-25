@@ -136,6 +136,7 @@
               <span class="btn__sub">Enter</span>
             </button>
             <button id="btnHelp" class="btn btn--ghost title-help-btn" type="button" aria-expanded="false" aria-controls="controlsPanel">❓ КНОПКИ</button>
+            <button id="btnGuide" class="btn btn--ghost title-help-btn" type="button">📖 СПРАВКА</button>
           </div>
 
           <div id="controlsPanel" class="controls-panel hidden">
@@ -163,6 +164,49 @@
         <div class="title-foot">
           <span>@krokopata_live</span>
           <span>#крокопата #эфир</span>
+        </div>
+      </section>
+
+      <!-- GUIDE: справка про крокодилов и эволюцию -->
+      <section id="screenGuide" class="screen screen--modal hidden" role="dialog" aria-modal="true" aria-labelledby="guideTitle">
+        <div class="modal modal--guide modal--tt">
+          <div class="modal__kicker"><span class="tt-live-dot"></span>@krokopata_live · ликбез</div>
+          <h2 id="guideTitle" class="modal__title">ЭВОЛЮЦИЯ КРОКОДИЛОВ</h2>
+          <p class="modal__lead">Крокодилы появились почти одновременно с динозаврами, пережили их и дожили до наших дней. Вот короткая история и самое интересное о зубастых соседях по планете.</p>
+
+          <ol class="guide-timeline">
+            <li class="guide-step">
+              <span class="guide-step__when"><span class="guide-step__age">≈230 млн лет назад</span><span class="guide-step__era">ТРИАС</span></span>
+              <p class="guide-step__text">Появляются первые крокодиломорфы: небольшие, юркие, на четырёх лапах. Они родня динозавров по ветви архозавров, а птицы вообще потомки динозавров. Так что крокодил ближе к воробью, чем к ящерице.</p>
+            </li>
+            <li class="guide-step">
+              <span class="guide-step__when"><span class="guide-step__age">≈200 млн лет назад</span><span class="guide-step__era">ЮРА</span></span>
+              <p class="guide-step__text">Большинство древних крокодилов живут на суше: длинные ноги, лёгкое тело, быстрый бег. Вода станет домом для их потомков гораздо позже.</p>
+            </li>
+            <li class="guide-step">
+              <span class="guide-step__when"><span class="guide-step__age">≈100 млн лет назад</span><span class="guide-step__era">МЕЛ</span></span>
+              <p class="guide-step__text">Дейнозух вырастает больше 10 метров и охотится на динозавров у воды. А в морях в это время плавают крокодилы с ластами и рыбьими хвостами.</p>
+            </li>
+            <li class="guide-step">
+              <span class="guide-step__when"><span class="guide-step__age">66 млн лет назад</span><span class="guide-step__era">ГРАНИЦА ВЕКОВ</span></span>
+              <p class="guide-step__text">Астероид добивает нептичьих динозавров. Полуводные холоднокровные крокодилы переживают катастрофу: им нужно меньше еды, а в воде проще переждать.</p>
+            </li>
+          </ol>
+
+          <div class="guide-facts">
+            <div class="guide-fact"><b class="guide-fact__ico">🐊</b><p><b>Чуть больше двух десятков видов</b> живёт на планете: настоящие крокодилы, аллигаторы, кайманы и гавиалы.</p></div>
+            <div class="guide-fact"><b class="guide-fact__ico">🦷</b><p><b>До 3000 зубов</b> вырастает за жизнь: они всё время обновляются. Жевать крокодил не умеет и рвёт добычу, крутясь всем телом.</p></div>
+            <div class="guide-fact"><b class="guide-fact__ico">💪</b><p><b>Хватка крупного крокодила</b> измеряется тоннами, а открывается пасть намного слабее: держат челюсти крепко, но раскрыть их проще, чем кажется.</p></div>
+            <div class="guide-fact"><b class="guide-fact__ico">❤️</b><p><b>Сердце четырёхкамерное</b>, как у птиц и млекопитающих. Под водой крокодил может пробыть до часа и дольше, замедлив пульс.</p></div>
+            <div class="guide-fact"><b class="guide-fact__ico">☀️</b><p><b>Холоднокровные:</b> греются на солнце с открытой пастью. Так они охлаждаются, а не зевают от скуки.</p></div>
+            <div class="guide-fact"><b class="guide-fact__ico">🏃</b><p><b>До 17 км/ч на суше</b> и до 30 км/ч в воде на короткой дистанции. Быстро выдыхаются, зато рывок внезапный.</p></div>
+          </div>
+
+          <p class="guide-note">В реальной жизни к диким крокодилам лучше не лезть: они быстрее, чем кажутся. В игре всё понарошку.</p>
+
+          <div class="btn-row btn-row--center">
+            <button id="btnGuideClose" class="btn btn--primary" type="button">ПОНЯТНО</button>
+          </div>
         </div>
       </section>
 
