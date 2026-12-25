@@ -239,6 +239,7 @@ export class Game {
       titleBest: document.getElementById('titleBest'),
       btnStart: document.getElementById('btnStart'),
       btnResume: document.getElementById('btnResume'),
+      btnViewPause: document.getElementById('btnViewPause'),
       btnPauseRestart: document.getElementById('btnPauseRestart'),
       btnPauseMenu: document.getElementById('btnPauseMenu'),
       btnNext: document.getElementById('btnNext'),
@@ -291,6 +292,8 @@ export class Game {
     this.slowmoCd = 0;
     this.slowZoom = 0;
     this.superZoom = 0;
+    // Вид камеры: 'fp' от первого лица, 'tp' от третьего лица (переключается клавишей V и в паузе)
+    this.viewMode = 'fp';
     this.noiseT = 0;
     this.qte = null;
     this.counterT = 0;
@@ -769,6 +772,7 @@ export class Game {
       this.advanceCutscene();
     });
     d.btnResume.addEventListener('click', () => this.resume());
+    d.btnViewPause?.addEventListener('click', () => this.toggleView());
     // Пауза на телефоне: на компьютере для этого есть Esc и P
     d.btnPauseMobile?.addEventListener('click', () => this.pause());
     d.btnPauseRestart.addEventListener('click', () => {
@@ -951,10 +955,16 @@ export class Game {
       }
 
       if (code === 'Space') {
-        // Свободного рывка нет: Пробел работает только как ответ на QTE
-        if (this.mode === 'playing') {
+        // Свободного рывка нет, а QTE теперь только на ЛКМ: Пробел в игре ничего не делает
+        if (this.mode === 'playing') e.preventDefault();
+        return;
+      }
+
+      if (code === 'KeyV') {
+        // Переключение вида от первого и третьего лица
+        if (this.mode === 'playing' || this.mode === 'paused') {
           e.preventDefault();
-          this.tryQte();
+          this.toggleView();
         }
         return;
       }
@@ -1251,7 +1261,7 @@ export class Game {
 
     this.fx.reset();
     this.viewmodel.reset();
-    this.viewmodel.setVisible(true);
+    this.applyViewMode();
 
     this.dom.crocLabels.classList.remove('hidden');
     this.dom.damageFlash.style.opacity = '0';
@@ -1301,9 +1311,35 @@ export class Game {
     this.startShift(n, { cutscene: cut });
   }
 
+  /** Показать или спрятать модель героя и лопату от первого лица под текущий вид камеры. */
+  applyViewMode() {
+    if (this.mode !== 'playing' && this.mode !== 'paused') return;
+    const tp = this.viewMode === 'tp';
+    if (this.avatar) this.avatar.group.visible = tp;
+    this.viewmodel.setVisible(!tp);
+  }
+
+  /** Переключить вид от первого лица на третье и обратно. */
+  toggleView() {
+    if (this.mode !== 'playing' && this.mode !== 'paused') return;
+    this.viewMode = this.viewMode === 'tp' ? 'fp' : 'tp';
+    this.applyViewMode();
+    if (this.dom.btnViewPause) {
+      this.dom.btnViewPause.textContent = this.viewMode === 'tp' ? '👁 ВИД: 3 ЛИЦА' : '👁 ВИД: 1 ЛИЦО';
+    }
+    this.sound.uiClick({ big: true });
+    if (this.mode === 'playing') {
+      if (this.viewMode === 'tp') this.popup(this.frontPopupPos(2.6), 'ВИД ОТ 3 ЛИЦА', 'dig', 'V, вернуть');
+      else this.popup(this.frontPopupPos(2.6), 'ВИД ОТ 1 ЛИЦА', 'dig', 'V, сменить');
+    }
+  }
+
   pause() {
     if (this.mode !== 'playing') return;
     this.mode = 'paused';
+    if (this.dom.btnViewPause) {
+      this.dom.btnViewPause.textContent = this.viewMode === 'tp' ? '👁 ВИД: 3 ЛИЦА' : '👁 ВИД: 1 ЛИЦО';
+    }
     this.attackHeld = false;
     this.sandHeld = false;
     clearKeys(this.keys);
@@ -2014,10 +2050,9 @@ export class Game {
     p.speedFactor = 0;
     p.bobPhase = 0;
     p.crouch = 0;
-    // Модель героя снова прячется: дальше игра идёт от первого лица
-    if (this.avatar) this.avatar.group.visible = false;
+    // Вид из глаза или из-за спины героя: модель и лопата от первого лица зависят от режима
     this.viewmodel.reset();
-    this.viewmodel.setVisible(true);
+    this.applyViewMode();
     this.setHudVisible(true);
     d.crocLabels.classList.remove('hidden');
     d.tutorial?.classList.toggle('hidden', !this.tutorialWanted);
@@ -2704,14 +2739,14 @@ export class Game {
     this.startQte(croc);
   }
 
-  /** Что показать в центре кольца QTE: на компьютере обе клавиши, на телефоне кнопку с лопатой. */
+  /** Что показать в центре кольца QTE: на компьютере ЛКМ, на телефоне кнопку с лопатой. */
   qteKeyHtml() {
     return this.mobile
       ? '<span class="qte__tap"><span class="shovel-ico" aria-hidden="true"></span></span>'
-      : '<span class="qte__kbd">ПРОБЕЛ</span><span class="qte__or">или</span><span class="qte__kbd">ЛКМ</span>';
+      : '<span class="qte__kbd">ЛКМ</span>';
   }
 
-  /** QTE в супер-слоу-мо: кольцо сжимается, надо успеть нажать Пробел, ЛКМ, кнопку лопаты или тап по кольцу. */
+  /** QTE в супер-слоу-мо: компактное кольцо внизу экрана сжимается, надо успеть нажать ЛКМ, кнопку лопаты или тап по кольцу. */
   startQte(croc) {
     const d = this.dom;
     if (!d.qteOverlay) return;
@@ -3074,17 +3109,14 @@ export class Game {
     const p = this.player;
     const cam = this.camera;
     const crouchK = dying ? 0 : clamp(p.crouch || 0, 0, 1);
-    const sup = dying ? 0 : this.superZoom;
-    cam.fov = ARENA.baseFov + this.fovPunch - this.slowZoom * SLOWMO.fov - sup * SLOWMO.superFov - crouchK * NIGHT.crouchFov;
+    // Слоу-мо не трогает FOV и не двигает камеру: картинка остаётся чёткой, без зума и каши
+    cam.fov = ARENA.baseFov + this.fovPunch - crouchK * NIGHT.crouchFov;
     cam.updateProjectionMatrix();
 
-    // Слоу-мо: камера чуть приседает, наклоняется и подъезжает вперёд, как в кино.
-    // В супер-слоу-мо она подъезжает ещё ближе и сильнее кренится в такт.
-    const sz = dying ? 0 : this.slowZoom;
-    let eye = EYE - crouchK * NIGHT.crouchEye + Math.sin(p.bobPhase * 2) * 0.032 * p.speedFactor - sz * 0.05;
-    let roll = Math.cos(p.bobPhase) * 0.006 * p.speedFactor + sz * 0.05 * Math.sin(time * 2.4) + sup * 0.035 * Math.sin(time * 3.4) + crouchK * 0.035;
+    let eye = EYE - crouchK * NIGHT.crouchEye + Math.sin(p.bobPhase * 2) * 0.032 * p.speedFactor;
+    let roll = Math.cos(p.bobPhase) * 0.006 * p.speedFactor + crouchK * 0.035;
     let yaw = p.yaw;
-    let pitch = p.pitch + sz * 0.022 + sup * 0.012 + crouchK * 0.03;
+    let pitch = p.pitch + crouchK * 0.03;
 
     if (dying) {
       const k = easeInOut(clamp(this.deathT / 0.85, 0, 1));
@@ -3098,8 +3130,20 @@ export class Game {
     const sx = (Math.sin(time * 83.0) * 0.055 + Math.sin(time * 47.3 + 1.7) * 0.03) * s;
     const sy = (Math.sin(time * 71.0 + 0.9) * 0.05 + Math.sin(time * 39.1) * 0.022) * s;
 
-    const push = sz * 0.14 + sup * 0.16;
-    cam.position.set(p.x - Math.sin(yaw) * push + sx, eye + sy, p.z - Math.cos(yaw) * push);
+    if (this.viewMode === 'tp' && !dying) {
+      // Вид от третьего лица: камера за спиной героя, цель взгляда впереди,
+      // мышь так же поднимает и опускает прицел, а поле зрения и скорость не меняются
+      const dist = 3.3;
+      const camY = 2.0 + p.crouch * -0.45;
+      const lookX = p.x - Math.sin(p.yaw) * 4.2;
+      const lookZ = p.z - Math.cos(p.yaw) * 4.2;
+      const lookY = 1.35 + Math.tan(clamp(p.pitch, -1.0, 0.8)) * 2.6;
+      cam.position.set(p.x + Math.sin(p.yaw) * dist + sx, camY + sy, p.z + Math.cos(p.yaw) * dist);
+      cam.lookAt(lookX, lookY, lookZ);
+      return;
+    }
+
+    cam.position.set(p.x + sx, eye + sy, p.z);
     cam.rotation.order = 'YXZ';
     cam.rotation.y = yaw + Math.sin(time * 67.0 + 2.0) * 0.02 * s;
     cam.rotation.x = pitch + Math.sin(time * 73.0 + 1.1) * 0.02 * s;
@@ -3533,7 +3577,7 @@ export class Game {
           kicker: 'ПРАВИЛА ХАЙПА',
           chapter: 'ЭКШЕН!',
           title: 'СНИМАЙ ВСЁ',
-          text: '⛏️ ЛКМ: бонк и песок · ⛱️ ПКМ: бросок · ПРОБЕЛ: уворот в слоу-мо · 🤫 SHIFT',
+          text: '⛏️ ЛКМ: бонк и песок · ⛱️ ПКМ: бросок · 🎯 в слоу-мо: ЛКМ · 👁 V: вид от 3 лица · 🤫 SHIFT',
         },
       ];
     }
@@ -3667,7 +3711,7 @@ export class Game {
     d.muteBtn.classList.remove('hidden');
     this.mode = 'playing';
     this.viewmodel.reset();
-    this.viewmodel.setVisible(true);
+    this.applyViewMode();
     this.setHudVisible(true);
     d.crocLabels.classList.remove('hidden');
     d.tutorial.classList.toggle('hidden', !this.tutorialWanted);

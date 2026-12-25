@@ -138,8 +138,10 @@ button {
   mix-blend-mode: screen;
 }
 
+/* Без большой вспышки и мельтешения: слоу-мо показывает лёгкий холодный виньет и полосы */
 #app.is-slowmo #slowFlash {
-  animation: slow-flash 0.6s ease-out both;
+  animation: none;
+  opacity: 0;
 }
 
 @keyframes slow-flash {
@@ -169,8 +171,8 @@ button {
 }
 
 #app.is-slowmo #speedLines {
-  opacity: 0.62;
-  animation: speed-pulse 0.95s ease-in-out infinite;
+  opacity: 0;
+  animation: none;
 }
 
 @keyframes speed-pulse {
@@ -184,9 +186,9 @@ button {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Картинка не масштабируется и не мылится: так видно, куда именно бросился крокодил */
 #app.is-slowmo #game {
-  filter: saturate(1.5) contrast(1.1) brightness(0.9);
-  transform: scale(1.035);
+  filter: saturate(1.12) contrast(1.03);
 }
 
 .cinema-bars {
@@ -245,7 +247,8 @@ button {
 }
 
 #app.is-super #superBurst i {
-  animation: super-ring 0.62s cubic-bezier(0.16, 0.8, 0.3, 1) both;
+  animation: none;
+  opacity: 0;
 }
 
 #app.is-super #superBurst i:nth-child(2) {
@@ -265,21 +268,16 @@ button {
 }
 
 #app.is-super #slowVignette {
-  background: radial-gradient(ellipse at 50% 46%, transparent 24%, rgba(48, 108, 215, 0.4) 72%, rgba(5, 10, 34, 0.82) 100%);
+  background: radial-gradient(ellipse at 50% 46%, transparent 34%, rgba(48, 108, 215, 0.32) 76%, rgba(5, 10, 34, 0.62) 100%);
 }
 
 #app.is-super #speedLines {
-  opacity: 0.82;
-  animation-duration: 0.5s;
+  opacity: 0;
+  animation: none;
 }
 
 #app.is-super #game {
-  filter: saturate(1.75) contrast(1.16) brightness(0.84);
-  transform: scale(1.06);
-}
-
-#app.is-super .cinema-bars i {
-  height: 8vh;
+  filter: saturate(1.16) contrast(1.04);
 }
 
 /* Ночной стелс-индикатор */
@@ -3179,10 +3177,11 @@ a.title-kicker:hover {
 .qte {
   position: absolute;
   left: 50%;
-  top: 38%;
-  width: 180px;
-  height: 180px;
-  margin: -90px 0 0 -90px;
+  top: auto;
+  bottom: 16%;
+  width: 116px;
+  height: 116px;
+  margin: 0 0 0 -58px;
   z-index: 27;
   /* Кольцо само ловит тап и клик: это и есть кнопка уворота */
   pointer-events: auto;
@@ -3216,7 +3215,7 @@ a.title-kicker:hover {
 .qte__ring::before {
   content: '';
   position: absolute;
-  inset: 25px;
+  inset: 17px;
   border-radius: 50%;
   background: radial-gradient(circle at 50% 42%, rgba(30, 16, 26, 0.86), rgba(8, 5, 10, 0.92));
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 10px 30px rgba(0, 0, 0, 0.45);
@@ -3231,14 +3230,14 @@ a.title-kicker:hover {
   height: 100%;
   margin: -50% 0 0 -50%;
   border-radius: 50%;
-  border: 3px solid rgba(255, 255, 255, 0.7);
-  box-shadow: 0 0 18px rgba(120, 240, 255, 0.45), inset 0 0 16px rgba(120, 240, 255, 0.25);
-  transform: scale(calc(1 - var(--p, 0) * 0.6));
+  border: 2px solid rgba(255, 255, 255, 0.7);
+  box-shadow: 0 0 14px rgba(120, 240, 255, 0.45), inset 0 0 12px rgba(120, 240, 255, 0.25);
+  transform: scale(calc(1 - var(--p, 0) * 0.55));
   opacity: calc(0.95 - var(--p, 0) * 0.65);
   will-change: transform, opacity;
 }
 
-/* В центре кольца на компьютере обе клавиши: ПРОБЕЛ или ЛКМ */
+/* В центре кольца: на компьютере ЛКМ, на телефоне кнопка с лопатой */
 .qte__key {
   position: relative;
   z-index: 2;
@@ -3252,10 +3251,10 @@ a.title-kicker:hover {
 
 .qte__kbd {
   display: block;
-  padding: 5px 13px 4px;
-  border-radius: 10px;
+  padding: 4px 11px 3px;
+  border-radius: 9px;
   font-family: var(--display);
-  font-size: 19px;
+  font-size: 16px;
   line-height: 1.15;
   letter-spacing: 0.03em;
   white-space: nowrap;
@@ -3284,13 +3283,13 @@ a.title-kicker:hover {
 /* Круглый бейдж с лопатой: на телефоне в окне QTE и на любом экране после успеха */
 .qte__tap,
 .qte__boom {
-  width: 76px;
-  height: 76px;
+  width: 54px;
+  height: 54px;
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  font-size: 40px;
+  font-size: 28px;
   line-height: 1;
   color: #fff;
   background: linear-gradient(180deg, #ff5d6c, #ff0050);
@@ -3319,12 +3318,13 @@ a.title-kicker:hover {
   right: 0;
   margin-inline: auto;
   width: fit-content;
-  top: calc(100% + 12px);
-  padding: 7px 18px 5px;
-  border-radius: 11px;
+  top: auto;
+  bottom: calc(100% + 26px);
+  padding: 5px 14px 4px;
+  border-radius: 10px;
   background: #ffd166;
   color: #1d110c;
-  font-size: 24px;
+  font-size: 20px;
   letter-spacing: 0.04em;
   box-shadow: 0 4px 0 rgba(0, 0, 0, 0.35);
   animation: qte-in 0.18s 0.04s cubic-bezier(0.2, 1.4, 0.4, 1) both;
@@ -3333,9 +3333,10 @@ a.title-kicker:hover {
 .qte__sub {
   left: 50%;
   transform: translateX(-50%);
-  top: calc(100% + 54px);
+  top: auto;
+  bottom: calc(100% + 4px);
   font-family: var(--body);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.16em;
   color: #fff;
@@ -3577,19 +3578,19 @@ a.title-kicker:hover {
   }
 
   .qte {
-    top: 34%;
-    width: 150px;
-    height: 150px;
-    margin: -75px 0 0 -75px;
+    bottom: 14%;
+    width: 104px;
+    height: 104px;
+    margin: 0 0 0 -52px;
   }
 
   .qte__ring::before {
-    inset: 21px;
+    inset: 15px;
   }
 
   .qte__kbd {
     padding: 4px 10px 3px;
-    font-size: 16px;
+    font-size: 15px;
     border-radius: 8px;
   }
 
@@ -3599,20 +3600,22 @@ a.title-kicker:hover {
 
   .qte__tap,
   .qte__boom {
-    width: 64px;
-    height: 64px;
-    font-size: 34px;
-    border-width: 2.5px;
+    width: 48px;
+    height: 48px;
+    font-size: 25px;
+    border-width: 2px;
   }
 
   .qte__label {
-    top: calc(100% + 8px);
-    font-size: 19px;
-    padding: 5px 13px 4px;
+    top: auto;
+    bottom: calc(100% + 22px);
+    font-size: 18px;
+    padding: 4px 12px 4px;
   }
 
   .qte__sub {
-    top: calc(100% + 42px);
+    top: auto;
+    bottom: calc(100% + 2px);
     font-size: 11px;
   }
 
@@ -3775,7 +3778,7 @@ a.title-kicker:hover {
 }
 
 #app.is-mobile .qte {
-  top: 36%;
+  bottom: 15%;
 }
 
 /* Пока QTE активно, прицел не мешает плашке с кнопкой */
@@ -3838,32 +3841,34 @@ a.title-kicker:hover {
   }
 
   #app.is-mobile .qte {
-    top: 44%;
-    width: 130px;
-    height: 130px;
-    margin: -65px 0 0 -65px;
+    bottom: 9%;
+    width: 104px;
+    height: 104px;
+    margin: 0 0 0 -52px;
   }
 
   #app.is-mobile .qte__ring::before {
-    inset: 18px;
+    inset: 15px;
   }
 
   #app.is-mobile .qte__tap,
   #app.is-mobile .qte__boom {
-    width: 60px;
-    height: 60px;
-    font-size: 30px;
-    border-width: 2.5px;
+    width: 48px;
+    height: 48px;
+    font-size: 25px;
+    border-width: 2px;
   }
 
   #app.is-mobile .qte__label {
-    top: calc(100% + 6px);
-    font-size: 17px;
-    padding: 4px 11px 3px;
+    top: auto;
+    bottom: calc(100% + 22px);
+    font-size: 16px;
+    padding: 4px 10px 3px;
   }
 
   #app.is-mobile .qte__sub {
-    top: calc(100% + 36px);
+    top: auto;
+    bottom: calc(100% + 2px);
     font-size: 10px;
   }
 
