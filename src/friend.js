@@ -1,29 +1,55 @@
 import * as THREE from 'three';
 import { ARENA, SHOVEL, clamp, wrapAngle } from './config.js';
 
-// Друг-оператор и модель самого тиктокера. Оба низкополигональные, в стиле крокодилов.
+// Друг-оператор и модель самого тиктокера. Оба собраны из округлых форм
+// (капсулы, сферы, цилиндры) в том же стилизованном духе, что и крокодилы.
 // Друг бегает рядом с игроком и снимает его со стороны, а модель игрока видна
 // только в кадре камеры друга: в первом лице она всегда спрятана.
 const POOL = ARENA.pool;
-// В бою и на бегу оператор держится сзади-справа, чтобы не лезть под руку,
-// а в покое выбегает вперёд-справа и снимает игрока крупным планом.
-const BEHIND_RIGHT = 2.2;
-const BEHIND_BACK = 2.4;
-const FRONT_DIST = 3.6;
+// В бою и на бегу оператор держится сзади-справа, чтобы не лезть под руку
+// и не толкаться в кадре, а в покое выбегает вперёд-справа и снимает крупным планом.
+const BEHIND_RIGHT = 2.8;
+const BEHIND_BACK = 3.0;
+const FRONT_DIST = 4.2;
 const FRONT_ANGLE = 0.58;
 // Куда смотрит камера друга относительно игрока: в бою вперёд по взгляду,
 // чтобы в кадр попадали крокодилы, а в покое почти на самого игрока.
 const BEHIND_LEAD = 0.75;
 const FRONT_LEAD = 0.3;
+// На вступительном перелазе герой лезет через пролёт левее центрального столба,
+// а оператор снимает его с этой точки внутри вольера. Стоит левее пролёта, на одной
+// стороне со столбом: так столб не перекрывает разбег снаружи, а герой, спрыгнув,
+// пробегает в паре метров правее камеры, не задевая оператора.
+export const CLIMB_SPOT = { x: -3.2, z: 15.0 };
 const FRIEND_BOUND = ARENA.playerBound + 0.5;
 const FRIEND_FOV = 56;
 
 function mat(color, opts = {}) {
-  return new THREE.MeshStandardMaterial({ color, roughness: 0.82, metalness: 0.02, flatShading: true, ...opts });
+  return new THREE.MeshStandardMaterial({ color, roughness: 0.82, metalness: 0.02, ...opts });
 }
 
 function box(w, h, d, material, x = 0, y = 0, z = 0) {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+  mesh.position.set(x, y, z);
+  return mesh;
+}
+
+function capsule(radius, length, material, x = 0, y = 0, z = 0, radial = 12) {
+  const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(radius, length, 4, radial), material);
+  mesh.position.set(x, y, z);
+  return mesh;
+}
+
+function sphere(radius, material, x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1, seg = 16) {
+  const geo = new THREE.SphereGeometry(radius, seg, Math.max(8, Math.round(seg * 0.75)));
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.position.set(x, y, z);
+  mesh.scale.set(sx, sy, sz);
+  return mesh;
+}
+
+function cyl(rTop, rBottom, h, material, x = 0, y = 0, z = 0, seg = 14) {
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBottom, h, seg), material);
   mesh.position.set(x, y, z);
   return mesh;
 }
@@ -94,12 +120,15 @@ export function createFriend(scene) {
   group.name = 'friend';
 
   const skin = mat(0xe9b48c);
+  const skinDark = mat(0xd39a74);
   const hoodie = mat(0x3d5afe);
   const hoodieDark = mat(0x24308a);
   const pants = mat(0x2a2f3d);
   const shoe = mat(0xf4f4f4);
   const hair = mat(0x241a14);
   const dark = mat(0x14161c, { roughness: 0.35 });
+  const white = mat(0xf7f4ef, { roughness: 0.35 });
+  const mouthMat = mat(0x7c3a34);
   const stick = mat(0x3d424e, { metalness: 0.55, roughness: 0.35 });
   const ledMat = new THREE.MeshStandardMaterial({
     color: 0xff3b47,
@@ -108,52 +137,84 @@ export function createFriend(scene) {
     roughness: 0.4,
   });
 
-  // Ноги на шарнирах в бедре
-  const legL = new THREE.Group();
-  legL.position.set(-0.13, 0.86, 0);
-  legL.add(box(0.2, 0.8, 0.22, pants, 0, -0.4, 0));
-  legL.add(box(0.22, 0.12, 0.34, shoe, 0, -0.8, -0.05));
-  const legR = new THREE.Group();
-  legR.position.set(0.13, 0.86, 0);
-  legR.add(box(0.2, 0.8, 0.22, pants, 0, -0.4, 0));
-  legR.add(box(0.22, 0.12, 0.34, shoe, 0, -0.8, -0.05));
+  // Ноги на шарнирах в бедре: капсулы, манжеты и кроссовки
+  const makeLeg = (sideX) => {
+    const leg = new THREE.Group();
+    leg.position.set(sideX, 0.86, 0);
+    leg.add(capsule(0.088, 0.24, pants, 0, -0.18, 0));
+    leg.add(capsule(0.072, 0.24, pants, 0, -0.56, 0.012));
+    leg.add(cyl(0.074, 0.078, 0.07, hoodieDark, 0, -0.7, 0.012));
+    // Кроссовок: подошва, округлый верх и язычок
+    leg.add(box(0.15, 0.05, 0.3, shoe, 0, -0.82, -0.055));
+    leg.add(sphere(0.085, shoe, 0, -0.775, -0.055, 0.95, 0.72, 1.75));
+    leg.add(sphere(0.062, pants, 0, -0.77, 0.02, 1.04, 0.9, 1.05));
+    return leg;
+  };
+  const legL = makeLeg(-0.13);
+  const legR = makeLeg(0.13);
   group.add(legL, legR);
 
   const upper = new THREE.Group();
   upper.position.set(0, 0.86, 0);
-  upper.add(box(0.5, 0.64, 0.3, hoodie, 0, 0.32, 0));
-  upper.add(box(0.3, 0.15, 0.3, hoodieDark, 0, 0.66, 0.08));
-  upper.add(box(0.34, 0.1, 0.08, hoodieDark, 0, 0.2, -0.15));
 
+  // Торс худи: округлый, чуть приплюснут спереди-сзади
+  const torso = capsule(0.195, 0.3, hoodie, 0, 0.31, 0, 16);
+  torso.scale.set(1.02, 1, 0.76);
+  upper.add(torso);
+  const hem = cyl(0.2, 0.195, 0.09, hoodieDark, 0, 0.035, 0, 16);
+  hem.scale.z = 0.78;
+  upper.add(hem);
+  // Капюшон на шее сзади, карман-кенгуру и белые шнурки
+  upper.add(sphere(0.155, hoodieDark, 0, 0.6, 0.085, 1.08, 0.62, 0.82));
+  upper.add(sphere(0.12, hoodieDark, 0, 0.16, -0.135, 1.0, 0.42, 0.24));
+  upper.add(box(0.018, 0.12, 0.012, white, 0.05, 0.47, -0.152));
+  upper.add(box(0.018, 0.12, 0.012, white, -0.05, 0.47, -0.152));
+
+  // Голова: шея, череп, уши, нос, глаза, брови, рот и кепка задом наперёд
   const head = new THREE.Group();
   head.position.set(0, 0.76, 0);
-  head.add(box(0.3, 0.32, 0.3, skin, 0, 0.13, 0));
-  head.add(box(0.33, 0.12, 0.33, hair, 0, 0.31, 0));
-  // Козырёк кепки назад: он же смотрит на игрока, когда друг бежит рядом
-  head.add(box(0.26, 0.04, 0.2, hair, 0, 0.27, 0.25));
-  head.add(box(0.07, 0.035, 0.02, dark, -0.08, 0.16, -0.155));
-  head.add(box(0.07, 0.035, 0.02, dark, 0.08, 0.16, -0.155));
+  head.add(cyl(0.055, 0.062, 0.12, skin, 0, 0.0, 0));
+  head.add(sphere(0.15, skin, 0, 0.145, 0, 0.94, 1.06, 0.96, 18));
+  head.add(sphere(0.024, skinDark, -0.15, 0.135, 0.012, 0.7, 1, 0.9));
+  head.add(sphere(0.024, skinDark, 0.15, 0.135, 0.012, 0.7, 1, 0.9));
+  head.add(sphere(0.03, skin, 0, 0.12, -0.148, 0.85, 1, 1));
+  for (const sx of [-1, 1]) {
+    head.add(sphere(0.032, white, sx * 0.057, 0.165, -0.126, 1, 0.9, 0.55));
+    head.add(sphere(0.016, dark, sx * 0.057, 0.163, -0.146, 1, 1, 0.6));
+    const brow = box(0.07, 0.018, 0.018, hair, sx * 0.06, 0.215, -0.135);
+    brow.rotation.z = -sx * 0.12;
+    head.add(brow);
+  }
+  head.add(sphere(0.045, mouthMat, 0, 0.075, -0.138, 1, 0.3, 0.32));
+  // Кепка: купол, козырёк сзади, пуговка и волосы из-под кепки
+  head.add(sphere(0.158, dark, 0, 0.245, 0.01, 1.0, 0.62, 1.0, 18));
+  head.add(sphere(0.105, dark, 0, 0.245, 0.2, 1.35, 0.2, 1.15));
+  head.add(cyl(0.022, 0.022, 0.018, hair, 0, 0.36, 0.01));
+  head.add(sphere(0.152, hair, 0, 0.16, 0.045, 0.98, 0.72, 0.98));
   upper.add(head);
 
   // Левая рука качается при беге
-  const armL = new THREE.Group();
-  armL.position.set(-0.31, 0.58, 0);
-  armL.add(box(0.15, 0.46, 0.17, hoodie, 0, -0.23, 0));
-  armL.add(box(0.13, 0.13, 0.14, skin, 0, -0.51, 0));
+  const makeSleeve = (sideX) => {
+    const arm = new THREE.Group();
+    arm.position.set(sideX, 0.55, 0);
+    arm.add(sphere(0.095, hoodie, 0, 0, 0, 1, 0.9, 0.95));
+    arm.add(capsule(0.07, 0.28, hoodie, 0, -0.21, 0));
+    arm.add(cyl(0.062, 0.058, 0.06, hoodieDark, 0, -0.39, 0));
+    arm.add(sphere(0.058, skin, 0, -0.44, 0.005, 0.92, 1.1, 0.95));
+    return arm;
+  };
+  const armL = makeSleeve(-0.27);
   upper.add(armL);
 
   // Правая рука вытянута вперёд и держит селфи-палку с телефоном
-  const armR = new THREE.Group();
-  armR.position.set(0.31, 0.58, 0);
+  const armR = makeSleeve(0.27);
   armR.rotation.set(-1.15, 0, 0.18);
-  armR.add(box(0.15, 0.46, 0.17, hoodie, 0, -0.23, 0));
-  armR.add(box(0.13, 0.13, 0.14, skin, 0, -0.51, 0));
   upper.add(armR);
 
   // Селфи-палка и телефон перед другом
-  upper.add(box(0.035, 0.56, 0.035, stick, 0.42, 0.68, -0.46));
+  upper.add(cyl(0.018, 0.018, 0.56, stick, 0.4, 0.66, -0.43, 10));
   const phone = new THREE.Group();
-  phone.position.set(0.42, 1.02, -0.46);
+  phone.position.set(0.4, 1.0, -0.43);
   phone.rotation.x = 0.16;
   phone.add(box(0.13, 0.24, 0.028, dark, 0, 0, 0));
   phone.add(box(0.105, 0.2, 0.01, mat(0x4fc3f7, { emissive: 0x2a7fb8, emissiveIntensity: 0.7, roughness: 0.3 }), 0, 0, -0.017));
@@ -191,15 +252,25 @@ export function createFriend(scene) {
     _ready: false,
 
     // Поставить друга на место у игрока (старт ролика, возврат в меню)
-    snapTo(px, pz, yaw, fk = 0, frontAngle = FRONT_ANGLE) {
-      targetSpot(px, pz, yaw, this.side, fk, frontAngle, _spot);
-      if (!spotValid(_spot.x, _spot.z)) {
-        targetSpot(px, pz, yaw, -this.side, fk, frontAngle, _spot);
-        if (spotValid(_spot.x, _spot.z)) this.side = -this.side;
-        else clampToArena(_spot.x, _spot.z, _spot);
+    snapTo(px, pz, yaw, fk = 0, frontAngle = FRONT_ANGLE, at = null) {
+      if (at) {
+        // Явная точка: например, место оператора на вступительном перелазе
+        this.x = at.x;
+        this.z = at.z;
+      } else {
+        targetSpot(px, pz, yaw, this.side, fk, frontAngle, _spot);
+        if (!spotValid(_spot.x, _spot.z)) {
+          targetSpot(px, pz, yaw, -this.side, fk, frontAngle, _spot);
+          if (spotValid(_spot.x, _spot.z)) this.side = -this.side;
+          else {
+            // Обе стороны вне арены: прижимаем к арене ту, что за спиной-справа изначально
+            targetSpot(px, pz, yaw, this.side, fk, frontAngle, _spot);
+            clampToArena(_spot.x, _spot.z, _spot);
+          }
+        }
+        this.x = _spot.x;
+        this.z = _spot.z;
       }
-      this.x = _spot.x;
-      this.z = _spot.z;
       this.vx = 0;
       this.vz = 0;
       this.sideCooldown = 0;
@@ -213,14 +284,15 @@ export function createFriend(scene) {
     },
 
     update(dt, time, info) {
-      // В меню и катсценах оператор не светится, играет только в дубле
-      const visible = info.mode !== 'title' && info.mode !== 'cutscene';
-      group.visible = visible;
-      if (!visible) {
+      // В меню оператор не светится. В катсцене он продолжает снимать для ролика,
+      // но в главном кадре его прячут слайды, поэтому группа скрыта.
+      if (info.mode === 'title') {
+        group.visible = false;
         this.recording = false;
         this._ready = false;
         return;
       }
+      group.visible = info.mode !== 'cutscene';
       const p = info;
       const frontAngle = info.frontAngle || FRONT_ANGLE;
       if (!this._ready) this.snapTo(p.x, p.z, p.yaw, 0, frontAngle);
@@ -240,16 +312,22 @@ export function createFriend(scene) {
 
       // Куда встать: сзади-справа или впереди-справа. У забора или бассейна меняем сторону,
       // а если некуда совсем, аккуратно прижимаемся к арене.
-      targetSpot(p.x, p.z, p.yaw, this.side, fk, frontAngle, _spot);
-      if (this.sideCooldown > 0) this.sideCooldown = Math.max(0, this.sideCooldown - stepDt);
-      if (!spotValid(_spot.x, _spot.z) && this.sideCooldown <= 0) {
-        targetSpot(p.x, p.z, p.yaw, -this.side, fk, frontAngle, _spot);
-        if (spotValid(_spot.x, _spot.z)) {
-          this.side = -this.side;
-          this.sideCooldown = 0.8;
-        } else {
-          targetSpot(p.x, p.z, p.yaw, this.side, fk, frontAngle, _spot);
-          clampToArena(_spot.x, _spot.z, _spot);
+      // На вступительном перелазе оператор стоит на своей точке у входа и снимает со стороны.
+      if (info.mode === 'climb') {
+        _spot.x = CLIMB_SPOT.x;
+        _spot.z = CLIMB_SPOT.z;
+      } else {
+        targetSpot(p.x, p.z, p.yaw, this.side, fk, frontAngle, _spot);
+        if (this.sideCooldown > 0) this.sideCooldown = Math.max(0, this.sideCooldown - stepDt);
+        if (!spotValid(_spot.x, _spot.z) && this.sideCooldown <= 0) {
+          targetSpot(p.x, p.z, p.yaw, -this.side, fk, frontAngle, _spot);
+          if (spotValid(_spot.x, _spot.z)) {
+            this.side = -this.side;
+            this.sideCooldown = 0.8;
+          } else {
+            targetSpot(p.x, p.z, p.yaw, this.side, fk, frontAngle, _spot);
+            clampToArena(_spot.x, _spot.z, _spot);
+          }
         }
       }
 
@@ -299,6 +377,7 @@ export function createFriend(scene) {
       upper.position.y = 0.86 + Math.abs(Math.sin(this.phase)) * 0.05 * this.moveK;
       upper.rotation.x = -0.06 - 0.1 * this.moveK;
       upper.rotation.z = Math.sin(this.phase) * 0.04 * this.moveK;
+      head.rotation.y = Math.sin(time * 0.8) * 0.08;
       phone.rotation.z = Math.sin(time * 1.3) * 0.05 + Math.sin(this.phase) * 0.03 * this.moveK;
 
       this.recording = !!p.recording;
@@ -314,9 +393,15 @@ export function createFriend(scene) {
       const fwdX = -Math.sin(p.yaw);
       const fwdZ = -Math.cos(p.yaw);
       const cr = clamp(p.crouch || 0, 0, 1);
-      const lead = info.dead ? 0.3 : BEHIND_LEAD + (FRONT_LEAD - BEHIND_LEAD) * fk;
+      const lift = p.lift || 0;
+      // На вступлении (разбег, перелаз и забег в вольер) камера смотрит прямо на героя:
+      // в узком кадре 9:16 даже небольшой запас вперёд по взгляду уводит его к краю.
+      const climbing = info.mode === 'climb' || (typeof p.climb === 'number' ? p.climb >= 0 : lift > 0.02);
+      // Когда герой лезет наверх, оператор чуть поднимает телефон, чтобы видеть его поверх жерди
+      camera.position.y = 1.98 + clamp(lift * 0.26, 0, 0.45);
+      const lead = info.dead ? 0.3 : climbing ? 0.02 : BEHIND_LEAD + (FRONT_LEAD - BEHIND_LEAD) * fk;
       const lookX = p.x + fwdX * lead + Math.sin(time * 7.1) * 0.04 + Math.sin(time * 12.7 + 1.3) * 0.014 + clamp(this.vx, -6, 6) * 0.03;
-      const lookY = 1.06 - cr * 0.38 + Math.sin(time * 8.3 + 0.7) * 0.032 + Math.sin(time * 15.1) * 0.011;
+      const lookY = 1.06 - cr * 0.38 + lift * 1.02 + Math.sin(time * 8.3 + 0.7) * 0.032 + Math.sin(time * 15.1) * 0.011;
       const lookZ = p.z + fwdZ * lead + Math.sin(time * 6.1 + 2.1) * 0.04 + clamp(this.vz, -6, 6) * 0.03;
       camera.lookAt(lookX, lookY, lookZ);
       camera.rotateZ(Math.sin(time * 1.7) * 0.016 + Math.sin(this.phase) * 0.035 * this.moveK + clamp(speed / 8, 0, 1) * 0.02);
@@ -337,28 +422,36 @@ export function createAvatar(scene) {
   root.visible = false;
 
   const skin = mat(0xf0bd96);
+  const skinDark = mat(0xd99c74);
   const hoodie = mat(0xffc233);
   const hoodieDark = mat(0xd98a12);
   const pants = mat(0x2f4a7a);
+  const pantsDark = mat(0x22375c);
   const shoe = mat(0xf5f5f5);
   const cap = mat(0xe63946);
+  const capDark = mat(0xb62a36);
   const hair = mat(0x2a1d15);
   const dark = mat(0x15171d);
+  const white = mat(0xf7f4ef, { roughness: 0.35 });
+  const mouthMat = mat(0x8c2f2f);
   const steel = mat(0x8a9099, { metalness: 0.55, roughness: 0.42 });
   const wood = mat(0xa9743f);
   const sandMat = mat(0xe3c27a);
   const poopMat = mat(0x6b4a2b);
 
-  // Ноги: бедро-шарнир, внутри колено-шарнир с голенью
+  // Ноги: бедро-шарнир, внутри колено-шарнир с голенью, кроссовок с подошвой
   const makeLeg = (sideX) => {
     const hip = new THREE.Group();
     hip.position.set(sideX, 0.82, 0);
-    const thigh = box(0.19, 0.42, 0.2, pants, 0, -0.21, 0);
-    hip.add(thigh);
+    hip.add(capsule(0.09, 0.24, pants, 0, -0.21, 0));
+    hip.add(sphere(0.095, pants, 0, 0, 0, 1, 0.85, 0.95));
     const knee = new THREE.Group();
     knee.position.set(0, -0.42, 0);
-    knee.add(box(0.17, 0.38, 0.18, pants, 0, -0.19, 0));
-    knee.add(box(0.2, 0.11, 0.32, shoe, 0, -0.38, -0.05));
+    knee.add(capsule(0.073, 0.24, pants, 0, -0.19, 0.01));
+    knee.add(cyl(0.074, 0.078, 0.07, pantsDark, 0, -0.395, 0.01));
+    knee.add(box(0.15, 0.05, 0.3, shoe, 0, -0.775, -0.055));
+    knee.add(sphere(0.085, shoe, 0, -0.73, -0.055, 0.95, 0.72, 1.75));
+    knee.add(sphere(0.062, pantsDark, 0, -0.725, 0.02, 1.04, 0.9, 1.05));
     hip.add(knee);
     root.add(hip);
     return { hip, knee };
@@ -371,38 +464,59 @@ export function createAvatar(scene) {
   upper.position.set(0, 0.82, 0);
   root.add(upper);
 
-  upper.add(box(0.46, 0.56, 0.27, hoodie, 0, 0.28, 0));
-  upper.add(box(0.34, 0.12, 0.3, hoodieDark, 0, 0.56, 0.05));
-  upper.add(box(0.26, 0.14, 0.06, hoodieDark, 0, 0.12, -0.15));
-  // Белые шнурки капюшона
-  upper.add(box(0.03, 0.16, 0.02, shoe, -0.06, 0.42, -0.14));
-  upper.add(box(0.03, 0.16, 0.02, shoe, 0.06, 0.42, -0.14));
+  // Худи: округлый торс, резинка, капюшон, карман и белые шнурки
+  const torso = capsule(0.185, 0.28, hoodie, 0, 0.29, 0, 16);
+  torso.scale.set(1.0, 1, 0.78);
+  upper.add(torso);
+  const hem = cyl(0.19, 0.185, 0.085, hoodieDark, 0, 0.03, 0, 16);
+  hem.scale.z = 0.8;
+  upper.add(hem);
+  upper.add(sphere(0.15, hoodieDark, 0, 0.56, 0.075, 1.05, 0.6, 0.8));
+  upper.add(sphere(0.115, hoodieDark, 0, 0.14, -0.128, 1.0, 0.42, 0.24));
+  upper.add(box(0.018, 0.12, 0.012, white, 0.048, 0.43, -0.145));
+  upper.add(box(0.018, 0.12, 0.012, white, -0.048, 0.43, -0.145));
 
+  // Голова: шея, череп, уши, нос, глаза, брови, ухмылка и кепка задом наперёд
   const head = new THREE.Group();
   head.position.set(0, 0.62, 0);
-  head.add(box(0.28, 0.3, 0.28, skin, 0, 0.15, 0));
-  // Кепка задом наперёд: козырёк смотрит назад
-  head.add(box(0.31, 0.11, 0.31, cap, 0, 0.32, 0));
-  head.add(box(0.24, 0.035, 0.2, cap, 0, 0.29, 0.24));
-  head.add(box(0.29, 0.1, 0.08, hair, 0, 0.2, 0.13));
-  // Глаза, сросшиеся брови и ухмылка (всё на передней грани головы)
-  head.add(box(0.065, 0.045, 0.02, dark, -0.07, 0.185, -0.148));
-  head.add(box(0.065, 0.045, 0.02, dark, 0.07, 0.185, -0.148));
-  head.add(box(0.2, 0.035, 0.02, dark, 0, 0.235, -0.148));
-  head.add(box(0.09, 0.025, 0.02, mat(0x8c2f2f), 0, 0.07, -0.148));
+  head.add(cyl(0.052, 0.058, 0.11, skin, 0, 0.0, 0));
+  head.add(sphere(0.142, skin, 0, 0.15, 0, 0.94, 1.06, 0.96, 18));
+  head.add(sphere(0.023, skinDark, -0.141, 0.14, 0.012, 0.7, 1, 0.9));
+  head.add(sphere(0.023, skinDark, 0.141, 0.14, 0.012, 0.7, 1, 0.9));
+  head.add(sphere(0.028, skin, 0, 0.125, -0.142, 0.85, 1, 1));
+  for (const sx of [-1, 1]) {
+    head.add(sphere(0.031, white, sx * 0.054, 0.17, -0.12, 1, 0.9, 0.55));
+    head.add(sphere(0.015, dark, sx * 0.054, 0.168, -0.14, 1, 1, 0.6));
+    // Сросшиеся нахмуренные брови
+    const brow = box(0.068, 0.02, 0.018, hair, sx * 0.052, 0.222, -0.128);
+    brow.rotation.z = sx * 0.2;
+    head.add(brow);
+  }
+  // Ухмылка
+  const smirk = box(0.085, 0.022, 0.02, mouthMat, 0.012, 0.078, -0.132);
+  smirk.rotation.z = -0.16;
+  head.add(smirk);
+  // Кепка: купол, козырёк сзади, пуговка и волосы из-под кепки
+  head.add(sphere(0.15, cap, 0, 0.245, 0.01, 1.0, 0.64, 1.0, 18));
+  head.add(sphere(0.1, cap, 0, 0.248, 0.2, 1.35, 0.2, 1.15));
+  head.add(sphere(0.1, capDark, 0, 0.248, 0.2, 1.4, 0.12, 1.2));
+  head.add(cyl(0.021, 0.021, 0.018, capDark, 0, 0.355, 0.01));
+  head.add(sphere(0.144, hair, 0, 0.165, 0.05, 0.98, 0.72, 0.98));
   upper.add(head);
 
-  // Руки: плечо-шарнир с кистью на конце
+  // Руки: плечо-шарнир, рукав с манжетой и кисть
   const makeArm = (sideX) => {
     const arm = new THREE.Group();
     arm.position.set(sideX, 0.5, 0);
-    arm.add(box(0.14, 0.44, 0.16, hoodie, 0, -0.22, 0));
-    arm.add(box(0.13, 0.13, 0.14, skin, 0, -0.5, 0));
+    arm.add(sphere(0.09, hoodie, 0, 0, 0, 1, 0.9, 0.95));
+    arm.add(capsule(0.066, 0.28, hoodie, 0, -0.2, 0));
+    arm.add(cyl(0.058, 0.055, 0.06, hoodieDark, 0, -0.375, 0));
+    arm.add(sphere(0.056, skin, 0, -0.425, 0.005, 0.92, 1.1, 0.95));
     upper.add(arm);
     return arm;
   };
-  const armL = makeArm(-0.3);
-  const armR = makeArm(0.3);
+  const armL = makeArm(-0.26);
+  const armR = makeArm(0.26);
 
   // Лопата героя: та же широкая сапёрная, что и у игрока от первого лица.
   // Отдельный узел в корпусе: начало координат на середине черенка, штык смотрит в +Y,
@@ -473,13 +587,13 @@ export function createAvatar(scene) {
 
   let crouchCur = 0;
   let moveK = 0;
-  let swingCur = -1;
-  let armScaleY = 1;
   let carryCurA = 0;
+  let armScaleYCur = 1;
   let armLZ = -0.1;
   let armLX = 0;
   let tiltZ = 0;
   let deathSide = 1;
+  let climbCur = 0;
 
   const easeOut = (t) => 1 - Math.pow(1 - t, 3);
   const easeInOut = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
@@ -510,9 +624,11 @@ export function createAvatar(scene) {
     // Копание: замах штыком вверх и тычок в песок
     digUp: avPose(0.30, 0.295, -0.81, 0.0, 0.25, -0.97, 0, 0.97, 0.25),
     digDown: avPose(0.205, -0.06, -0.77, -0.12, -0.55, -0.83, 0, -0.83, 0.55),
+    // Перелаз через забор: лопата поднята над плечом, чтобы не цеплялась за жерди
+    climb: avPose(0.42, 0.86, 0.02, 0.42, 0.86, 0.28, 0.2, 0.25, -0.95),
   };
   const AV_GRIP = new THREE.Vector3(0, -1.03, 0);
-  const AV_SHOULDER_R = new THREE.Vector3(0.3, 0.5, 0);
+  const AV_SHOULDER_R = new THREE.Vector3(0.26, 0.5, 0);
   const AV_DOWN = new THREE.Vector3(0, -1, 0);
   const _avPos = new THREE.Vector3();
   const _avQuat = new THREE.Quaternion();
@@ -526,13 +642,13 @@ export function createAvatar(scene) {
     reset() {
       crouchCur = 0;
       moveK = 0;
-      swingCur = -1;
-      armScaleY = 1;
       carryCurA = 0;
       armLZ = -0.1;
       armLX = 0;
       tiltZ = 0;
       deathSide = 1;
+      climbCur = 0;
+      armScaleYCur = 1;
       armR.quaternion.identity();
       armR.scale.set(1, 1, 1);
       root.position.set(0, 0, 0);
@@ -543,36 +659,48 @@ export function createAvatar(scene) {
       // Модель всегда идёт в ногу с игроком, даже когда спрятана от первого лица
       const stepDt = clamp(dt, 0, 0.1);
       const crT = clamp(st.crouch || 0, 0, 1);
-      crouchCur += (crT - crouchCur) * (1 - Math.exp(-stepDt * 12));
-      if (Math.abs(crouchCur - crT) < 0.003) crouchCur = crT;
+      const climbRaw = typeof st.climb === 'number' ? st.climb : -1;
+      const climbing = climbRaw >= 0;
+      const climbT = climbing ? Math.sin(Math.PI * clamp(climbRaw, 0, 1)) : 0;
+      climbCur += (climbT - climbCur) * (1 - Math.exp(-stepDt * 24));
+      if (Math.abs(climbCur - climbT) < 0.002) climbCur = climbT;
+      const ck = climbCur;
+      const crEff = climbing ? 0 : crT;
 
-      const moveTarget = clamp(st.speedFactor || 0, 0, 1);
+      const moveTarget = climbing ? 0 : clamp(st.speedFactor || 0, 0, 1);
       moveK += (moveTarget - moveK) * (1 - Math.exp(-stepDt * 10));
       const phase = st.bobPhase || 0;
       const stride = Math.sin(phase) * 0.68 * moveK;
 
-      // Присед: бёдра вперёд, колени назад, корпус ниже
-      const hipBase = 0.95 * crouchCur;
-      const kneeBase = -1.75 * crouchCur;
+      // Присед: бёдра вперёд, колени назад, корпус ниже.
+      // Перелаз: левая нога закидывается на забор, правая подтягивается, корпус тянется вперёд.
+      const hipBase = 0.95 * crEff;
+      const kneeBase = -1.75 * crEff;
       const hipRSwing = st.swingT >= 0 && st.swingT < SHOVEL.hitTime ? 0.25 : stride;
-      legL.hip.rotation.x = hipBase - stride;
-      legR.hip.rotation.x = hipBase + hipRSwing;
-      legL.knee.rotation.x = kneeBase + 0.35 * Math.max(0, -stride) * moveK + 0.5 * crouchCur;
-      legR.knee.rotation.x = kneeBase + 0.35 * Math.max(0, hipRSwing) * moveK + 0.5 * crouchCur;
+      legL.hip.rotation.x = hipBase - stride + 1.15 * ck;
+      legR.hip.rotation.x = hipBase + hipRSwing + 0.45 * ck;
+      const kneeClimbL = -1.35 * ck;
+      const kneeClimbR = -1.0 * ck;
+      legL.knee.rotation.x = kneeBase + 0.35 * Math.max(0, -stride) * moveK + 0.5 * crEff + kneeClimbL;
+      legR.knee.rotation.x = kneeBase + 0.35 * Math.max(0, hipRSwing) * moveK + 0.5 * crEff + kneeClimbR;
 
-      // Корпус наклоняется вперёд на бегу и в приседе
-      upper.rotation.x = -(0.08 * moveK + 0.3 * crouchCur);
-      upper.rotation.z = Math.sin(phase) * 0.04 * moveK;
-      head.rotation.x = 0.06 * crouchCur - 0.04 * moveK;
+      // Корпус наклоняется вперёд на бегу, в приседе и на перелазе
+      upper.rotation.x = -(0.08 * moveK + 0.3 * crEff + 0.34 * ck);
+      upper.rotation.z = Math.sin(phase) * 0.04 * moveK + 0.1 * ck;
+      head.rotation.x = 0.06 * crEff - 0.04 * moveK - 0.16 * ck;
       head.rotation.y = Math.sin(time * 0.9) * 0.12;
 
-      // Лопата: покой, груз на штыке, замах, рубящий удар сверху вниз и копание
+      // Лопата: покой, груз на штыке, замах, рубящий удар сверху вниз, копание и перелаз
       const carryT = st.sandLoad > 0.05 || st.poopLoaded ? 1 : 0;
       carryCurA += (carryT - carryCurA) * (1 - Math.exp(-stepDt * 10));
       let poseA = AV.rest;
       let poseB = AV.rest;
       let blend = 0;
-      if (st.swingT >= 0) {
+      if (ck > 0.02) {
+        poseA = AV.rest;
+        poseB = AV.climb;
+        blend = ck;
+      } else if (st.swingT >= 0) {
         const t = st.swingT;
         // Те же фазы, что и у лопаты от первого лица: замах, спуск, проводка, возврат
         const tWind = SHOVEL.hitTime - 0.09;
@@ -619,13 +747,16 @@ export function createAvatar(scene) {
       _avArmQ.setFromUnitVectors(AV_DOWN, _avDir);
       const armK = 1 - Math.exp(-stepDt * (st.swingT >= 0 ? 30 : 14));
       armR.quaternion.slerp(_avArmQ, armK);
-      armScaleY += (clamp(reach / 0.5, 0.5, 1.2) - armScaleY) * armK;
-      armR.scale.set(1, armScaleY, 1);
+      armScaleYCur += (clamp(reach / 0.5, 0.5, 1.2) - armScaleYCur) * armK;
+      armR.scale.set(1, armScaleYCur, 1);
 
-      // Левая рука: мах на бегу, баланс при замахе и ударе
+      // Левая рука: мах на бегу, баланс при замахе и ударе, хват забора при перелазе
       let wantLX = stride * 0.55 - 0.04;
       let wantLZ = -0.1;
-      if (st.swingT >= 0) {
+      if (ck > 0.02) {
+        wantLX = -2.35 * ck - 0.1;
+        wantLZ = 0.18 * ck - 0.1;
+      } else if (st.swingT >= 0) {
         const k = clamp(st.swingT / SHOVEL.duration, 0, 1);
         const hitK = SHOVEL.hitTime / SHOVEL.duration;
         const w = k < hitK ? k / hitK : 1 - (k - hitK) / (1 - hitK);
@@ -655,8 +786,9 @@ export function createAvatar(scene) {
         root.rotation.set(0, st.yaw, deathSide * 1.42 * k);
       } else {
         const bob = Math.abs(Math.sin(phase)) * 0.045 * moveK;
-        root.position.set(st.x, -0.34 * crouchCur + bob, st.z);
-        root.rotation.set(0, st.yaw, tiltZ);
+        const lift = st.lift || 0;
+        root.position.set(st.x, -0.34 * crEff + bob + lift, st.z);
+        root.rotation.set(0, st.yaw, tiltZ + 0.12 * ck);
       }
     },
   };

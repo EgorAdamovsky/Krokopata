@@ -3913,6 +3913,51 @@ button {
   line-height: 1.4;
 }
 
+.clip-opts {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px auto 0;
+}
+
+.clip-opts.hidden {
+  display: none;
+}
+
+.clip-chip {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.55);
+  font-family: 'Russo One', Impact, Arial, sans-serif;
+  font-size: 13px;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  padding: 0 14px;
+  min-height: 38px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s, box-shadow 0.15s;
+}
+
+.clip-chip.is-on {
+  background: linear-gradient(180deg, #7ff9ef 0%, #1fdfe0 55%, #00a9c4 100%);
+  border-color: #053440;
+  color: #04222b;
+  box-shadow: 0 3px 0 #04576a, 0 0 14px rgba(0, 242, 234, 0.35);
+}
+
+.clip-chip:active {
+  transform: translateY(1px);
+}
+
+.clip-chip:focus-visible {
+  outline: 2px solid #ff2d55;
+  outline-offset: 2px;
+}
+
 .modal--clip .btn-row {
   margin-top: 12px;
 }
@@ -3927,6 +3972,12 @@ button {
   .clip-meta {
     font-size: 12px;
   }
+
+  .clip-chip {
+    min-height: 40px;
+    font-size: 12.5px;
+    padding: 0 13px;
+  }
 }
 
 @media (max-height: 520px) {
@@ -3939,6 +3990,7 @@ button {
       'player kicker'
       'player title'
       'player meta'
+      'player opts'
       'player actions';
     column-gap: 22px;
     align-items: center;
@@ -3967,6 +4019,19 @@ button {
   .modal--clip .clip-meta {
     grid-area: meta;
     margin: 4px 0 0;
+    font-size: 12px;
+  }
+
+  .modal--clip .clip-opts {
+    grid-area: opts;
+    justify-content: flex-start;
+    margin: 6px 0 0;
+    gap: 6px;
+  }
+
+  .modal--clip .clip-chip {
+    min-height: 34px;
+    padding: 0 12px;
     font-size: 12px;
   }
 

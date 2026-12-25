@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Crocodile } from './crocodile.js';
 import { PoopPile } from './poop.js';
+import { CLIMB_SPOT } from './friend.js';
 import {
   ARENA,
   SHIFT_NAMES,
@@ -37,6 +38,20 @@ import {
 const EYE = ARENA.eyeHeight;
 const POOL = ARENA.pool;
 const BEST_KEY = 'krokopata.best.v1';
+// Вступление первого ролика: тиктокер перелазит через южный забор вольера.
+// Точки по оси Z: снаружи, у забора, приземление внутри, старт игрока.
+const CLIMB = {
+  // Герой лезет через пролёт между столбами: столб стоит ровно на x = 0,
+  // соседний слева на x = -2.81, середина пролёта примерно посередине
+  laneX: -1.4,
+  outZ: 26.4,
+  wallZ: ARENA.fenceRadius + 0.75,
+  landZ: ARENA.fenceRadius - 1.25,
+  approachT: 1.25,
+  climbT: 1.9,
+  runT: 2.3,
+  lift: 1.55,
+};
 // Своя иконка лопаты вместо эмодзи: ⛏️ это кирка, а 🪏 есть не во всех шрифтах
 const SHOVEL_ICO = '<span class="shovel-ico" aria-hidden="true"></span>';
 const icoText = (s) => String(s ?? '').replace(/⛏️?/g, SHOVEL_ICO);
@@ -105,6 +120,9 @@ export class Game {
     this.clipFrom = 'result';
     this.clipOpen = false;
     this.clipPending = false;
+    // Выбранный вариант скачивания: интерфейс эфира и музыка ролика
+    this.clipHud = true;
+    this.clipMusic = true;
     if (this.recorder) this.recorder.getUI = () => this.getClipOverlay();
 
     this.dom = {
@@ -189,6 +207,9 @@ export class Game {
       btnClipClose: document.getElementById('btnClipClose'),
       clipVideo: document.getElementById('clipVideo'),
       clipMeta: document.getElementById('clipMeta'),
+      clipOpts: document.getElementById('clipOpts'),
+      optHud: document.getElementById('optHud'),
+      optMusic: document.getElementById('optMusic'),
       titleBest: document.getElementById('titleBest'),
       btnStart: document.getElementById('btnStart'),
       btnResume: document.getElementById('btnResume'),
@@ -665,6 +686,14 @@ export class Game {
     d.btnWatchRes?.addEventListener('click', () => this.openClip('result'));
     d.btnWatchGo?.addEventListener('click', () => this.openClip('gameover'));
     d.btnClipClose?.addEventListener('click', () => this.closeClip());
+    d.optHud?.addEventListener('click', () => {
+      this.clipHud = !this.clipHud;
+      this.renderClipScreen();
+    });
+    d.optMusic?.addEventListener('click', () => {
+      this.clipMusic = !this.clipMusic;
+      this.renderClipScreen();
+    });
     // QTE можно нажать и прямо по кольцу: кликом на компьютере или тапом на телефоне
     const pressQte = (e) => {
       e.preventDefault();
@@ -988,7 +1017,8 @@ export class Game {
     this.runBest = false;
     this._bossCutsceneSeen = false;
     this._nightCutsceneSeen = false;
-    this.startShift(1, { cutscene: opts.intro ? 'intro' : null });
+    // Первый запуск начинается не со слайдов, а с живой сцены: герой лезет через забор
+    this.startShift(1, opts.intro ? { climb: true } : {});
   }
 
   announceShift() {
@@ -1091,12 +1121,17 @@ export class Game {
     this._hudCache = {};
     this.updateHUD(true);
 
+    // Запись ролика стартует с самого начала смены, ещё до вступительной катсцены
+    this.announceShift();
+    this.beginClip();
+    if (opts.climb) {
+      this.beginClimb();
+      return;
+    }
     if (opts.cutscene) {
       this.beginCutscene(opts.cutscene, n);
       return;
     }
-    this.announceShift();
-    this.beginClip();
     this.lockPointer();
   }
 
@@ -1352,7 +1387,10 @@ export class Game {
     this.clip = null;
     this.clipOpen = false;
     this.clipPending = false;
+    this.clipHud = true;
+    this.clipMusic = true;
     this.chatLines = [];
+    this.dom.clipOpts?.classList.add('hidden');
     const v = this.dom.clipVideo;
     if (v) {
       try {
@@ -1386,7 +1424,7 @@ export class Game {
         night: this.night,
       });
     }
-    this.pushChat('я сбоку, снимаю! 📹', false, 'оператор');
+    this.pushChat('я сбоку, снимаю!', false, 'оператор');
   }
 
   /** Остановить запись и показать кнопку видео, когда ролик будет готов. */
@@ -1419,6 +1457,8 @@ export class Game {
     this.clipFrom = from === 'gameover' ? 'gameover' : 'result';
     this.clipOpen = true;
     this.mode = 'clip';
+    // Пока открыт ролик, музыка и атмосфера игры молчат, чтобы не мешать просмотру
+    this.sound.setDuck(0);
     this.showScreen('clip');
     this.renderClipScreen();
   }
@@ -1434,6 +1474,7 @@ export class Game {
       }
     }
     this.mode = this.clipFrom === 'gameover' ? 'gameover' : 'result';
+    this.sound.setDuck(1);
     this.showScreen(this.mode);
     if (this.mode === 'result') this.dom.btnWatchRes?.classList.toggle('hidden', !(this.clip && this.clip.url));
     else this.dom.btnWatchGo?.classList.toggle('hidden', !(this.clip && this.clip.url));
@@ -1445,6 +1486,14 @@ export class Game {
     const v = d.clipVideo;
     const meta = d.clipMeta;
     const link = d.btnClipDownload;
+    const opts = d.clipOpts;
+    const setChip = (btn, on) => {
+      if (!btn) return;
+      btn.classList.toggle('is-on', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    };
+    setChip(d.optHud, this.clipHud);
+    setChip(d.optMusic, this.clipMusic);
     if (!clip || !clip.url) {
       if (v) {
         try {
@@ -1456,12 +1505,20 @@ export class Game {
         if (typeof v.load === 'function') v.load();
       }
       if (link) link.classList.add('hidden');
+      if (opts) opts.classList.add('hidden');
       if (meta) meta.textContent = this.clipPending ? 'Собираем ролик для TikTok...' : 'Видео не записалось. Попробуй ещё дубль.';
       return;
     }
+    // Вариант записи: hudMusic, hud, cleanMusic или clean.
+    // Если нужного нет (например, браузер не дал звук), берём ближайший готовый.
+    const variants = clip.variants || {};
+    const hudId = this.clipHud ? 'hud' : 'clean';
+    const key = `${hudId}${this.clipMusic ? 'Music' : ''}`;
+    const sel = variants[key] || variants[hudId] || variants.clean || clip;
+    const selUrl = sel.url || clip.url;
     if (v) {
-      if (v.getAttribute('src') !== clip.url) {
-        v.setAttribute('src', clip.url);
+      if (v.getAttribute('src') !== selUrl) {
+        v.setAttribute('src', selUrl);
         // Первый кадр показываем сразу, не дожидаясь нажатия Play
         v.addEventListener(
           'loadeddata',
@@ -1477,15 +1534,23 @@ export class Game {
         if (typeof v.load === 'function') v.load();
       }
     }
+    if (opts) opts.classList.toggle('hidden', Object.keys(variants).length === 0);
+    const clipMeta = clip.meta || {};
     if (meta) {
-      const name = clip.meta && clip.meta.name ? `«${clip.meta.name}» · ` : '';
-      const sizeMb = (clip.size / (1024 * 1024)).toFixed(1).replace('.', ',');
-      meta.textContent = `${name}${formatTime(clip.duration)} · 9:16 · ${clip.w}×${clip.h} · ${sizeMb} МБ`;
+      const name = clipMeta.name ? `«${clipMeta.name}» · ` : '';
+      const sizeMb = (sel.size / (1024 * 1024)).toFixed(1).replace('.', ',');
+      const dur = sel.duration || clip.duration;
+      const w = sel.w || clip.w;
+      const h = sel.h || clip.h;
+      meta.textContent = `${name}${formatTime(dur)} · 9:16 · ${w}×${h} · ${sizeMb} МБ`;
     }
     if (link) {
-      const num = String((clip.meta && clip.meta.shift) || this.shift).padStart(2, '0');
-      link.setAttribute('href', clip.url);
-      link.setAttribute('download', `krokopata-rolik-${num}.${clip.ext || 'webm'}`);
+      const num = String(clipMeta.shift || this.shift).padStart(2, '0');
+      const hudOn = sel.hud != null ? !!sel.hud : this.clipHud;
+      const musicOn = sel.music != null ? !!sel.music : this.clipMusic;
+      const tag = `${hudOn ? 'hud' : 'clean'}${musicOn ? '-music' : ''}`;
+      link.setAttribute('href', selUrl);
+      link.setAttribute('download', `krokopata-rolik-${num}-${tag}.${sel.ext || clip.ext || 'webm'}`);
       link.classList.remove('hidden');
     }
   }
@@ -1504,6 +1569,220 @@ export class Game {
       shift: this.shift,
       night: this.night,
     };
+  }
+
+  // ============================================================
+  //  ВСТУПЛЕНИЕ: ПЕРЕЛАЗ ЧЕРЕЗ ЗАБОР
+  // ============================================================
+
+  /** Живой старт первого ролика: герой лезет через южный забор, друг снимает его изнутри. */
+  beginClimb() {
+    const p = this.player;
+    const d = this.dom;
+    this.mode = 'climb';
+    this.cutscene = null;
+    this.climb = { t: 0, lift: 0, climb: -1 };
+    this.attackHeld = false;
+    this.sandHeld = false;
+    clearKeys(this.keys);
+    this.exitPointerLock();
+    this.clearQte();
+    this.slowmoT = 0;
+    this.slowmoCd = 0;
+    this.slowZoom = 0;
+    this.superZoom = 0;
+    this.trauma = 0;
+    this.fovPunch = 0;
+    if (this.app) {
+      this.app.classList.remove('is-slowmo');
+      this.app.classList.remove('is-super');
+    }
+    p.x = CLIMB.laneX;
+    p.z = CLIMB.outZ;
+    p.yaw = 0;
+    p.pitch = -0.07;
+    p.vx = 0;
+    p.vz = 0;
+    p.crouch = 0;
+    p.speedFactor = 0;
+    p.bobPhase = 0;
+    p.leanT = 0;
+    p.digT = -1;
+    p.poopDigT = -1;
+    p.sandLoaded = false;
+    p.sandCooldown = 0;
+    p.hp = p.maxHp;
+    p.invuln = 0;
+    p.dead = false;
+    this.viewmodel.setVisible(false);
+    this.setHudVisible(false);
+    d.crocLabels.classList.add('hidden');
+    d.tutorial?.classList.add('hidden');
+    d.announcer.classList.remove('show');
+    d.muteBtn.classList.add('hidden');
+    d.lockHint?.classList.add('hidden');
+    this.showScreen(null);
+    this.camera.fov = 54;
+    this.camera.updateProjectionMatrix();
+    // Друг уже внутри вольера на своей точке у входа и снимает перелаз со стороны
+    if (this.friend) {
+      this.friend.snapTo(p.x, p.z, p.yaw, 0, undefined, CLIMB_SPOT);
+      this.friend.group.visible = true;
+    }
+    if (this.avatar) {
+      this.avatar.reset();
+      // В главном кадре перелаза герой виден со стороны, а не из глаз
+      this.avatar.group.visible = true;
+    }
+    this.sound.setDuck(0.75);
+    this.updateClimb(0, 0);
+  }
+
+  updateClimb(dt, time) {
+    const c = this.climb;
+    if (!c) return;
+    const p = this.player;
+    const stepDt = clamp(dt, 0, 0.1);
+    c.t += stepDt;
+    const t = c.t;
+    const tA = CLIMB.approachT;
+    const tB = tA + CLIMB.climbT;
+    const tC = tB + CLIMB.runT;
+    if (t >= tC) {
+      p.z = ARENA.playerStart.z;
+      this.endClimb();
+      return;
+    }
+
+    let x = CLIMB.laneX;
+    let z = CLIMB.outZ;
+    let yaw = 0;
+    let lift = 0;
+    let climb = -1;
+    let moved = 0;
+    if (t < tA) {
+      // Разбег снаружи до забора
+      const u = clamp(t / tA, 0, 1);
+      z = lerp(CLIMB.outZ, CLIMB.wallZ, easeInOut(u) * 0.35 + u * 0.65);
+      moved = Math.abs(z - p.z);
+      p.speedFactor = lerp(p.speedFactor, 1, 1 - Math.exp(-stepDt * 10));
+    } else if (t < tB) {
+      // Перелаз: герой подтягивается, перекидывает тело через верх и спрыгивает внутрь
+      const u = clamp((t - tA) / CLIMB.climbT, 0, 1);
+      z = lerp(CLIMB.wallZ, CLIMB.landZ, easeInOut(u));
+      lift = CLIMB.lift * Math.sin(Math.PI * u);
+      climb = u;
+      p.speedFactor = lerp(p.speedFactor, 0, 1 - Math.exp(-stepDt * 16));
+    } else {
+      // Бег по вольеру до старта смены: по диагонали от пролёта в заборе к центру
+      const u = clamp((t - tB) / CLIMB.runT, 0, 1);
+      const k = easeInOut(u);
+      x = lerp(CLIMB.laneX, ARENA.playerStart.x, k);
+      z = lerp(CLIMB.landZ, ARENA.playerStart.z, u);
+      // К концу забега герой доворачивается ровно вперёд, как на старте смены
+      yaw = Math.atan2(-(ARENA.playerStart.x - CLIMB.laneX), -(ARENA.playerStart.z - CLIMB.landZ))
+        * (1 - easeInOut(clamp((u - 0.55) / 0.45, 0, 1)));
+      moved = Math.hypot(x - p.x, z - p.z);
+      p.speedFactor = lerp(p.speedFactor, 1, 1 - Math.exp(-stepDt * 10));
+    }
+    p.x = x;
+    p.z = z;
+    p.yaw = yaw;
+    p.pitch = -0.07;
+    p.crouch = 0;
+    p.bobPhase += moved * 2.15;
+    c.lift = lift;
+    c.climb = climb;
+
+    // Скриптовая камера внутри вольера: видно и героя у забора, и друга с телефоном.
+    // В конце плавно въезжает в глаза игрока, чтобы переход в игру был без рывка.
+    const cam = this.camera;
+    let cx = -4.4;
+    let cy = 2.5;
+    let cz = 15.8;
+    let tx = 0.55;
+    let ty = 1.35;
+    let tz = z - 0.5;
+    if (t < tA) {
+      const k = easeInOut(clamp(t / tA, 0, 1));
+      cx = -4.6 + 0.2 * k;
+      cy = 2.55 + 0.05 * k;
+      cz = 15.4 + 0.4 * k;
+      tx = CLIMB.laneX + 0.35 + 0.2 * k;
+      ty = 1.3;
+      tz = z - 0.6;
+    } else if (t < tB) {
+      const k = easeInOut(clamp((t - tA) / CLIMB.climbT, 0, 1));
+      cx = lerp(-4.4, -3.0, k);
+      cy = lerp(2.6, 2.35, k);
+      cz = lerp(15.8, 16.6, k);
+      tx = CLIMB.laneX + 0.55 + 0.15 * k;
+      ty = 1.25 + 1.05 * k + lift * 0.22;
+      tz = lerp(z, ARENA.fenceRadius, 0.35 * Math.sin(Math.PI * k));
+    } else {
+      const u = clamp((t - tB) / CLIMB.runT, 0, 1);
+      const k = easeInOut(u);
+      cx = lerp(-3.0, -2.3, k);
+      cy = lerp(2.35, 2.0, k);
+      cz = lerp(16.6, 13.6, k);
+      tx = CLIMB.laneX + 0.55 - 0.25 * k;
+      ty = lerp(1.5, 1.2, k);
+      tz = z - 0.35;
+    }
+    // Финальные полсекунды: камера становится видом от первого лица
+    const fpK = clamp((t - (tC - 0.55)) / 0.55, 0, 1);
+    if (fpK > 0) {
+      const e = easeInOut(fpK);
+      const fx = p.x - Math.sin(p.yaw) * 8;
+      const fy = EYE + Math.tan(p.pitch) * 8;
+      const fz = p.z - Math.cos(p.yaw) * 8;
+      tx = lerp(tx, fx, e);
+      ty = lerp(ty, fy, e);
+      tz = lerp(tz, fz, e);
+      cx = lerp(cx, p.x, e);
+      cy = lerp(cy, EYE, e);
+      cz = lerp(cz, p.z, e);
+    }
+    cam.position.set(cx, cy, cz);
+    cam.up.set(0, 1, 0);
+    cam.lookAt(tx, ty, tz);
+    cam.rotation.order = 'YXZ';
+    cam.rotateZ(Math.sin(time * 1.6) * 0.012 + Math.sin(time * 0.7) * 0.008);
+  }
+
+  endClimb() {
+    if (this.mode !== 'climb') return;
+    this.climb = null;
+    const p = this.player;
+    const d = this.dom;
+    this.mode = 'playing';
+    p.x = ARENA.playerStart.x;
+    p.z = ARENA.playerStart.z;
+    p.yaw = 0;
+    p.pitch = -0.07;
+    p.speedFactor = 0;
+    p.bobPhase = 0;
+    p.crouch = 0;
+    // Модель героя снова прячется: дальше игра идёт от первого лица
+    if (this.avatar) this.avatar.group.visible = false;
+    this.viewmodel.reset();
+    this.viewmodel.setVisible(true);
+    this.setHudVisible(true);
+    d.crocLabels.classList.remove('hidden');
+    d.tutorial?.classList.toggle('hidden', !this.tutorialWanted);
+    d.muteBtn.classList.remove('hidden');
+    this.camera.fov = ARENA.baseFov;
+    this.camera.updateProjectionMatrix();
+    this.updateCamera(0.016, 0, false);
+    this.sound.setDuck(1);
+    this._hudCache = {};
+    this.updateHUD(true);
+    this.announceShift();
+    // Друг уже бежит следом: если отстал, ставим его на место у плеча
+    if (this.friend && Math.hypot(this.friend.x - p.x, this.friend.z - p.z) > 5) {
+      this.friend.snapTo(p.x, p.z, p.yaw);
+    }
+    this.lockPointer();
   }
 
   updateFriend(dt, time) {
@@ -1550,12 +1829,14 @@ export class Game {
         z: p.z,
         yaw: p.yaw,
         crouch: p.crouch || 0,
-        recording: mode === 'playing' && !!this.recorder && this.recorder.recording,
+        recording: (mode === 'playing' || mode === 'climb') && !!this.recorder && this.recorder.recording,
         dead: mode === 'dying' || mode === 'gameover' || mode === 'clip',
         deathT: this.deathT,
         deathSide: this.deathRollSign,
         front,
         frontAngle,
+        lift: mode === 'climb' && this.climb ? this.climb.lift : 0,
+        climb: mode === 'climb' && this.climb ? this.climb.climb : -1,
       });
     }
     if (this.avatar) {
@@ -1573,6 +1854,8 @@ export class Game {
         digT: p.digT,
         dodgeT: p.leanT,
         dodgeSide: rightDot >= 0 ? 1 : -1,
+        lift: mode === 'climb' && this.climb ? this.climb.lift : 0,
+        climb: mode === 'climb' && this.climb ? this.climb.climb : -1,
         dead: mode === 'dying' || mode === 'gameover' || mode === 'clip',
         deathT: this.deathT,
         deathSide: this.deathRollSign,
@@ -3187,8 +3470,7 @@ export class Game {
     this._hudCache = {};
     this.updateHUD(true);
     this.announceShift();
-    // Запись ролика стартует вместе с игрой, а не с катсцены
-    this.beginClip();
+    // Запись ролика уже идёт с самого начала смены, здесь её не перезапускаем
     this.lockPointer();
   }
 
@@ -3247,6 +3529,17 @@ export class Game {
       this.fx.update(realDt);
       this.camera.updateMatrixWorld(true);
       this.updateFriend(realDt, time);
+      return;
+    }
+
+    if (this.mode === 'climb') {
+      this.updateClimb(realDt, time);
+      this.world.update(realDt, time);
+      this.fx.update(realDt);
+      this.updateCrocs(realDt, false);
+      this.camera.updateMatrixWorld(true);
+      this.updateFriend(realDt, time);
+      this.updateOverlays();
       return;
     }
 

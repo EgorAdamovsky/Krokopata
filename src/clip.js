@@ -3,6 +3,7 @@ import { clamp, formatScore } from './config.js';
 // Запись ролика для TikTok: друг-оператор снимает игрока со стороны, кадр
 // обрезается под вертикаль 9:16, поверх дорисовывается интерфейс эфира,
 // а на выходе получается готовый видеофайл со звуком (простой бит).
+// Пишутся сразу четыре варианта: с интерфейсом и без, с музыкой и без неё.
 const MIME_CANDIDATES = [
   'video/webm;codecs=vp9,opus',
   'video/webm;codecs=vp8,opus',
@@ -11,6 +12,9 @@ const MIME_CANDIDATES = [
   'video/webm',
   'video/mp4',
 ];
+
+// Порядок важен: первый готовый вариант становится главным (с HUD и музыкой)
+const VARIANT_IDS = ['hudMusic', 'hud', 'cleanMusic', 'clean'];
 
 function pickMime() {
   if (typeof MediaRecorder === 'undefined') return '';
@@ -35,8 +39,8 @@ function compact(n) {
 function fitText(ctx, text, maxW) {
   let s = String(text || '');
   if (ctx.measureText(s).width <= maxW) return s;
-  while (s.length > 1 && ctx.measureText(`${s}...`).width > maxW) s = s.slice(0, -1);
-  return `${s}...`;
+  while (s.length > 1 && ctx.measureText(`${s}…`).width > maxW) s = s.slice(0, -1);
+  return `${s}…`;
 }
 
 // Векторная лопата для оверлея ролика: эмодзи лопаты есть не во всех шрифтах
@@ -110,23 +114,31 @@ export class ClipRecorder {
 
     this.w = 540;
     this.h = 960;
+    // Основной канвас идёт в ролик с интерфейсом эфира (HUD)
     this.canvas = document.createElement('canvas');
     this.canvas.width = this.w;
     this.canvas.height = this.h;
     this.ctx = this.canvas.getContext('2d');
+    // Второй канвас: тот же кадр, но без интерфейса
+    this.cleanCanvas = document.createElement('canvas');
+    this.cleanCanvas.width = this.w;
+    this.cleanCanvas.height = this.h;
+    this.cleanCtx = this.cleanCanvas.getContext('2d');
 
     this.recording = false;
     this.meta = null;
     this.clip = null;
-    this.chunks = [];
     this.startedAt = 0;
     this.duration = 0;
-    this.mediaRecorder = null;
-    this.stream = null;
+    // Активные рекордеры по вариантам: hudMusic, hud, cleanMusic, clean
+    this.recorders = null;
+    this.streams = [];
     this.audio = null;
+    this._urls = [];
+    this._stopFinish = null;
+    this._stopTimer = 0;
     this._beatAt = 0;
     this._beatIndex = 0;
-    this._stopPromise = null;
 
     // Игра подменяет это, чтобы отдать цифры и чат для оверлея
     this.getUI = null;
@@ -140,172 +152,245 @@ export class ClipRecorder {
     const small = typeof window !== 'undefined' && window.innerWidth < 700;
     this.w = small ? 360 : 540;
     this.h = small ? 640 : 960;
-    this.canvas.width = this.w;
-    this.canvas.height = this.h;
+    for (const c of [this.canvas, this.cleanCanvas]) {
+      c.width = this.w;
+      c.height = this.h;
+    }
     this.meta = { ...meta };
-    this.chunks = [];
     this.clip = null;
     this.startedAt = performance.now();
     this.duration = 0;
 
+    let hudStream = null;
+    let cleanStream = null;
     try {
-      this.stream = this.canvas.captureStream(30);
+      hudStream = this.canvas.captureStream(30);
     } catch {
-      this.stream = null;
+      hudStream = null;
     }
-    if (!this.stream) return false;
+    try {
+      cleanStream = this.cleanCanvas.captureStream(30);
+    } catch {
+      cleanStream = null;
+    }
+    if (!hudStream && !cleanStream) return false;
+    if (!hudStream) hudStream = cleanStream;
+    if (!cleanStream) cleanStream = hudStream;
+    this.streams = [hudStream, cleanStream];
 
     this._startAudio();
+    const hudV = hudStream.getVideoTracks()[0] || null;
+    const cleanV = cleanStream.getVideoTracks()[0] || null;
+    const audioT = this.audio && this.audio.track ? this.audio.track : null;
 
-    const options = { mimeType: this.mime, videoBitsPerSecond: 2500000 };
-    if (this.audio) options.audioBitsPerSecond = 128000;
-    try {
-      this.mediaRecorder = new MediaRecorder(this.stream, options);
-    } catch {
+    const defs = [
+      ['hudMusic', hudV, audioT],
+      ['hud', hudV, null],
+      ['cleanMusic', cleanV, audioT],
+      ['clean', cleanV, null],
+    ];
+    this.recorders = {};
+    let started = 0;
+    for (const [id, v, a] of defs) {
+      if (!v) continue;
+      if (id.endsWith('Music') && !a) continue;
+      const tracks = a ? [v, a] : [v];
+      let rec = null;
+      let stream = null;
       try {
-        this.mediaRecorder = new MediaRecorder(this.stream);
+        stream = new MediaStream(tracks);
+        const options = { mimeType: this.mime, videoBitsPerSecond: 2300000 };
+        if (a) options.audioBitsPerSecond = 128000;
+        try {
+          rec = new MediaRecorder(stream, options);
+        } catch {
+          rec = new MediaRecorder(stream);
+        }
       } catch {
-        this._teardown();
-        return false;
+        rec = null;
+      }
+      if (!rec) continue;
+      const entry = { id, rec, stream, chunks: [], done: false, started: false, hasAudio: !!a };
+      rec.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) entry.chunks.push(e.data);
+      };
+      rec.onstop = () => this._onVariantStop(entry);
+      rec.onerror = () => this._onVariantStop(entry);
+      this.recorders[id] = entry;
+    }
+    for (const entry of Object.values(this.recorders)) {
+      try {
+        entry.rec.start(250);
+        entry.started = true;
+        started += 1;
+      } catch {
+        entry.done = true;
+        delete this.recorders[entry.id];
       }
     }
-
-    const rec = this.mediaRecorder;
-    rec.ondataavailable = (e) => {
-      if (e.data && e.data.size > 0) this.chunks.push(e.data);
-    };
-    rec.onstop = () => this._finish(this.mime);
-    rec.onerror = () => {
-      this.recording = false;
+    if (!started) {
+      this.recorders = null;
       this._teardown();
-      if (this._stopPromise) {
-        this._stopPromise(null);
-        this._stopPromise = null;
-      }
-    };
+      return false;
+    }
 
     this.recording = true;
     this._beatAt = 0;
     this._beatIndex = 0;
-    try {
-      rec.start(250);
-    } catch {
-      this.recording = false;
-      this._teardown();
-      return false;
-    }
     return true;
   }
 
-  /** Остановить запись и получить готовый ролик: { url, blob, mime, duration, size, w, h }. */
+  /** Остановить запись и получить ролик: { url, blob, variants, ... }. */
   stop() {
-    if (!this.recording || !this.mediaRecorder) {
+    if (!this.recording || !this.recorders) {
       return Promise.resolve(null);
     }
     this.recording = false;
     this.duration = (performance.now() - this.startedAt) / 1000;
-    const rec = this.mediaRecorder;
-    const p = new Promise((resolve) => {
-      this._stopPromise = resolve;
-      // Страховка: если onstop почему-то не придёт, не держим экран в ожидании
-      setTimeout(() => {
-        if (this._stopPromise === resolve) {
-          this._stopPromise = null;
-          this._teardown();
-          resolve(null);
+    const entries = Object.values(this.recorders);
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (assemble = true) => {
+        if (settled) return;
+        settled = true;
+        if (this._stopTimer) {
+          clearTimeout(this._stopTimer);
+          this._stopTimer = 0;
         }
-      }, 2500);
+        this._stopFinish = null;
+        resolve(assemble ? this._assemble() : null);
+      };
+      this._stopFinish = finish;
+      // Страховка: если onstop почему-то не придёт, не держим экран в ожидании
+      this._stopTimer = setTimeout(() => finish(), 2500);
+      let any = false;
+      for (const e of entries) {
+        if (!e.started || e.done) continue;
+        any = true;
+        try {
+          e.rec.stop();
+        } catch {
+          this._onVariantStop(e);
+        }
+      }
+      if (!any || entries.every((e) => !e.started || e.done)) finish();
     });
-    try {
-      rec.stop();
-    } catch {
-      this._finish(null);
-    }
-    this.mediaRecorder = null;
-    return p;
   }
 
   /** Сбросить запись без сохранения (выход в меню, новая игра). */
   cancel() {
-    if (this.recording && this.mediaRecorder) {
-      try {
-        this.mediaRecorder.onstop = null;
-        this.mediaRecorder.stop();
-      } catch {
-        /* уже остановлен */
+    if (this.recorders) {
+      for (const e of Object.values(this.recorders)) {
+        e.done = true;
+        try {
+          e.rec.onstop = null;
+          e.rec.ondataavailable = null;
+          e.rec.onerror = null;
+          if (e.rec.state !== 'inactive') e.rec.stop();
+        } catch {
+          /* уже остановлен */
+        }
       }
     }
-    if (this._stopPromise) {
-      this._stopPromise(null);
-      this._stopPromise = null;
-    }
+    this.recorders = null;
     this.recording = false;
-    this.mediaRecorder = null;
+    if (this._stopTimer) {
+      clearTimeout(this._stopTimer);
+      this._stopTimer = 0;
+    }
+    const finish = this._stopFinish;
+    this._stopFinish = null;
     this._teardown();
+    if (finish) finish(false);
   }
 
-  /** Убрать готовый ролик и освободить ссылку. */
+  /** Убрать готовый ролик и освободить ссылки. */
   clear() {
     this._revoke();
     this.clip = null;
   }
 
   _revoke() {
-    if (this.clip && this.clip.url) {
+    for (const url of this._urls) {
       try {
-        URL.revokeObjectURL(this.clip.url);
+        URL.revokeObjectURL(url);
       } catch {
         /* нечего освобождать */
       }
     }
+    this._urls = [];
   }
 
-  _finish(mime) {
-    this.recording = false;
-    const resolve = this._stopPromise;
-    this._stopPromise = null;
-    this._teardown();
+  _onVariantStop(entry) {
+    if (entry.done) return;
+    entry.done = true;
+    if (!this._stopFinish) return;
+    const all = !this.recorders || Object.values(this.recorders).every((e) => !e.started || e.done);
+    if (all) this._stopFinish();
+  }
 
-    if (!mime || !this.chunks.length) {
-      if (resolve) resolve(null);
-      return;
-    }
-    const type = mime.split(';')[0] || 'video/webm';
-    const blob = new Blob(this.chunks, { type });
-    this.chunks = [];
-    const duration = this.duration || Math.max(0, (performance.now() - this.startedAt) / 1000);
-    let url = '';
-    try {
-      url = URL.createObjectURL(blob);
-    } catch {
-      url = '';
-    }
-    const clip = {
-      url,
-      blob,
-      mime: type,
-      ext: type.includes('mp4') ? 'mp4' : 'webm',
-      duration,
-      size: blob.size,
-      w: this.w,
-      h: this.h,
-      meta: this.meta ? { ...this.meta } : {},
-    };
-    // Старый ролик больше не нужен
+  _assemble() {
+    const recs = this.recorders || {};
+    this.recorders = null;
+    this._teardown();
     this._revoke();
+    const duration = this.duration || Math.max(0, (performance.now() - this.startedAt) / 1000);
+    const type = this.mime.split(';')[0] || 'video/webm';
+    const ext = type.includes('mp4') ? 'mp4' : 'webm';
+    const variants = {};
+    let main = null;
+    for (const id of VARIANT_IDS) {
+      const e = recs[id];
+      if (!e || !e.chunks.length) continue;
+      let blob = null;
+      try {
+        blob = new Blob(e.chunks, { type });
+      } catch {
+        blob = null;
+      }
+      if (!blob || !blob.size) continue;
+      let url = '';
+      try {
+        url = URL.createObjectURL(blob);
+      } catch {
+        url = '';
+      }
+      if (!url) continue;
+      this._urls.push(url);
+      const v = {
+        url,
+        blob,
+        mime: type,
+        ext,
+        duration,
+        size: blob.size,
+        w: this.w,
+        h: this.h,
+        hud: id.startsWith('hud'),
+        music: !!e.hasAudio,
+      };
+      variants[id] = v;
+      if (!main) main = v;
+    }
+    if (!main) return null;
+    const clip = {
+      ...main,
+      meta: this.meta ? { ...this.meta } : {},
+      variants,
+    };
     this.clip = clip;
-    if (resolve) resolve(clip);
+    return clip;
   }
 
   _teardown() {
-    if (this.stream) {
+    for (const stream of this.streams) {
       try {
-        for (const t of this.stream.getTracks()) t.stop();
+        for (const t of stream.getTracks()) t.stop();
       } catch {
         /* поток уже закрыт */
       }
-      this.stream = null;
     }
+    this.streams = [];
     if (this.audio) {
       try {
         if (this.audio.ctx.state !== 'closed') this.audio.ctx.close();
@@ -341,8 +426,7 @@ export class ClipRecorder {
         ctx.close();
         return;
       }
-      for (const t of tracks) this.stream.addTrack(t);
-      this.audio = { ctx, dest, master, noise };
+      this.audio = { ctx, dest, master, noise, track: tracks[0] };
       if (ctx.state === 'suspended') {
         const p = ctx.resume();
         if (p && p.catch) p.catch(() => {});
@@ -445,16 +529,18 @@ export class ClipRecorder {
   //  КАДР РОЛИКА
   // ============================================================
 
-  /** Отрисовать кадр с камеры друга в вертикальный канвас ролика. Вызывать до основного рендера. */
+  /** Отрисовать кадр с камеры друга в вертикальные канвасы ролика. Вызывать до основного рендера. */
   capture(dt) {
     if (!this.recording) return;
     const { renderer, scene, friend, avatar, viewmodel } = this;
     const gl = renderer.domElement;
     if (!gl.width || !gl.height) return;
 
-    // Кадр со стороны: прячем лопату от первого лица и самого оператора, показываем игрока
+    // Кадр со стороны: прячем лопату от первого лица и самого оператора, показываем игрока.
+    // Видимость модели игрока возвращаем как была: в начале смены он виден и так.
     const vmWas = viewmodel.root.visible;
     const friendWas = friend.group.visible;
+    const avWas = avatar.group.visible;
     viewmodel.root.visible = false;
     friend.group.visible = false;
     avatar.group.visible = true;
@@ -471,11 +557,10 @@ export class ClipRecorder {
     friend.camera.updateMatrixWorld(true);
     renderer.render(scene, friend.camera);
     renderer.shadowMap.autoUpdate = shadowAuto;
-    avatar.group.visible = false;
+    avatar.group.visible = avWas;
     friend.group.visible = friendWas;
     viewmodel.root.visible = vmWas;
 
-    const ctx = this.ctx;
     const w = this.w;
     const h = this.h;
     const sw = gl.width;
@@ -492,8 +577,19 @@ export class ClipRecorder {
       ch = sw / target;
       sy = (sh - ch) / 2;
     }
-    ctx.drawImage(gl, sx, sy, cw, ch, 0, 0, w, h);
 
+    // Чистый кадр без интерфейса: лицо штыка и персонажи как есть
+    const cctx = this.cleanCtx;
+    if (cctx) {
+      try {
+        cctx.drawImage(gl, sx, sy, cw, ch, 0, 0, w, h);
+      } catch {
+        /* кадр не готов */
+      }
+    }
+    // Кадр с интерфейсом эфира
+    const ctx = this.ctx;
+    ctx.drawImage(gl, sx, sy, cw, ch, 0, 0, w, h);
     this._drawOverlay(ctx, w, h);
     this._scheduleBeat();
   }
@@ -545,7 +641,6 @@ export class ClipRecorder {
     ctx.arc(ax, ay, ar, 0, Math.PI * 2);
     ctx.fillStyle = grad;
     ctx.fill();
-    ctx.shadowColor = 'transparent';
     ctx.shadowColor = 'transparent';
     drawShovelIcon(ctx, ax, ay - S(1), S(30), '#ffffff');
     ctx.textAlign = 'center';
@@ -614,7 +709,8 @@ export class ClipRecorder {
       const nick = `${m.nick}: `;
       const nickW = ctx.measureText(nick).width;
       const maxW = S(340);
-      const body = fitText(ctx, String(m.text || '').replace(/⛏️?/g, '').replace(/\s+$/, ''), Math.max(S(60), maxW - nickW));
+      // Лопату-эмодзи и видеокамеру (её нет в шрифте канваса) из строки убираем
+      const body = fitText(ctx, String(m.text || '').replace(/⛏️?|📹/g, '').replace(/\s+$/, ''), Math.max(S(60), maxW - nickW));
       const tw = nickW + ctx.measureText(body).width;
       ctx.shadowColor = 'transparent';
       roundRect(ctx, S(18), cy - S(15), tw + S(20), S(27), S(9));
