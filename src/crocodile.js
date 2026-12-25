@@ -123,6 +123,11 @@ export class Crocodile {
     this.blink = 0;
     this.lidCur = 0;
     this.eyeGlow = 0;
+    // Текущее выражение морды: наклон и подъём бровей, ширина зрачка и глаза
+    this.browTiltCur = 0.16;
+    this.browLiftCur = 0;
+    this.pupilCur = 1;
+    this.eyeKCur = 1;
 
     this.swimAngle = 0;
     this.swimRadius = POOL.r - 2.2;
@@ -216,13 +221,16 @@ export class Crocodile {
 
     // Глаза, веки, брови и ноздри
     this.eyes = [];
+    this.brows = [];
     for (const side of [-1, 1]) {
       const eye = addPart(hp, new THREE.SphereGeometry(0.095, 8, 6), M.eye, [side * 0.265, 0.225, 0.26], [1, 0.95, 0.9]);
       const pupil = addPart(hp, new THREE.SphereGeometry(0.04, 6, 5), M.pupil, [side * 0.32, 0.235, 0.305], [0.38, 1.05, 0.62]);
       this.eyes.push({ eye, pupil });
-      const brow = addPart(hp, new THREE.BoxGeometry(0.25, 0.08, 0.27), M.dark, [side * 0.25, 0.315, 0.23]);
-      brow.rotation.z = -side * 0.36;
+      // Бровастая надбровная дуга: двигается отдельно, показывая злость, испуг или сон
+      const brow = addPart(hp, new THREE.BoxGeometry(0.26, 0.085, 0.27), M.dark, [side * 0.25, 0.315, 0.23]);
+      brow.rotation.z = -side * 0.16;
       brow.rotation.x = -0.12;
+      this.brows.push({ mesh: brow, side, y: brow.position.y });
       addPart(hp, new THREE.SphereGeometry(0.055, 6, 5), M.dark, [side * 0.085, 0.115, 1.16], [1, 0.7, 1.2]);
       addPart(hp, new THREE.SphereGeometry(0.024, 5, 4), M.nostril, [side * 0.085, 0.153, 1.2], [1, 0.6, 1.2]);
     }
@@ -914,12 +922,87 @@ export class Crocodile {
     if (sleeping) lidTarget = 1;
     else if (state === 'stir') lidTarget = 0.4 + 0.2 * Math.sin(this.stateTime * 20);
     else if (state === 'windup' || state === 'lunge') lidTarget = this.hitWhip > 0 ? lidBase : Math.max(lidBase, 0.18);
+    else if (state === 'flee' || state === 'recover') lidTarget = lidBase;
     this.lidCur += (lidTarget - this.lidCur) * (1 - Math.exp(-dt * 10));
     if (sleeping && this.lidCur > 0.985) this.lidCur = 1;
     const lid = this.lidCur;
+
+    // Эмоции: брови и глаза. browTilt больше нуля поднимает внутренние концы бровей (испуг, удивление),
+    // меньше нуля опускает их к переносице (злость), browWobble кривит брови вразнобой (голова кругом)
+    let browTilt = 0.16;
+    let browLift = 0;
+    let browWobble = 0;
+    let pupilK = 1;
+    let eyeK = 1;
+    if (sleeping) {
+      browTilt = 0.04;
+      browLift = -0.012;
+      pupilK = 1;
+    } else if (state === 'stir') {
+      browTilt = 0.1 + 0.14 * Math.sin(this.stateTime * 16);
+      browLift = 0.02;
+      pupilK = 0.85;
+    } else if (state === 'windup') {
+      const wk = clamp(this.stateTime / this.windupTime, 0, 1);
+      browTilt = -0.3 - 0.16 * wk;
+      browLift = -0.026 - 0.012 * wk;
+      pupilK = 0.62;
+      eyeK = 0.94;
+    } else if (state === 'lunge') {
+      browTilt = -0.5;
+      browLift = -0.04;
+      pupilK = 0.5;
+      eyeK = 0.92;
+    } else if (state === 'recover') {
+      browTilt = 0.5;
+      browLift = 0.05;
+      browWobble = 0.06 * Math.sin(this.animTime * 12);
+      pupilK = 1.3;
+      eyeK = 1.08;
+    } else if (state === 'chase') {
+      browTilt = -0.34;
+      browLift = -0.022;
+      pupilK = 0.66;
+    } else if (state === 'stunned') {
+      if (this.stunOpen) {
+        browTilt = 0.42;
+        browLift = 0.045;
+        browWobble = 0.2 * Math.sin(this.animTime * 9.5);
+        pupilK = 1.32;
+        eyeK = 1.08;
+      } else {
+        browTilt = -0.2;
+        browLift = -0.02;
+        browWobble = 0.1 * Math.sin(this.animTime * 8);
+        pupilK = 0.8;
+      }
+    } else if (state === 'flee') {
+      browTilt = 0.5;
+      browLift = 0.05;
+      pupilK = 1.34;
+      eyeK = 1.1;
+    } else if (state === 'idle') {
+      browTilt = this.baskOpen ? 0.22 : 0.14;
+      browLift = this.baskOpen ? 0.012 : 0;
+    }
+    const exprK = 1 - Math.exp(-dt * 12);
+    this.browTiltCur += (browTilt - this.browTiltCur) * exprK;
+    this.browLiftCur += (browLift - this.browLiftCur) * exprK;
+    this.pupilCur += (pupilK - this.pupilCur) * exprK;
+    this.eyeKCur += (eyeK - this.eyeKCur) * exprK;
+    for (const b of this.brows) {
+      b.mesh.rotation.z = -b.side * this.browTiltCur + browWobble;
+      b.mesh.position.y = b.y + this.browLiftCur;
+    }
+    const pK = this.pupilCur;
+    const pupilLen = clamp(1 + (1 - pK) * 0.25, 0.9, 1.15);
     for (const e of this.eyes) {
-      e.eye.scale.y = Math.max(0.03, 0.95 * (1 - lid * 0.97));
-      e.pupil.scale.y = Math.max(0.02, 1.05 * (1 - lid * 0.98));
+      e.eye.scale.set(this.eyeKCur, Math.max(0.03, 0.95 * (1 - lid * 0.97)), 0.9 * (0.7 + 0.3 * this.eyeKCur));
+      e.pupil.scale.set(
+        0.38 * pK,
+        Math.max(0.02, 1.05 * (1 - lid * 0.98) * pupilLen),
+        0.62 * pK,
+      );
     }
 
     // Свечение материалов при ударе
