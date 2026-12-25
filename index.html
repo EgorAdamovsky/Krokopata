@@ -29,26 +29,19 @@
 
       <!-- HUD -->
       <div id="hud" class="hud hidden">
-        <div class="hud-top-left">
-          <div class="shift-chip">
-            <span id="hudShift" class="shift-chip__num"></span>
-            <span id="hudShiftName" class="shift-chip__name"></span>
-          </div>
-          <div class="score-box">
-            <span class="score-box__label" data-text="hud.views"></span>
-            <span id="hudScore" class="score-box__value">0</span>
-            <span id="hudCombo" class="combo-badge">×2</span>
-          </div>
-        </div>
-
         <div class="objective">
-          <div class="objective__label" data-text="hud.objectiveLabel"></div>
+          <div class="objective__label"><span id="hudShift" class="objective__shift"></span><span data-text="hud.objectiveLabel"></span></div>
           <div class="objective__count">
             <span class="objective__word" data-text="hud.onLand"></span>
             <span id="hudRemaining" class="objective__left">5</span>
             <span id="hudTotal" class="objective__total">/ 5</span>
           </div>
           <div class="objective__bar"><i id="hudProgressFill"></i></div>
+          <div class="objective__score">
+            <span class="objective__score-label" data-text="hud.views"></span>
+            <span id="hudScore" class="objective__score-value">0</span>
+          </div>
+          <span id="hudCombo" class="combo-badge">×2</span>
         </div>
 
         <div id="tutorial" class="tutorial hidden">
@@ -101,11 +94,6 @@
         <div class="qte__key" id="qteKey"></div>
         <div class="qte__label" id="qteLabel" data-text="qte.dodge"></div>
         <div class="qte__sub" id="qteSub" data-text="qte.pressDesktop"></div>
-      </div>
-
-      <div id="announcer" class="announcer" aria-live="polite">
-        <div id="announcerTitle" class="announcer__title"></div>
-        <div id="announcerSub" class="announcer__sub"></div>
       </div>
 
       <button id="muteBtn" class="mute-btn" type="button" data-title="a11y.muteTitle" data-aria-label="a11y.muteBtn">🔊</button>

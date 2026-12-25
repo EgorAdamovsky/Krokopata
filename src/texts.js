@@ -211,8 +211,6 @@ export const TEXTS = {
   announce: {
     shift: (n) => `РОЛИК ${String(n).padStart(2, '0')}`,
     nightTag: 'НОЧЬ',
-    nightSub: '🤫 SHIFT присесть · 😴 спящих бить первым',
-    shiftSub: (n, count) => `${TEXTS.shifts[(n - 1) % TEXTS.shifts.length]} · 🐊 ${count}`,
   },
 
   qte: {

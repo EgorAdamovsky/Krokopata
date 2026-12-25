@@ -156,7 +156,6 @@ export class Game {
       csSkip: document.getElementById('csSkip'),
       hud: document.getElementById('hud'),
       hudShift: document.getElementById('hudShift'),
-      hudShiftName: document.getElementById('hudShiftName'),
       hudScore: document.getElementById('hudScore'),
       hudCombo: document.getElementById('hudCombo'),
       hudRemaining: document.getElementById('hudRemaining'),
@@ -200,9 +199,6 @@ export class Game {
         btnQte: document.getElementById('btnQte'),
       btnSneak: document.getElementById('btnSneak'),
       btnPauseMobile: document.getElementById('btnPauseMobile'),
-      announcer: document.getElementById('announcer'),
-      announcerTitle: document.getElementById('announcerTitle'),
-      announcerSub: document.getElementById('announcerSub'),
       tutorial: document.getElementById('tutorial'),
       damageFlash: document.getElementById('damageFlash'),
       lowHealth: document.getElementById('lowHealth'),
@@ -324,7 +320,6 @@ export class Game {
     if (this.app) this.app.classList.toggle('is-mobile', this.mobile);
     this.lockAcquiredAt = 0;
     this._hudCache = {};
-    this._announceTimer = 0;
     this.tt = {
       likes: 0,
       comments: 0,
@@ -1135,16 +1130,6 @@ export class Game {
     this.startShift(1, opts.intro ? { climb: true } : {});
   }
 
-  announceShift() {
-    const n = this.shift;
-    const num = TEXTS.announce.shift(n);
-    if (this.night) {
-      this.announce(`${num} · ${TEXTS.announce.nightTag}`, TEXTS.announce.nightSub, 'night');
-    } else {
-      this.announce(num, TEXTS.announce.shiftSub(n, this.crocs.length));
-    }
-  }
-
   setTutorialContent(night) {
     const d = this.dom;
     if (!d.tutorialTitle || !d.tutorialSteps) return;
@@ -1242,7 +1227,6 @@ export class Game {
     this.updateHUD(true);
 
     // Запись ролика стартует с самого начала смены, ещё до вступительной катсцены
-    this.announceShift();
     this.beginClip();
     if (opts.climb) {
       this.beginClimb();
@@ -1321,10 +1305,6 @@ export class Game {
   }
 
   toMenu() {
-    if (this._announceTimer) {
-      clearTimeout(this._announceTimer);
-      this._announceTimer = 0;
-    }
     if (this.trailer) this.trailer.stop();
     this.mode = 'title';
     this.cutscene = null;
@@ -1358,7 +1338,6 @@ export class Game {
     this.dom.crocLabels.classList.add('hidden');
     this.viewmodel.setVisible(false);
     this.fx.reset();
-    this.dom.announcer.classList.remove('show');
     this.hideTutorial();
     this.dom.damageFlash.style.opacity = '0';
     this.dom.lowHealth.style.opacity = '0';
@@ -1862,7 +1841,6 @@ export class Game {
     this.setHudVisible(false);
     d.crocLabels.classList.add('hidden');
     d.tutorial?.classList.add('hidden');
-    d.announcer.classList.remove('show');
     d.muteBtn.classList.add('hidden');
     d.lockHint?.classList.add('hidden');
     this.showScreen(null);
@@ -2020,7 +1998,6 @@ export class Game {
     this.sound.setDuck(1);
     this._hudCache = {};
     this.updateHUD(true);
-    this.announceShift();
     // Друг уже бежит следом: если отстал, ставим его на место у плеча
     if (this.friend && Math.hypot(this.friend.x - p.x, this.friend.z - p.z) > 5) {
       this.friend.snapTo(p.x, p.z, p.yaw);
@@ -3262,24 +3239,6 @@ export class Game {
   //  ИНТЕРФЕЙС
   // ============================================================
 
-  announce(title, sub, variant = '') {
-    const d = this.dom;
-    d.announcerTitle.textContent = title;
-    d.announcerSub.textContent = sub || '';
-    d.announcerSub.style.display = sub ? 'inline-block' : 'none';
-    d.announcer.className = `announcer${variant === 'danger' ? ' announcer--danger' : ''}${variant === 'night' ? ' announcer--night' : ''}`;
-    void d.announcer.offsetWidth;
-    d.announcer.classList.add('show');
-    // Плашка смены и подсказка не должны висеть друг на друге: туториал ждёт своей очереди
-    if (d.tutorial) d.tutorial.classList.add('hidden');
-    if (this._announceTimer) clearTimeout(this._announceTimer);
-    this._announceTimer = setTimeout(() => {
-      d.announcer.classList.remove('show');
-      this._announceTimer = 0;
-      if (this.tutorialWanted && this.mode === 'playing' && d.tutorial) d.tutorial.classList.remove('hidden');
-    }, 2750);
-  }
-
   landCount() {
     let n = 0;
     for (const c of this.crocs) if (!c.inPool) n += 1;
@@ -3494,9 +3453,9 @@ export class Game {
       }
     };
 
-    set('shift', this.shift, (v) => {
-      d.hudShift.textContent = TEXTS.announce.shift(v);
-      d.hudShiftName.textContent = SHIFT_NAMES[(v - 1) % SHIFT_NAMES.length];
+    set('shift', `${this.shift}|${this.night ? 1 : 0}`, () => {
+      const num = TEXTS.announce.shift(this.shift);
+      d.hudShift.textContent = this.night ? `${num} · ${TEXTS.announce.nightTag}` : num;
     });
     set('score', this.score, (v) => {
       d.hudScore.textContent = formatScore(v);
@@ -3581,20 +3540,8 @@ export class Game {
         continue;
       }
 
-      const y = 2.55 * c.worldScale + (c.isBoss ? 0.08 : 0);
-      _v2.set(c.x, y, c.z).project(this.camera);
-      if (_v2.z > 1 || _v2.z < -1 || Math.abs(_v2.x) > 1.08 || Math.abs(_v2.y) > 1.12) {
-        if (el.style.display !== 'none') el.style.display = 'none';
-        continue;
-      }
-
-      const sx = (_v2.x * 0.5 + 0.5) * w;
-      const sy = (-_v2.y * 0.5 + 0.5) * h;
-      if (el.style.display !== 'flex') el.style.display = 'flex';
-      el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
-
       // Статус только по делу: замах, окно после промаха, стан, побег, пробуждение и сон.
-      // Спокойный крокодил не пишет «ЗЛИТСЯ» и «ПАСТЬ ОТКРЫТА», а его имя прячется, остаются полоски HP.
+      // Спокойный целый крокодил не показывает ничего, у раненого остаются только полоски HP.
       const label = TEXTS.hud.labels;
       let cls = 'croc-label';
       let status = '';
@@ -3621,7 +3568,25 @@ export class Game {
         cls += ' is-sleep';
         status = label.sleep;
       }
-      if (!c.isBoss && !status) cls += ' is-quiet';
+      const quiet = !c.isBoss && !status;
+      const hurt = c.hp < c.maxHp;
+      if (quiet) cls += hurt ? ' is-quiet is-hurt' : ' is-quiet';
+      if (quiet && !hurt) {
+        if (el.style.display !== 'none') el.style.display = 'none';
+        continue;
+      }
+
+      const y = 2.55 * c.worldScale + (c.isBoss ? 0.08 : 0);
+      _v2.set(c.x, y, c.z).project(this.camera);
+      if (_v2.z > 1 || _v2.z < -1 || Math.abs(_v2.x) > 1.08 || Math.abs(_v2.y) > 1.12) {
+        if (el.style.display !== 'none') el.style.display = 'none';
+        continue;
+      }
+
+      const sx = (_v2.x * 0.5 + 0.5) * w;
+      const sy = (-_v2.y * 0.5 + 0.5) * h;
+      if (el.style.display !== 'flex') el.style.display = 'flex';
+      el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
 
       const sig = `${cls}|${status}|${c.hp}`;
       if (c.labelSig !== sig) {
@@ -3709,7 +3674,6 @@ export class Game {
     this.setHudVisible(false);
     this.dom.crocLabels.classList.add('hidden');
     this.dom.tutorial.classList.add('hidden');
-    this.dom.announcer.classList.remove('show');
     this.dom.muteBtn.classList.add('hidden');
     this.showScreen(null);
     this.dom.screenCutscene.classList.remove('hidden');
@@ -3773,7 +3737,6 @@ export class Game {
     this.sound.setDuck(1);
     this._hudCache = {};
     this.updateHUD(true);
-    this.announceShift();
     // Запись ролика уже идёт с самого начала смены, здесь её не перезапускаем
     this.lockPointer();
   }
