@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ARENA, NIGHT, clamp, lerp, rand, wrapAngle, easeOutCubic } from './config.js';
+import { ARENA, NIGHT, SHOVEL, clamp, lerp, rand, wrapAngle, easeOutCubic } from './config.js';
 
 const POOL = ARENA.pool;
 const MODEL_SCALE = 0.84;
@@ -471,7 +471,8 @@ export class Crocodile {
   }
 
   isTargetable() {
-    return !this.inPool && this.state !== 'flee' && this.state !== 'dive';
+    // Убегающего крокодила тоже можно догнать и ударить, пока он не нырнул
+    return !this.inPool && this.state !== 'dive';
   }
 
   startFlee() {
@@ -497,13 +498,22 @@ export class Crocodile {
     this.knockZ += dirZ * kb;
 
     const dmg = opts.dmg ?? (crit ? 2 : 1);
+    const wasFleeing = this.state === 'flee';
     this.hp = Math.max(0, this.hp - dmg);
+    const stink = !!opts.stink;
+    if (wasFleeing) {
+      // Догнал убегающего: он спотыкается, замирает с открытой пастью, а потом снова рвётся к воде
+      this.stunOpen = true;
+      this.stunTime = opts.stunTime ?? (crit ? SHOVEL.chaseCritStun : SHOVEL.chaseStun);
+      this.stinkTime = stink ? this.stunTime : 0;
+      this.setState('stunned');
+      return { fled: false, chased: true, hpLeft: 0, dmg, crit, stink };
+    }
     if (this.hp <= 0) {
       this.startFlee();
       return { fled: true, hpLeft: 0, dmg, crit };
     }
 
-    const stink = !!opts.stink;
     this.stunOpen = crit || stink;
     this.stunTime = opts.stunTime ?? (crit ? 0.95 : 0.36);
     this.setState('stunned');
@@ -793,9 +803,14 @@ export class Crocodile {
       case 'stunned': {
         this.mouthTarget = this.stunOpen ? (this.stinkTime > 0 ? 0.5 : 0.42) : 0.015;
         if (this.stateTime >= this.stunTime) {
-          this.attackCooldown = 0.22;
           this.stunOpen = false;
           this.stinkTime = 0;
+          if (this.hp <= 0) {
+            // Это был удар по убегающему: приходит в себя и снова удирает к бассейну
+            this.startFlee();
+            break;
+          }
+          this.attackCooldown = 0.22;
           this.setState('chase');
           this.hooks.onAggro?.(this);
         }

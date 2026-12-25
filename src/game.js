@@ -19,6 +19,7 @@ import {
   MISS_WORDS,
   WATER_WORDS,
   DODGE_WORDS,
+  CHASE_WORDS,
   SNEAK_WORDS,
   SCOOP_WORDS,
   POOP_WORDS,
@@ -543,7 +544,8 @@ export class Game {
         scuteRows: Math.random() < 0.5 ? 1 : 2,
         hueShift: rand(-0.08, 0.08),
         chaseSpeed: 2.0 + n * 0.08,
-        fleeSpeed: 4.5 + n * 0.08,
+        // Убегает чуть медленнее игрока (4.6), чтобы его можно было догнать и хлопнуть ещё раз
+        fleeSpeed: 3.85 + n * 0.05,
         turnSpeed: 1.2 + n * 0.03,
         windupTime: Math.max(0.72, 1.08 - (n - 1) * 0.035),
         recoverTime: Math.max(0.78, 1.08 - (n - 1) * 0.03),
@@ -1819,7 +1821,7 @@ export class Game {
     const impact = target.getImpactWorld(new THREE.Vector3());
 
     const mult = this.registerCombo();
-    const base = sneak ? NIGHT.sneakScore : crit ? SHOVEL.critScore : stink ? POOP.hitScore : SHOVEL.score;
+    const base = result.chased ? SHOVEL.chaseScore : sneak ? NIGHT.sneakScore : crit ? SHOVEL.critScore : stink ? POOP.hitScore : SHOVEL.score;
     const pts = base * mult;
     this.score += pts;
     this.stats.bonks += 1;
@@ -1834,7 +1836,8 @@ export class Game {
       this.fx.poopBurst(impact, this.camera.position);
       if (sneak) this.fx.critBurst(impact, this.camera.position);
       this.fx.ring(impact, sneak ? 0xfff3b0 : 0xd9a25c, sneak ? 1.95 : 1.6, 0.32);
-    } else if (isCrit) {
+    } else if (isCrit || result.chased) {
+      if (result.chased) this.fx.bonkBurst(impact, this.camera.position);
       this.fx.critBurst(impact, this.camera.position);
       this.fx.ring(impact, 0xfff3b0, 1.95, 0.34);
     } else {
@@ -1846,12 +1849,16 @@ export class Game {
     let sub = `+${formatScore(pts)}${mult > 1 ? `  ×${mult}` : ''}`;
     if (sneak) sub += '  ТИХИЙ ×2';
     else if (crit) sub += '  КРИТ ×2';
+    if (result.chased) sub += '  ДОГОН!';
     if (stink) sub += '  ГОВНО-БОНК';
     if (result.fled && target.isBoss) sub += '  БОСС УХОДИТ!';
 
     let word;
     let type;
-    if (sneak) {
+    if (result.chased) {
+      word = pick(CHASE_WORDS);
+      type = 'crit';
+    } else if (sneak) {
       word = pick(SNEAK_WORDS);
       type = 'crit';
     } else if (stink && !crit) {
@@ -1866,21 +1873,25 @@ export class Game {
     }
     this.popup(impact, word, type, sub);
 
-    this.viewmodel.onHit(isCrit || stink);
+    // Догнал убегающего или попал в крит: удар звучит и трясёт экран как самый тяжёлый
+    const heavy = isCrit || stink || result.chased;
+    this.viewmodel.onHit(heavy);
     // Тройной слой: звонкий хлоп, низкий «бум» и живой синтез сверху для веса
-    this.sound.play('bonk', { vol: isCrit || stink ? 1.0 : 0.95, rate: isCrit ? 0.86 : undefined, minGap: 0 });
-    this.sound.play('bonk', { vol: isCrit || stink ? 0.5 : 0.32, rate: isCrit ? 0.6 : 0.68, variant: 1, minGap: 0 });
-    this.sound.synthBonk({ crit: isCrit || stink, vol: isCrit || stink ? 1 : 0.88 });
-    this.trauma = Math.min(1, this.trauma + (isCrit || stink ? 0.92 : 0.7));
-    this.fovPunch += isCrit || stink ? 14 : 10;
-    this.hitStop = Math.max(this.hitStop, isCrit || stink ? 0.115 : 0.085);
+    this.sound.play('bonk', { vol: heavy ? 1.0 : 0.95, rate: isCrit ? 0.86 : result.chased ? 0.95 : undefined, minGap: 0 });
+    this.sound.play('bonk', { vol: heavy ? 0.5 : 0.32, rate: isCrit ? 0.6 : result.chased ? 0.64 : 0.68, variant: 1, minGap: 0 });
+    this.sound.synthBonk({ crit: heavy, vol: heavy ? 1 : 0.88 });
+    this.trauma = Math.min(1, this.trauma + (heavy ? 0.92 : 0.7));
+    this.fovPunch += heavy ? 14 : 10;
+    this.hitStop = Math.max(this.hitStop, heavy ? 0.115 : 0.085);
     this.punchScore();
-    this.pushChat(stink ? 'ГОВНО-БОНК! 💩' : isCrit ? 'КРИТ! 🔥' : 'БОНК! ⛏️', isCrit || stink);
+    this.pushChat(result.chased ? 'ДОГОН! ⛏️' : stink ? 'ГОВНО-БОНК! 💩' : isCrit ? 'КРИТ! 🔥' : 'БОНК! ⛏️', heavy);
 
     if (sneak) {
       this.sound.play('grunt', { vol: 0.5, rate: rand(0.8, 0.9), minGap: 0 });
     } else if (isCrit || stink) {
       this.sound.play('grunt', { vol: 1.0, rate: rand(1.08, 1.22), minGap: 0 });
+    } else if (result.chased) {
+      this.sound.play('grunt', { vol: 0.95, rate: rand(1.0, 1.12), minGap: 0 });
     } else if (result.fled) {
       this.sound.play('grunt', { vol: 0.9, rate: rand(0.92, 1.04), minGap: 0 });
     } else if (result.hpLeft === 1) {
@@ -1890,9 +1901,9 @@ export class Game {
     if (this.night) {
       // Тихий удар слышен только вблизи, громкий хлопок будит соседей
       this.emitNoise(target.x, target.z, sneak ? NIGHT.noiseSneakBonk : NIGHT.noiseBonk, target);
-    } else if (result.fled) {
+    } else if (result.fled || result.chased) {
       this.alertNearby(target, isCrit ? 9 : 7.5, isCrit ? 0.45 : 0.36);
-    } else if (isCrit || stink) {
+    } else if (heavy) {
       this.alertNearby(target, 8, 0.32);
     }
   }
@@ -2979,7 +2990,7 @@ export class Game {
         status = c.stunOpen && c.mouthOpen > 0.3 ? 'В АУТЕ · ПАСТЬ ОТКРЫТА' : 'В АУТЕ';
       } else if (c.state === 'flee') {
         cls += ' is-flee';
-        status = 'УХОДИТ В ВОДУ';
+        status = 'УДИРАЕТ! ЛОВИ!';
       } else if (c.isSleeping()) {
         cls += ' is-sleep';
         status = 'СПИТ · Z-z-z';
