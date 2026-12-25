@@ -137,6 +137,7 @@
             </button>
             <button id="btnHelp" class="btn btn--ghost title-help-btn" type="button" aria-expanded="false" aria-controls="controlsPanel">❓ КНОПКИ</button>
             <button id="btnGuide" class="btn btn--ghost title-help-btn" type="button">📖 СПРАВКА</button>
+            <button id="btnTrailer" class="btn btn--ghost title-help-btn title-trailer-btn" type="button">🎬 ТРЕЙЛЕР</button>
           </div>
 
           <div id="controlsPanel" class="controls-panel hidden">
@@ -208,6 +209,49 @@
             <button id="btnGuideClose" class="btn btn--primary" type="button">ПОНЯТНО</button>
           </div>
         </div>
+      </section>
+
+      <!-- TRAILER: учебный фильм про безопасность в вольере -->
+      <section id="screenTrailer" class="trailer hidden" role="dialog" aria-label="Трейлер КРОКОПАТЫ">
+        <div class="trailer__tone" aria-hidden="true"></div>
+        <div class="trailer__bars" aria-hidden="true"><i></i><i></i></div>
+        <div class="trailer__grain" aria-hidden="true"></div>
+        <div class="trailer__scratches" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="trailer__flicker" aria-hidden="true"></div>
+
+        <div class="trailer__top">
+          <span class="trailer__mark">Учебный фильм · 1957</span>
+          <button id="btnTrailerSkip" class="trailer__skip" type="button">Пропустить ✕</button>
+        </div>
+
+        <div id="trailerCard" class="trailer-card hidden">
+          <div class="trailer-card__frame">
+            <span id="tCardKicker" class="trailer-card__kicker"></span>
+            <h2 id="tCardTitle" class="trailer-card__title"></h2>
+            <span class="trailer-card__rule" aria-hidden="true"></span>
+            <p id="tCardSub" class="trailer-card__sub"></p>
+            <span id="tCardFoot" class="trailer-card__foot"></span>
+          </div>
+        </div>
+
+        <div id="trailerLower" class="trailer-lower hidden" aria-live="polite">
+          <span id="trailerStep" class="trailer-lower__step"></span>
+          <p id="trailerLine" class="trailer-lower__line"></p>
+        </div>
+
+        <div id="trailerEnd" class="trailer-end hidden" aria-live="polite">
+          <span class="trailer-end__kicker">А теперь попробуйте сами</span>
+          <div class="trailer-end__logo" aria-label="КРОКОПАТА"><span>КРОКО</span><span>ПАТА</span></div>
+          <span class="trailer-end__rule" aria-hidden="true"></span>
+          <p class="trailer-end__lead">Лопата прилагается. Крокодилы уже ждут.</p>
+          <div class="trailer-end__actions">
+            <button id="btnTrailerPlay" class="btn btn--primary" type="button">▶ В ЭФИР <span class="btn__key">Enter</span></button>
+            <button id="btnTrailerMenu" class="btn btn--ghost" type="button">← В МЕНЮ</button>
+          </div>
+        </div>
+
+        <div id="trailerFade" class="trailer__fade" aria-hidden="true"></div>
+        <div id="trailerFlash" class="trailer__flash" aria-hidden="true"></div>
       </section>
 
       <!-- PAUSE -->

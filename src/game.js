@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Crocodile } from './crocodile.js';
 import { PoopPile } from './poop.js';
 import { CLIMB_SPOT, DEATH } from './friend.js';
+import { Trailer } from './trailer.js';
 import {
   ARENA,
   SHIFT_NAMES,
@@ -142,6 +143,22 @@ export class Game {
       btnGuide: document.getElementById('btnGuide'),
       screenGuide: document.getElementById('screenGuide'),
       btnGuideClose: document.getElementById('btnGuideClose'),
+      btnTrailer: document.getElementById('btnTrailer'),
+      screenTrailer: document.getElementById('screenTrailer'),
+      trailerCard: document.getElementById('trailerCard'),
+      tCardKicker: document.getElementById('tCardKicker'),
+      tCardTitle: document.getElementById('tCardTitle'),
+      tCardSub: document.getElementById('tCardSub'),
+      tCardFoot: document.getElementById('tCardFoot'),
+      trailerLower: document.getElementById('trailerLower'),
+      trailerStep: document.getElementById('trailerStep'),
+      trailerLine: document.getElementById('trailerLine'),
+      trailerEnd: document.getElementById('trailerEnd'),
+      trailerFade: document.getElementById('trailerFade'),
+      trailerFlash: document.getElementById('trailerFlash'),
+      btnTrailerSkip: document.getElementById('btnTrailerSkip'),
+      btnTrailerPlay: document.getElementById('btnTrailerPlay'),
+      btnTrailerMenu: document.getElementById('btnTrailerMenu'),
       screenCutscene: document.getElementById('screenCutscene'),
       csKicker: document.getElementById('csKicker'),
       csChapter: document.getElementById('csChapter'),
@@ -325,6 +342,8 @@ export class Game {
       lastSec: -1,
     };
 
+    // Трейлер-«учебный фильм» на движке: отдельный режим, который живёт рядом с игрой
+    this.trailer = new Trailer(this);
     this.bindUI();
     this.init();
   }
@@ -445,6 +464,26 @@ export class Game {
     if (this.mode === 'title') d.muteBtn.classList.remove('hidden');
   }
 
+  // ============================================================
+  //  ТРЕЙЛЕР
+  // ============================================================
+
+  startTrailer() {
+    if (this.mode !== 'title' || !this.trailer) return;
+    const d = this.dom;
+    // Панель «КНОПКИ» и справка под трейлером не нужны
+    d.controlsPanel?.classList.add('hidden');
+    d.btnHelp?.setAttribute('aria-expanded', 'false');
+    d.controlsPanel?.closest('.screen')?.classList.remove('is-controls-open');
+    if (this.isGuideOpen()) this.closeGuide();
+    this.trailer.start();
+  }
+
+  closeTrailer() {
+    if (this.trailer) this.trailer.stop();
+    if (this.mode === 'trailer') this.toMenu();
+  }
+
   setHudVisible(v) {
     this.dom.hud.classList.toggle('hidden', !v);
     this.dom.crosshair.classList.toggle('hidden', !v);
@@ -460,6 +499,7 @@ export class Game {
   init() {
     this.mode = 'title';
     this.night = false;
+    if (this.trailer) this.trailer.stop();
     if (this.world.setNight) this.world.setNight(false);
     this.viewmodel.setVisible(false);
     this.setHudVisible(false);
@@ -712,8 +752,12 @@ export class Game {
       d.btnHelp.setAttribute('aria-expanded', open ? 'true' : 'false');
       d.controlsPanel.closest('.screen')?.classList.toggle('is-controls-open', open);
     });
-    d.btnGuide?.addEventListener('click', () => this.openGuide());
+      d.btnGuide?.addEventListener('click', () => this.openGuide());
     d.btnGuideClose?.addEventListener('click', () => this.closeGuide());
+    d.btnTrailer?.addEventListener('click', () => {
+      this.sound.unlock();
+      this.startTrailer();
+    });
     d.screenGuide?.addEventListener('click', (e) => {
       // Клик или тап по затемнению вокруг окна закрывает справку
       if (e.target === d.screenGuide) this.closeGuide();
@@ -855,6 +899,26 @@ export class Game {
         if (code === 'Escape' || code === 'Enter' || code === 'NumpadEnter') {
           e.preventDefault();
           this.closeGuide();
+        }
+        return;
+      }
+
+      // Идёт трейлер: Enter, Пробел и Esc ускоряют показ или выводят в меню
+      if (this.mode === 'trailer') {
+        if (code === 'Escape') {
+          e.preventDefault();
+          this.closeTrailer();
+        } else if (code === 'Enter' || code === 'NumpadEnter' || code === 'Space') {
+          e.preventDefault();
+          if (this.trailer && this.trailer.ended) {
+            this.closeTrailer();
+            this.sound.unlock();
+            this.startNewGame({ intro: true });
+          } else if (this.trailer) {
+            this.trailer.skip();
+          }
+        } else if (code === 'KeyM') {
+          this.toggleMute();
         }
         return;
       }
@@ -1259,6 +1323,7 @@ export class Game {
       clearTimeout(this._announceTimer);
       this._announceTimer = 0;
     }
+    if (this.trailer) this.trailer.stop();
     this.mode = 'title';
     this.cutscene = null;
     this.dom.screenCutscene.classList.add('hidden');
@@ -3689,6 +3754,12 @@ export class Game {
 
   frame(realDt, time) {
     realDt = Math.min(realDt, 0.05);
+
+    // Трейлер сам двигает камеру, героя и крокодилов по сценарию
+    if (this.mode === 'trailer') {
+      if (this.trailer) this.trailer.update(realDt, time);
+      return;
+    }
 
     if (this.mode === 'title') {
       this.updateTitle(realDt);
