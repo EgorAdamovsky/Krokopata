@@ -642,7 +642,7 @@ export function createAvatar(scene) {
       loadSand.visible = !!st.sandLoaded && !st.poopLoaded;
       loadPoop.visible = !!st.poopLoaded;
 
-      // Рывок: корпус кренится в сторону движения
+      // QTE-уворот: корпус кренится в сторону шага (dodgeT здесь это p.leanT)
       const dodgeK = st.dodgeT > 0 ? clamp(st.dodgeT / 0.22, 0, 1) : 0;
       const wantTilt = (st.dodgeSide || 1) * 0.38 * dodgeK;
       tiltZ += (wantTilt - tiltZ) * (1 - Math.exp(-stepDt * 18));

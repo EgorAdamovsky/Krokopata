@@ -73,17 +73,6 @@
             </div>
             <div class="bar bar--hp"><i id="hpFill"></i></div>
           </div>
-
-          <div id="dodgePanel" class="stat-panel stat-panel--small">
-            <div class="stat-panel__head">
-              <span class="stat-panel__icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></svg>
-              </span>
-              <span class="stat-panel__label">Рывок</span>
-              <span id="dodgeValue" class="stat-panel__value">ГОТОВ</span>
-            </div>
-            <div class="bar bar--dodge"><i id="dodgeFill"></i></div>
-          </div>
         </div>
 
         <div class="hud-bottom-right">
@@ -100,7 +89,7 @@
           <div class="hud-hints">
             <span class="hint"><kbd>ЛКМ</kbd> <span class="shovel-ico" aria-hidden="true"></span> бонк и песок</span>
             <span class="hint"><kbd>ПКМ</kbd> ⛱️ бросок</span>
-            <span class="hint"><kbd>ПРОБЕЛ</kbd> ⚡ рывок</span>
+            <span class="hint"><kbd>ПРОБЕЛ</kbd> уворот в слоу-мо</span>
             <span class="hint"><kbd>SHIFT</kbd> 🤫 присесть</span>
           </div>
         </div>
@@ -121,9 +110,9 @@
       <!-- QTE в слоу-мо -->
       <div id="qteOverlay" class="qte hidden" aria-live="assertive">
         <div class="qte__ring" id="qteRing"><i class="qte__pulse"></i></div>
-        <div class="qte__key" id="qteKey">⚡</div>
+        <div class="qte__key" id="qteKey"><span class="shovel-ico" aria-hidden="true"></span></div>
         <div class="qte__label" id="qteLabel">УВОРОТ!</div>
-        <div class="qte__sub" id="qteSub">ПРОБЕЛ · A/D</div>
+        <div class="qte__sub" id="qteSub">ПРОБЕЛ</div>
       </div>
 
       <div id="announcer" class="announcer" aria-live="polite">
@@ -159,7 +148,7 @@
               <div class="control-card"><b class="control-card__ico">👀</b><kbd>МЫШЬ</kbd><span>обзор</span></div>
               <div class="control-card control-card--hot"><b class="control-card__ico"><span class="shovel-ico" aria-hidden="true"></span></b><kbd>ЛКМ</kbd><span>бонк и песок</span></div>
               <div class="control-card control-card--cool"><b class="control-card__ico">⛱️</b><kbd>ПКМ</kbd><span>бросок в пасть</span></div>
-              <div class="control-card"><b class="control-card__ico">⚡</b><kbd>ПРОБЕЛ</kbd><span>рывок</span></div>
+              <div class="control-card"><b class="control-card__ico">🎯</b><kbd>ПРОБЕЛ</kbd><span>уворот в слоу-мо</span></div>
               <div class="control-card"><b class="control-card__ico">🤫</b><kbd>SHIFT</kbd><span>присесть</span></div>
             </div>
           </div>
@@ -285,9 +274,9 @@
       <div id="mobileControls" class="mobile-controls hidden" aria-hidden="true">
         <div id="joyBase" class="joy-base"><div id="joyKnob" class="joy-knob"></div></div>
         <div class="mobile-buttons">
+          <button id="btnQte" class="mobile-btn mobile-btn--qte" type="button" aria-label="Уворот"><span class="shovel-ico" aria-hidden="true"></span></button>
           <button id="btnSwing" class="mobile-btn mobile-btn--swing" type="button" aria-label="Бонк лопатой"><span class="shovel-ico" aria-hidden="true"></span></button>
           <button id="btnSand" class="mobile-btn mobile-btn--sand" type="button" aria-label="Песок" data-label="⛱️">⛱️</button>
-          <button id="btnDodge" class="mobile-btn mobile-btn--dodge" type="button" aria-label="Рывок">⚡</button>
           <button id="btnSneak" class="mobile-btn mobile-btn--sneak" type="button" aria-label="Присесть">🤫</button>
         </div>
       </div>

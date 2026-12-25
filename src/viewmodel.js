@@ -599,7 +599,7 @@ export function createViewmodel(camera) {
         _qa.multiply(_twist);
       }
 
-      // Рывок
+      // QTE-уворот: лопата на миг оседает вниз и в сторону
       if (kickT >= 0) {
         const k = 1 - kickT / 0.24;
         const s = Math.sin(k * Math.PI);

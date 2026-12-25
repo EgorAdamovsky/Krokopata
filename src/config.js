@@ -78,13 +78,6 @@ export const SAND = {
   throwNoise: 1.6,
 };
 
-export const DODGE = {
-  duration: 0.22,
-  cooldown: 1.15,
-  speed: 18.5,
-  iframes: 0.34,
-};
-
 // Стелс: Shift, присесть и красться. Ночью тихий бонк спящего даёт двойной урон.
 export const NIGHT = {
   sneakSpeed: 1.9,
@@ -99,7 +92,6 @@ export const NIGHT = {
   noiseSwing: 2.0,
   noiseBonk: 8.0,
   noiseSneakBonk: 1.6,
-  noiseDodge: 3.0,
   noiseDive: 7.5,
   noiseSand: 1.8,
   sneakScore: 320,
@@ -128,7 +120,8 @@ export const POOP = {
 };
 
 // Замедление в момент броска крокодила: время почти встаёт, камера наезжает,
-// на экране появляется QTE на уворот. Успел нажать: рывок и контратака лопатой.
+// на экране появляется QTE на уворот. Успел нажать: шаг в сторону и контратака лопатой.
+// Отдельного рывка нет, уйти от броска можно только через это окно.
 export const SLOWMO = {
   duration: 1.08,
   cooldown: 1.1,

@@ -13,7 +13,6 @@ import {
   CROC_PALETTE,
   SHOVEL,
   SAND,
-  DODGE,
   BONK_WORDS,
   CRIT_WORDS,
   SAND_WORDS,
@@ -54,7 +53,7 @@ const TT_USER_COLORS = ['#8be9fd', '#ffb86c', '#bd93f9', '#50fa7b', '#ff79c6', '
 const TT_AUTO_CHAT = [
   'ааа он идёт!', 'лопата имба', 'жаль крокодила', 'плюс в карму',
   'давай по пасти!', 'готовь песок!', 'чёрт, близко!', 'жёстко',
-  'стрим года', 'а кучки вкусные?', 'крокодил недоволен', 'жми рывок!',
+  'стрим года', 'а кучки вкусные?', 'крокодил недоволен', 'в слоу-мо не зевай!',
   'это легально?', 'уже репостнул', 'ещё раз по башке!', 'в чате пахнет',
   'кто видел эту лопату?', 'зрители ликуют', 'алгоритм, покажи всем!', 'бонк!',
   'он мимо проплыл, не считается', 'этот зелёный грустный',
@@ -134,9 +133,6 @@ export class Game {
       hpPanel: document.getElementById('hpPanel'),
       hpFill: document.getElementById('hpFill'),
       hpValue: document.getElementById('hpValue'),
-      dodgePanel: document.getElementById('dodgePanel'),
-      dodgeFill: document.getElementById('dodgeFill'),
-      dodgeValue: document.getElementById('dodgeValue'),
       sandPanel: document.getElementById('sandPanel'),
       sandFill: document.getElementById('sandFill'),
       sandValue: document.getElementById('sandValue'),
@@ -170,7 +166,7 @@ export class Game {
       joyKnob: document.getElementById('joyKnob'),
       btnSwing: document.getElementById('btnSwing'),
       btnSand: document.getElementById('btnSand'),
-      btnDodge: document.getElementById('btnDodge'),
+      btnQte: document.getElementById('btnQte'),
       btnSneak: document.getElementById('btnSneak'),
       announcer: document.getElementById('announcer'),
       announcerTitle: document.getElementById('announcerTitle'),
@@ -301,10 +297,10 @@ export class Game {
       hp: 100,
       maxHp: 100,
       invuln: 0,
-      dodgeT: 0,
-      dodgeCooldown: 0,
-      dodgeDirX: 0,
-      dodgeDirZ: 0,
+      // Короткий наклон после QTE-уворота: только для анимации героя, игрока не двигает
+      leanT: 0,
+      leanDirX: 0,
+      leanDirZ: 0,
       sandCooldown: 0,
       sandLoaded: false,
       sandNeedRelease: false,
@@ -663,6 +659,15 @@ export class Game {
     d.btnWatchRes?.addEventListener('click', () => this.openClip('result'));
     d.btnWatchGo?.addEventListener('click', () => this.openClip('gameover'));
     d.btnClipClose?.addEventListener('click', () => this.closeClip());
+    // QTE можно нажать и прямо по кольцу: кликом на компьютере или тапом на телефоне
+    const pressQte = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.sound.unlock();
+      this.tryQte();
+    };
+    d.qteOverlay?.addEventListener('mousedown', pressQte);
+    d.qteOverlay?.addEventListener('touchstart', pressQte, { passive: false });
     d.muteBtn.addEventListener('click', () => {
       this.sound.unlock();
       this.toggleMute();
@@ -704,6 +709,11 @@ export class Game {
       if (e.target && e.target.closest && e.target.closest('button')) return;
       if (e.button === 0) {
         e.preventDefault();
+        // Во время QTE ЛКМ отвечает на уворот, а не бьёт
+        if (this.tryQte()) {
+          this.attackHeld = false;
+          return;
+        }
         if (!this.isLocked()) this.lockPointer();
         // ЛКМ по песку или кучке набирает груз, иначе бьёт лопатой
         if (this.tryLoadShovel()) this.attackHeld = false;
@@ -763,9 +773,10 @@ export class Game {
       }
 
       if (code === 'Space') {
+        // Свободного рывка нет: Пробел работает только как ответ на QTE
         if (this.mode === 'playing') {
           e.preventDefault();
-          this.attemptDodge();
+          this.tryQte();
         }
         return;
       }
@@ -916,6 +927,8 @@ export class Game {
         e.preventDefault();
         this.sound.unlock();
         if (this.mode !== 'playing') return;
+        // Во время QTE кнопка лопаты отвечает на уворот
+        if (this.tryQte()) return;
         // Если в прицеле уже есть цель, бьём по ней. Иначе доводим прицел до ближайшего крокодила
         if (!this.getAimedCroc('shovel') && !this.getAimedPoop()) this.aimNearest('croc');
         if (this.swingT < 0) this.startSwing();
@@ -942,10 +955,11 @@ export class Game {
         }
       }, { passive: false });
 
-      if (d.btnDodge) d.btnDodge.addEventListener('touchstart', (e) => {
+      // Кнопка уворота видна только во время QTE
+      if (d.btnQte) d.btnQte.addEventListener('touchstart', (e) => {
         e.preventDefault();
         this.sound.unlock();
-        this.attemptDodge();
+        this.tryQte();
       }, { passive: false });
 
       if (d.btnSneak) d.btnSneak.addEventListener('touchstart', (e) => {
@@ -1478,7 +1492,7 @@ export class Game {
           this.swingT < 0 &&
           !(p.digT >= 0) &&
           !(p.poopDigT >= 0) &&
-          !(p.dodgeT > 0) &&
+          !(p.leanT > 0) &&
           !this.attackHeld &&
           !this.sandHeld &&
           !p.sandLoaded &&
@@ -1518,7 +1532,7 @@ export class Game {
       });
     }
     if (this.avatar) {
-      const rightDot = (p.dodgeDirX || 0) * Math.cos(p.yaw) - (p.dodgeDirZ || 0) * Math.sin(p.yaw);
+      const rightDot = (p.leanDirX || 0) * Math.cos(p.yaw) - (p.leanDirZ || 0) * Math.sin(p.yaw);
       this.avatar.update(dt, time, {
         x: p.x,
         z: p.z,
@@ -1530,7 +1544,7 @@ export class Game {
         sandLoaded: !!p.sandLoaded,
         poopLoaded: !!this.pooped,
         digT: p.digT,
-        dodgeT: p.dodgeT,
+        dodgeT: p.leanT,
         dodgeSide: rightDot >= 0 ? 1 : -1,
         dead: mode === 'dying' || mode === 'gameover' || mode === 'clip',
         deathT: this.deathT,
@@ -1593,7 +1607,7 @@ export class Game {
   startSandDig() {
     if (this.mode !== 'playing') return false;
     const p = this.player;
-    if (p.sandLoaded || this.pooped || p.sandCooldown > 0 || p.digT >= 0 || p.poopDigT >= 0 || p.dodgeT > 0) return false;
+    if (p.sandLoaded || this.pooped || p.sandCooldown > 0 || p.digT >= 0 || p.poopDigT >= 0) return false;
     p.digT = 0;
     p.digProgress = 0;
     p.digPuff = 0;
@@ -1607,7 +1621,7 @@ export class Game {
   tryLoadShovel() {
     if (this.mode !== 'playing') return false;
     const p = this.player;
-    if (this.swingT >= 0 || p.dodgeT > 0) return false;
+    if (this.swingT >= 0) return false;
     // Идёт копание или черпание: второй клик не должен запускать удар
     if (p.digT >= 0 || p.poopDigT >= 0) return true;
     if (p.sandLoaded || this.pooped || p.sandCooldown > 0) return false;
@@ -1621,7 +1635,7 @@ export class Game {
   startPoopScoop() {
     if (this.mode !== 'playing') return false;
     const p = this.player;
-    if (this.pooped || p.sandLoaded || p.sandCooldown > 0 || p.poopDigT >= 0 || p.digT >= 0 || p.dodgeT > 0) return false;
+    if (this.pooped || p.sandLoaded || p.sandCooldown > 0 || p.poopDigT >= 0 || p.digT >= 0) return false;
     const pile = this.getAimedPoop();
     if (!pile) return false;
     p.poopDigT = 0;
@@ -2108,7 +2122,7 @@ export class Game {
     this.startQte(croc);
   }
 
-  /** QTE в слоу-мо: кольцо сжимается, надо успеть нажать рывок (Пробел или ⚡ на телефоне). */
+  /** QTE в слоу-мо: кольцо сжимается, надо успеть нажать Пробел, ЛКМ, кнопку лопаты или тап по кольцу. */
   startQte(croc) {
     const d = this.dom;
     if (!d.qteOverlay) return;
@@ -2121,8 +2135,8 @@ export class Game {
       finishing: 0,
     };
     d.qteLabel.textContent = 'УВОРОТ!';
-    d.qteKey.textContent = '⚡'; // до следующей правки QTE
-    d.qteSub.textContent = this.mobile ? 'ЖМИ ⚡' : 'ПРОБЕЛ';
+    d.qteKey.innerHTML = SHOVEL_ICO;
+    d.qteSub.textContent = this.mobile ? 'ЖМИ ЛОПАТУ' : 'ПРОБЕЛ';
     d.qteOverlay.classList.remove('hidden', 'is-live', 'is-success', 'is-fail', 'is-urgent');
     d.qteOverlay.style.setProperty('--p', '0');
     if (this.app) this.app.classList.add('is-qte');
@@ -2187,14 +2201,16 @@ export class Game {
     d.qteSub.textContent = 'ЧИСТО!';
 
     const p = this.player;
-    // Рывок в сторону от пасти и короткая неуязвимость
+    // Шаг в сторону от пасти и короткая неуязвимость. Наклон героя живёт в leanT
     const rx = Math.cos(p.yaw);
     const rz = -Math.sin(p.yaw);
     p.x += rx * 0.6 * q.side;
     p.z += rz * 0.6 * q.side;
     this.clampPlayer();
     p.invuln = Math.max(p.invuln, 1.05);
-    p.dodgeT = 0;
+    p.leanT = 0.22;
+    p.leanDirX = rx * q.side;
+    p.leanDirZ = rz * q.side;
     p.vx = 0;
     p.vz = 0;
     p.digT = -1;
@@ -2226,7 +2242,7 @@ export class Game {
     this.fx.ring(impact, 0xfff3b0, 2.45, 0.44);
     this.fx.ring(impact, 0x9cecff, 1.65, 0.36);
     this.fx.sandPuff(new THREE.Vector3(croc.x, 0.07, croc.z), 14);
-    const sub = `+${formatScore(pts)}${mult > 1 ? `  ×${mult}` : ''}  ⚡ КОНТРАТАКА`;
+    const sub = `+${formatScore(pts)}${mult > 1 ? `  ×${mult}` : ''}  КОНТРАТАКА`;
     this.popup(impact, pick(COUNTER_WORDS), 'crit', sub);
 
     this.viewmodel.onHit(true);
@@ -2240,7 +2256,7 @@ export class Game {
     this.fovPunch += 18;
     this.hitStop = Math.max(this.hitStop, 0.13);
     this.counterT = 0.5;
-    this.pushChat('КОНТРАТАКА! ⚡⛏️', true);
+    this.pushChat('КОНТРАТАКА! ⛏️', true);
 
     if (this.night) {
       this.emitNoise(croc.x, croc.z, NIGHT.noiseBonk, croc);
@@ -2294,7 +2310,7 @@ export class Game {
     p.z += dz * 1.25;
     p.vx = dx * 3;
     p.vz = dz * 3;
-    p.dodgeT = 0;
+    p.leanT = 0;
     p.bobPhase += 1.2;
     this.clampPlayer();
 
@@ -2322,51 +2338,22 @@ export class Game {
     }
   }
 
-  attemptDodge() {
-    if (this.mode !== 'playing') return;
-    if (this.qte && this.qte.finishing <= 0 && this.qteSuccess()) return;
-    const p = this.player;
-    if (p.dodgeCooldown > 0 || p.dodgeT > 0) return;
-
-    const ix = (this.keys.d ? 1 : 0) - (this.keys.a ? 1 : 0);
-    const iz = (this.keys.w ? 1 : 0) - (this.keys.s ? 1 : 0);
-    const sy = Math.sin(p.yaw);
-    const cy = Math.cos(p.yaw);
-    let dx = -sy * iz + cy * ix;
-    let dz = -cy * iz - sy * ix;
-    let len = Math.hypot(dx, dz);
-    if (len < 0.01) {
-      dx = sy;
-      dz = cy;
-      len = 1;
-    }
-    dx /= len;
-    dz /= len;
-
-    p.dodgeDirX = dx;
-    p.dodgeDirZ = dz;
-    p.dodgeT = DODGE.duration;
-    p.dodgeCooldown = DODGE.cooldown;
-    p.invuln = Math.max(p.invuln, DODGE.iframes);
-    p.vx = 0;
-    p.vz = 0;
-
-    this.sound.play('dodge', { vol: 0.6, minGap: 0 });
-    this.fovPunch += 7;
-    this.fx.sandPuff(new THREE.Vector3(p.x, 0.07, p.z), 7);
-    if (this.night) this.emitNoise(p.x, p.z, NIGHT.noiseDodge);
-    p.digT = -1;
-    p.digProgress = 0;
-    p.poopDigT = -1;
-    p.poopProgress = 0;
-    this.viewmodel.onDodge();
+  /**
+   * Единственный уворот в игре: ответ на QTE во время броска крокодила.
+   * Свободного рывка нет, без активного окна нажатие ничего не делает.
+   */
+  tryQte() {
+    if (this.mode !== 'playing') return false;
+    const q = this.qte;
+    if (!q || q.finishing > 0) return false;
+    return this.qteSuccess();
   }
 
   updatePlayer(dt) {
     const p = this.player;
 
     if (p.invuln > 0) p.invuln = Math.max(0, p.invuln - dt);
-    if (p.dodgeCooldown > 0) p.dodgeCooldown = Math.max(0, p.dodgeCooldown - dt);
+    if (p.leanT > 0) p.leanT = Math.max(0, p.leanT - dt);
     if (p.sandCooldown > 0) p.sandCooldown = Math.max(0, p.sandCooldown - dt);
     if (!this.sandHeld) p.sandNeedRelease = false;
     if (this.comboTimer > 0) {
@@ -2388,32 +2375,20 @@ export class Game {
 
     const prevX = p.x;
     const prevZ = p.z;
-    const sneaking = !!this.keys.sneak && p.dodgeT <= 0;
+    const sneaking = !!this.keys.sneak;
     const moveSpeed = sneaking ? NIGHT.sneakSpeed : 4.6;
     // Приседание плавное: камера и лопата опускаются вместе с игроком
     p.crouch += ((sneaking ? 1 : 0) - p.crouch) * (1 - Math.exp(-dt * NIGHT.crouchLerp));
     if (Math.abs(p.crouch - (sneaking ? 1 : 0)) < 0.002) p.crouch = sneaking ? 1 : 0;
 
-    if (p.dodgeT > 0) {
-      p.dodgeT -= dt;
-      const k = clamp(p.dodgeT / DODGE.duration, 0, 1);
-      const speed = DODGE.speed * (0.5 + 0.5 * k);
-      p.x += p.dodgeDirX * speed * dt;
-      p.z += p.dodgeDirZ * speed * dt;
-      if (p.dodgeT <= 0) {
-        p.dodgeT = 0;
-        p.vx = dirX * 4.0;
-        p.vz = dirZ * 4.0;
-      }
-    } else {
-      const accel = 1 - Math.exp(-13 * dt);
-      p.vx += (dirX * moveSpeed - p.vx) * accel;
-      p.vz += (dirZ * moveSpeed - p.vz) * accel;
-      if (Math.abs(p.vx) < 0.008) p.vx = 0;
-      if (Math.abs(p.vz) < 0.008) p.vz = 0;
-      p.x += p.vx * dt;
-      p.z += p.vz * dt;
-    }
+    // Ходьба одна: рывка нет, позицию двигает только шаг и QTE-шаг в сторону в qteSuccess
+    const accel = 1 - Math.exp(-13 * dt);
+    p.vx += (dirX * moveSpeed - p.vx) * accel;
+    p.vz += (dirZ * moveSpeed - p.vz) * accel;
+    if (Math.abs(p.vx) < 0.008) p.vx = 0;
+    if (Math.abs(p.vz) < 0.008) p.vz = 0;
+    p.x += p.vx * dt;
+    p.z += p.vz * dt;
 
     this.clampPlayer();
 
@@ -2421,7 +2396,7 @@ export class Game {
     if (moved > 0.0001) {
       p.bobPhase += moved * 2.15;
       p.stepAcc += moved;
-      if (p.stepAcc > 0.58 && p.dodgeT <= 0) {
+      if (p.stepAcc > 0.58) {
         p.stepAcc = 0;
         this.fx.sandPuff(new THREE.Vector3(p.x + rand(-0.15, 0.15), 0.06, p.z + rand(-0.15, 0.15)), sneaking ? 1 : 2);
         if (this.night && !sneaking) this.emitNoise(p.x, p.z, NIGHT.noiseStep);
@@ -2433,7 +2408,7 @@ export class Game {
     // Груз набирается кликом ЛКМ по песку или кучке (tryLoadShovel), тут только идёт прогресс
     if (p.poopDigT >= 0) {
       const pile = this.getAimedPoop();
-      if (!pile || curSpeed > 1.2 || p.dodgeT > 0 || this.pooped) {
+      if (!pile || curSpeed > 1.2 || this.pooped) {
         p.poopDigT = -1;
         p.poopProgress = 0;
       } else {
@@ -2452,7 +2427,7 @@ export class Game {
       }
     }
     if (p.digT >= 0) {
-      if (curSpeed > 1.2 || p.dodgeT > 0) {
+      if (curSpeed > 1.2) {
         p.digT = -1;
         p.digProgress = 0;
       } else {
@@ -2883,16 +2858,6 @@ export class Game {
       d.hpPanel.classList.toggle('is-low', v <= 30 && v > 0);
     });
 
-    const dodgeFrac = 1 - clamp(p.dodgeCooldown / DODGE.cooldown, 0, 1);
-    const dodgeReady = p.dodgeCooldown <= 0;
-    d.dodgeFill.style.width = `${Math.round(dodgeFrac * 100)}%`;
-    set('dodgeText', dodgeReady ? 'ГОТОВ' : `${p.dodgeCooldown.toFixed(1)}с`, (v) => {
-      d.dodgeValue.textContent = v;
-    });
-    set('dodgeReady', dodgeReady, (v) => {
-      d.dodgePanel.classList.toggle('is-ready', v);
-    });
-
     const sandLoaded = p.sandLoaded;
     const pooped = this.pooped && !sandLoaded;
     const digging = p.digT >= 0;
@@ -3037,7 +3002,7 @@ export class Game {
           kicker: 'ПРАВИЛА ХАЙПА',
           chapter: 'ЭКШЕН!',
           title: 'СНИМАЙ ВСЁ',
-          text: '⛏️ ЛКМ: бонк и песок · ⛱️ ПКМ: бросок · ⚡ ПРОБЕЛ · 🤫 SHIFT',
+          text: '⛏️ ЛКМ: бонк и песок · ⛱️ ПКМ: бросок · ПРОБЕЛ: уворот в слоу-мо · 🤫 SHIFT',
         },
       ];
     }
