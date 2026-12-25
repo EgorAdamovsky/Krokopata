@@ -241,6 +241,7 @@ export class Game {
     this.slowmoT = 0;
     this.slowmoCd = 0;
     this.slowZoom = 0;
+    this.superZoom = 0;
     this.noiseT = 0;
     this.qte = null;
     this.counterT = 0;
@@ -1019,10 +1020,14 @@ export class Game {
     this.mode = 'playing';
     this.cutscene = null;
     this.dom.screenCutscene.classList.add('hidden');
-    if (this.app) this.app.classList.remove('is-slowmo');
+    if (this.app) {
+      this.app.classList.remove('is-slowmo');
+      this.app.classList.remove('is-super');
+    }
     this.slowmoT = 0;
     this.slowmoCd = 0;
     this.slowZoom = 0;
+    this.superZoom = 0;
     this.noiseT = 0;
     this.counterT = 0;
     this.clearQte();
@@ -1111,9 +1116,13 @@ export class Game {
     this.attackHeld = false;
     this.sandHeld = false;
     clearKeys(this.keys);
-    if (this.app) this.app.classList.remove('is-slowmo');
+    if (this.app) {
+      this.app.classList.remove('is-slowmo');
+      this.app.classList.remove('is-super');
+    }
     this.slowmoT = 0;
     this.slowZoom = 0;
+    this.superZoom = 0;
     this.clearQte();
     this.dom.stealthHud.classList.add('hidden');
     this.showScreen('pause');
@@ -1140,10 +1149,14 @@ export class Game {
     this.dom.screenCutscene.classList.add('hidden');
     this.dom.muteBtn.classList.remove('hidden');
     this.resetClip();
-    if (this.app) this.app.classList.remove('is-slowmo');
+    if (this.app) {
+      this.app.classList.remove('is-slowmo');
+      this.app.classList.remove('is-super');
+    }
     this.slowmoT = 0;
     this.slowmoCd = 0;
     this.slowZoom = 0;
+    this.superZoom = 0;
     this.noiseT = 0;
     this.counterT = 0;
     this.clearQte();
@@ -1198,9 +1211,13 @@ export class Game {
     this.sandHeld = false;
     clearKeys(this.keys);
     this.exitPointerLock();
-    if (this.app) this.app.classList.remove('is-slowmo');
+    if (this.app) {
+      this.app.classList.remove('is-slowmo');
+      this.app.classList.remove('is-super');
+    }
     this.slowmoT = 0;
     this.slowZoom = 0;
+    this.superZoom = 0;
     this.clearPoops();
     this.pooped = false;
     this.player.poopDigT = -1;
@@ -1265,9 +1282,13 @@ export class Game {
     this.attackHeld = false;
     this.sandHeld = false;
     clearKeys(this.keys);
-    if (this.app) this.app.classList.remove('is-slowmo');
+    if (this.app) {
+      this.app.classList.remove('is-slowmo');
+      this.app.classList.remove('is-super');
+    }
     this.slowmoT = 0;
     this.slowZoom = 0;
+    this.superZoom = 0;
     this.clearPoops();
     this.pooped = false;
     this.player.poopDigT = -1;
@@ -2122,7 +2143,14 @@ export class Game {
     this.startQte(croc);
   }
 
-  /** QTE в слоу-мо: кольцо сжимается, надо успеть нажать Пробел, ЛКМ, кнопку лопаты или тап по кольцу. */
+  /** Что показать в центре кольца QTE: на компьютере обе клавиши, на телефоне кнопку с лопатой. */
+  qteKeyHtml() {
+    return this.mobile
+      ? '<span class="qte__tap"><span class="shovel-ico" aria-hidden="true"></span></span>'
+      : '<span class="qte__kbd">ПРОБЕЛ</span><span class="qte__or">или</span><span class="qte__kbd">ЛКМ</span>';
+  }
+
+  /** QTE в супер-слоу-мо: кольцо сжимается, надо успеть нажать Пробел, ЛКМ, кнопку лопаты или тап по кольцу. */
   startQte(croc) {
     const d = this.dom;
     if (!d.qteOverlay) return;
@@ -2135,11 +2163,13 @@ export class Game {
       finishing: 0,
     };
     d.qteLabel.textContent = 'УВОРОТ!';
-    d.qteKey.innerHTML = SHOVEL_ICO;
-    d.qteSub.textContent = this.mobile ? 'ЖМИ ЛОПАТУ' : 'ПРОБЕЛ';
+    d.qteKey.innerHTML = this.qteKeyHtml();
+    d.qteSub.textContent = this.mobile ? 'ЖМИ ЛОПАТУ' : 'ЖМИ!';
     d.qteOverlay.classList.remove('hidden', 'is-live', 'is-success', 'is-fail', 'is-urgent');
     d.qteOverlay.style.setProperty('--p', '0');
     if (this.app) this.app.classList.add('is-qte');
+    this.sound.play('swing', { vol: 0.5, rate: 0.42, minGap: 0 });
+    this.sound.synthSlowIn({ vol: 0.8 });
     void d.qteOverlay.offsetWidth;
     d.qteOverlay.classList.add('is-live');
   }
@@ -2176,7 +2206,7 @@ export class Game {
       d.qteOverlay.classList.add('is-fail');
       d.qteOverlay.classList.remove('is-live');
       d.qteLabel.textContent = 'ПОЗДНО!';
-      d.qteKey.textContent = '💥';
+      d.qteKey.innerHTML = '<span class="qte__boom">💥</span>';
       d.qteSub.textContent = 'НЕ УСПЕЛ';
       this.popup(this.frontPopupPos(2.2), 'ПОЗДНО!', 'miss', '');
       this.sound.play('dodge', { vol: 0.3, rate: 0.7, minGap: 0 });
@@ -2197,7 +2227,7 @@ export class Game {
     d.qteOverlay.classList.add('is-success');
     d.qteOverlay.classList.remove('is-live', 'is-urgent');
     d.qteLabel.textContent = 'КОНТРАТАКА!';
-    d.qteKey.innerHTML = SHOVEL_ICO;
+    d.qteKey.innerHTML = this.qteKeyHtml();
     d.qteSub.textContent = 'ЧИСТО!';
 
     const p = this.player;
@@ -2533,15 +2563,17 @@ export class Game {
     const p = this.player;
     const cam = this.camera;
     const crouchK = dying ? 0 : clamp(p.crouch || 0, 0, 1);
-    cam.fov = ARENA.baseFov + this.fovPunch - this.slowZoom * SLOWMO.fov - crouchK * NIGHT.crouchFov;
+    const sup = dying ? 0 : this.superZoom;
+    cam.fov = ARENA.baseFov + this.fovPunch - this.slowZoom * SLOWMO.fov - sup * SLOWMO.superFov - crouchK * NIGHT.crouchFov;
     cam.updateProjectionMatrix();
 
-    // Слоу-мо: камера чуть приседает, наклоняется и подъезжает вперёд, как в кино
+    // Слоу-мо: камера чуть приседает, наклоняется и подъезжает вперёд, как в кино.
+    // В супер-слоу-мо она подъезжает ещё ближе и сильнее кренится в такт.
     const sz = dying ? 0 : this.slowZoom;
     let eye = EYE - crouchK * NIGHT.crouchEye + Math.sin(p.bobPhase * 2) * 0.032 * p.speedFactor - sz * 0.05;
-    let roll = Math.cos(p.bobPhase) * 0.006 * p.speedFactor + sz * 0.05 * Math.sin(time * 2.4) + crouchK * 0.035;
+    let roll = Math.cos(p.bobPhase) * 0.006 * p.speedFactor + sz * 0.05 * Math.sin(time * 2.4) + sup * 0.035 * Math.sin(time * 3.4) + crouchK * 0.035;
     let yaw = p.yaw;
-    let pitch = p.pitch + sz * 0.022 + crouchK * 0.03;
+    let pitch = p.pitch + sz * 0.022 + sup * 0.012 + crouchK * 0.03;
 
     if (dying) {
       const k = easeInOut(clamp(this.deathT / 0.85, 0, 1));
@@ -2555,7 +2587,7 @@ export class Game {
     const sx = (Math.sin(time * 83.0) * 0.055 + Math.sin(time * 47.3 + 1.7) * 0.03) * s;
     const sy = (Math.sin(time * 71.0 + 0.9) * 0.05 + Math.sin(time * 39.1) * 0.022) * s;
 
-    const push = sz * 0.14;
+    const push = sz * 0.14 + sup * 0.16;
     cam.position.set(p.x - Math.sin(yaw) * push + sx, eye + sy, p.z - Math.cos(yaw) * push);
     cam.rotation.order = 'YXZ';
     cam.rotation.y = yaw + Math.sin(time * 67.0 + 2.0) * 0.02 * s;
@@ -3068,10 +3100,14 @@ export class Game {
     this.sandHeld = false;
     clearKeys(this.keys);
     this.exitPointerLock();
-    if (this.app) this.app.classList.remove('is-slowmo');
+    if (this.app) {
+      this.app.classList.remove('is-slowmo');
+      this.app.classList.remove('is-super');
+    }
     this.slowmoT = 0;
     this.slowmoCd = 0;
     this.slowZoom = 0;
+    this.superZoom = 0;
     this.clearQte();
     this.viewmodel.setVisible(false);
     this.setHudVisible(false);
@@ -3258,14 +3294,21 @@ export class Game {
         slowActive = true;
       } else {
         this.slowmoT = 0;
-        if (this.app) this.app.classList.remove('is-slowmo');
+        if (this.app) {
+          this.app.classList.remove('is-slowmo');
+          this.app.classList.remove('is-super');
+        }
       }
     }
     this.slowZoom += ((slowActive ? 1 : 0) - this.slowZoom) * (1 - Math.exp(-realDt * 14));
     if (this.counterT > 0) this.counterT = Math.max(0, this.counterT - realDt);
     this.updateQte(realDt);
+    // Супер-слоу-мо: пока открыто окно уворота, мир почти замирает, камера подъезжает ближе
+    const superActive = slowActive && !!this.qte && this.qte.finishing <= 0 && !!this.qte.croc && this.qte.croc.state === 'lunge';
+    this.superZoom += ((superActive ? 1 : 0) - this.superZoom) * (1 - Math.exp(-realDt * 20));
+    if (this.app) this.app.classList.toggle('is-super', superActive);
 
-    let simDt = realDt * (slowActive ? SLOWMO.scale : 1);
+    let simDt = realDt * (slowActive ? (superActive ? SLOWMO.superScale : SLOWMO.scale) : 1);
     if (this.hitStop > 0) {
       this.hitStop -= realDt;
       simDt = 0;

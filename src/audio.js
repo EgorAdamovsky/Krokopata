@@ -154,6 +154,50 @@ export class AudioManager {
     }
   }
 
+  /**
+   * Вход в супер-слоу-мо: низкий провал частоты и шумовой «вдох»,
+   * как будто звук уходит под воду вместе со временем.
+   */
+  synthSlowIn(opts = {}) {
+    if (this.muted || !this.unlocked) return;
+    const ctx = this.ctx || this._makeCtx();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    const now = ctx.currentTime;
+    const vol = Math.max(0, Math.min(1, opts.vol ?? 0.8));
+    if (vol <= 0) return;
+
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(150, now);
+    sub.frequency.exponentialRampToValueAtTime(42, now + 0.42);
+    subGain.gain.setValueAtTime(0.0001, now);
+    subGain.gain.exponentialRampToValueAtTime(0.42 * vol, now + 0.05);
+    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
+    sub.connect(subGain).connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 0.52);
+
+    const len = Math.floor(ctx.sampleRate * 0.5);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(2400, now);
+    lp.frequency.exponentialRampToValueAtTime(160, now + 0.48);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.0001, now);
+    nGain.gain.exponentialRampToValueAtTime(0.22 * vol, now + 0.03);
+    nGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
+    noise.connect(lp).connect(nGain).connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.5);
+  }
+
   setDuck(value) {
     this.duck = value;
     for (const loop of Object.values(this.loops)) {

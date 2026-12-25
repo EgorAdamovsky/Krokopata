@@ -220,6 +220,68 @@ button {
   transform: translateY(0);
 }
 
+/* Супер-слоу-мо: пока горит окно уворота, мир почти замирает.
+   По экрану расходятся кольца, картинка ближе, контрастнее и холоднее. */
+#superBurst {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+#superBurst i {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  width: 38vmin;
+  height: 38vmin;
+  margin: -19vmin 0 0 -19vmin;
+  border-radius: 50%;
+  border: 0.55vmin solid rgba(180, 240, 255, 0.9);
+  box-shadow: 0 0 3vmin rgba(120, 220, 255, 0.55), inset 0 0 2vmin rgba(120, 220, 255, 0.35);
+  opacity: 0;
+  transform: scale(0.15);
+}
+
+#app.is-super #superBurst i {
+  animation: super-ring 0.62s cubic-bezier(0.16, 0.8, 0.3, 1) both;
+}
+
+#app.is-super #superBurst i:nth-child(2) {
+  border-color: rgba(255, 225, 130, 0.9);
+  animation-delay: 0.1s;
+}
+
+#app.is-super #superBurst i:nth-child(3) {
+  border-color: rgba(255, 120, 100, 0.85);
+  animation-delay: 0.2s;
+}
+
+@keyframes super-ring {
+  0% { opacity: 0; transform: scale(0.15); }
+  12% { opacity: 1; }
+  100% { opacity: 0; transform: scale(3.4); }
+}
+
+#app.is-super #slowVignette {
+  background: radial-gradient(ellipse at 50% 46%, transparent 24%, rgba(48, 108, 215, 0.4) 72%, rgba(5, 10, 34, 0.82) 100%);
+}
+
+#app.is-super #speedLines {
+  opacity: 0.82;
+  animation-duration: 0.5s;
+}
+
+#app.is-super #game {
+  filter: saturate(1.75) contrast(1.16) brightness(0.84);
+  transform: scale(1.06);
+}
+
+#app.is-super .cinema-bars i {
+  height: 8vh;
+}
+
 /* Ночной стелс-индикатор */
 .stealth-hud {
   position: absolute;
@@ -3163,23 +3225,73 @@ button {
   will-change: transform, opacity;
 }
 
+/* В центре кольца на компьютере обе клавиши: ПРОБЕЛ или ЛКМ */
 .qte__key {
   position: relative;
   z-index: 2;
-  width: 72px;
-  height: 72px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  color: #fff;
+  animation: qte-key-in 0.24s cubic-bezier(0.2, 1.5, 0.4, 1) both;
+}
+
+.qte__kbd {
+  display: block;
+  padding: 5px 13px 4px;
+  border-radius: 10px;
+  font-family: var(--display);
+  font-size: 19px;
+  line-height: 1.15;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  color: #fff;
+  background: linear-gradient(180deg, #ff5d6c, #ff0050);
+  border: 2.5px solid #fff;
+  box-shadow: 0 4px 0 #8f0a2c, 0 8px 18px rgba(0, 0, 0, 0.42), 0 0 18px rgba(255, 45, 85, 0.5);
+  animation: qte-key-pulse 0.4s ease-in-out infinite alternate;
+}
+
+.qte__kbd:last-child {
+  animation-delay: 0.2s;
+}
+
+.qte__or {
+  font-family: var(--body);
+  font-size: 10px;
+  font-weight: 900;
+  line-height: 1.2;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #ffe08a;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+}
+
+/* Круглый бейдж с лопатой: на телефоне в окне QTE и на любом экране после успеха */
+.qte__tap,
+.qte__boom {
+  width: 76px;
+  height: 76px;
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  font-size: 38px;
+  font-size: 40px;
   line-height: 1;
   color: #fff;
   background: linear-gradient(180deg, #ff5d6c, #ff0050);
   border: 3px solid #fff;
   box-shadow: 0 6px 0 #8f0a2c, 0 10px 26px rgba(0, 0, 0, 0.5), 0 0 26px rgba(255, 45, 85, 0.55);
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.35);
-  animation: qte-key-in 0.24s cubic-bezier(0.2, 1.5, 0.4, 1) both, qte-key-pulse 0.4s ease-in-out 0.24s infinite alternate;
+  animation: qte-key-pulse 0.4s ease-in-out infinite alternate;
+}
+
+.qte__boom {
+  background: linear-gradient(180deg, #7a808e, #3f434d);
+  border-color: #c9ccd4;
+  box-shadow: 0 6px 0 #25272d, 0 10px 24px rgba(0, 0, 0, 0.5);
+  animation: none;
+  opacity: 0.9;
 }
 
 .qte__label,
@@ -3227,11 +3339,16 @@ button {
   animation: qte-in 0.18s cubic-bezier(0.2, 1.4, 0.4, 1) both, qte-urgent-shake 0.14s linear infinite;
 }
 
-.qte.is-urgent .qte__key {
+.qte.is-urgent .qte__kbd,
+.qte.is-urgent .qte__tap {
   background: linear-gradient(180deg, #ffe066, #ff8a3d);
   color: #2a1408;
   border-color: #fff6d8;
-  box-shadow: 0 6px 0 #8f4b0a, 0 10px 26px rgba(0, 0, 0, 0.5), 0 0 30px rgba(255, 140, 60, 0.7);
+  box-shadow: 0 4px 0 #8f4b0a, 0 8px 18px rgba(0, 0, 0, 0.45), 0 0 26px rgba(255, 140, 60, 0.7);
+}
+
+.qte.is-urgent .qte__or {
+  color: #fff;
 }
 
 .qte.is-urgent .qte__label {
@@ -3255,10 +3372,6 @@ button {
 }
 
 .qte.is-fail .qte__key {
-  background: linear-gradient(180deg, #7a808e, #3f434d);
-  color: #fff;
-  border-color: #c9ccd4;
-  box-shadow: 0 6px 0 #25272d, 0 10px 24px rgba(0, 0, 0, 0.5);
   animation: none;
   opacity: 0.9;
 }
@@ -3283,12 +3396,17 @@ button {
   opacity: 0;
 }
 
-.qte.is-success .qte__key {
+.qte.is-success .qte__kbd,
+.qte.is-success .qte__tap {
   background: linear-gradient(180deg, #9ff7e2, #2fc7b0);
   color: #052a24;
   border-color: #e6fff8;
-  box-shadow: 0 6px 0 #0f6b5c, 0 10px 26px rgba(0, 0, 0, 0.45), 0 0 30px rgba(80, 240, 210, 0.6);
+  box-shadow: 0 4px 0 #0f6b5c, 0 8px 18px rgba(0, 0, 0, 0.45), 0 0 26px rgba(80, 240, 210, 0.6);
   animation: qte-success-pop 0.34s cubic-bezier(0.2, 1.5, 0.4, 1) both;
+}
+
+.qte.is-success .qte__or {
+  color: #7dffd8;
 }
 
 .qte.is-success .qte__label {
@@ -3462,10 +3580,21 @@ button {
     inset: 21px;
   }
 
-  .qte__key {
-    width: 60px;
-    height: 60px;
-    font-size: 31px;
+  .qte__kbd {
+    padding: 4px 10px 3px;
+    font-size: 16px;
+    border-radius: 8px;
+  }
+
+  .qte__or {
+    font-size: 9px;
+  }
+
+  .qte__tap,
+  .qte__boom {
+    width: 64px;
+    height: 64px;
+    font-size: 34px;
     border-width: 2.5px;
   }
 
@@ -3657,10 +3786,12 @@ button {
     inset: 18px;
   }
 
-  #app.is-mobile .qte__key {
-    width: 54px;
-    height: 54px;
-    font-size: 28px;
+  #app.is-mobile .qte__tap,
+  #app.is-mobile .qte__boom {
+    width: 60px;
+    height: 60px;
+    font-size: 30px;
+    border-width: 2.5px;
   }
 
   #app.is-mobile .qte__label {
@@ -3934,7 +4065,7 @@ button {
 }
 
 .qte__key .shovel-ico {
-  width: 1.6em;
-  height: 1.6em;
+  width: 1.45em;
+  height: 1.45em;
   vertical-align: middle;
 }
