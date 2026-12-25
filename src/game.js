@@ -269,9 +269,9 @@ export class Game {
     this.everLocked = false;
     this.mobile = typeof window !== 'undefined' && ('ontouchstart' in window || (navigator.maxTouchPoints || 0) > 0);
     if (this.app) this.app.classList.toggle('is-mobile', this.mobile);
-    // На телефоне нет ПКМ: у панели лопаты подпись без мыши
+    // Подпись панели лопаты без привязки к мыши
     const sandLabel = this.dom?.sandPanel?.querySelector('.stat-panel__label');
-    if (sandLabel && this.mobile) sandLabel.innerHTML = `${SHOVEL_ICO} Лопата`;
+    if (sandLabel) sandLabel.innerHTML = `${SHOVEL_ICO} Лопата`;
     this.lockAcquiredAt = 0;
     this._hudCache = {};
     this._announceTimer = 0;
@@ -704,8 +704,10 @@ export class Game {
       if (e.target && e.target.closest && e.target.closest('button')) return;
       if (e.button === 0) {
         e.preventDefault();
-        this.attackHeld = true;
         if (!this.isLocked()) this.lockPointer();
+        // ЛКМ по песку или кучке набирает груз, иначе бьёт лопатой
+        if (this.tryLoadShovel()) this.attackHeld = false;
+        else this.attackHeld = true;
       } else if (e.button === 2) {
         e.preventDefault();
         this.sandHeld = true;
@@ -924,7 +926,7 @@ export class Game {
         this.sound.unlock();
         if (this.mode !== 'playing') return;
         const p = this.player;
-        // ПКМ на телефоне: бросок, если на лопате песок или говно. Иначе черпаем кучку или копаем песок
+        // Кнопка ⛱️ на телефоне: бросок, если на лопате песок или говно. Иначе черпаем кучку или копаем песок
         if ((p.sandLoaded || this.pooped) && p.sandCooldown <= 0) {
           if (!this.getAimedCroc('sand')) this.aimNearest('sand');
           this.throwSand();
@@ -991,8 +993,8 @@ export class Game {
       d.tutorialTitle.textContent = '🐊 ОКНО ПАСТИ';
       d.tutorialSteps.innerHTML =
         '<span><b>😮</b> пасть открыл → бей</span>' +
-        '<span><kbd>ПКМ</kbd> ⛱️ → 🐊</span>' +
-        `<span><kbd>ЛКМ</kbd> ${SHOVEL_ICO} → пасть</span>`;
+        `<span><kbd>ЛКМ</kbd> ${SHOVEL_ICO} по песку → песок на лопате</span>` +
+        '<span><kbd>ПКМ</kbd> ⛱️ бросок в пасть</span>';
     }
   }
 
@@ -1601,7 +1603,21 @@ export class Game {
     return true;
   }
 
-  /** ПКМ у кучки: зачерпываем её лопатой, как песок. Второй ПКМ потом бросает. */
+  /** ЛКМ по песку или кучке: один клик, и груз на лопате. Возвращает true, если клик ушёл на загрузку. */
+  tryLoadShovel() {
+    if (this.mode !== 'playing') return false;
+    const p = this.player;
+    if (this.swingT >= 0 || p.dodgeT > 0) return false;
+    // Идёт копание или черпание: второй клик не должен запускать удар
+    if (p.digT >= 0 || p.poopDigT >= 0) return true;
+    if (p.sandLoaded || this.pooped || p.sandCooldown > 0) return false;
+    if (Math.hypot(p.vx, p.vz) > 1.2) return false;
+    if (this.getAimedPoop()) return this.startPoopScoop();
+    if (!this.getAimedCroc('shovel') && p.pitch < SAND.digPitch) return this.startSandDig();
+    return false;
+  }
+
+  /** ЛКМ у кучки: зачерпываем её лопатой, как песок. ПКМ потом бросает. */
   startPoopScoop() {
     if (this.mode !== 'playing') return false;
     const p = this.player;
@@ -2412,14 +2428,7 @@ export class Game {
     const curSpeed = dt > 0 ? moved / dt : 0;
     p.speedFactor += (clamp(curSpeed / 4.6, 0, 1) - p.speedFactor) * (1 - Math.exp(-dt * 10));
 
-    // ПКМ: у кучки черпаем говно (так же, как песок), у земли копаем песок
-    if (this.sandHeld && !this.pooped && !p.sandLoaded && p.sandCooldown <= 0 && p.dodgeT <= 0 && p.poopDigT < 0 && p.digT < 0) {
-      if (this.getAimedPoop()) {
-        this.startPoopScoop();
-      } else if (curSpeed <= 1.2 && p.pitch < SAND.digPitch) {
-        this.startSandDig();
-      }
-    }
+    // Груз набирается кликом ЛКМ по песку или кучке (tryLoadShovel), тут только идёт прогресс
     if (p.poopDigT >= 0) {
       const pile = this.getAimedPoop();
       if (!pile || curSpeed > 1.2 || p.dodgeT > 0 || this.pooped) {
@@ -2479,7 +2488,7 @@ export class Game {
       if (this.swingT >= SHOVEL.duration) this.swingT = -1;
     }
 
-    // Бросок песка или говна: груз должен быть на лопате, а ПКМ нажата заново после копания
+    // ПКМ только бросает: груз должен быть на лопате, а ПКМ нажата заново после набора
     if (this.sandHeld && (p.sandLoaded || this.pooped) && p.sandCooldown <= 0 && !p.sandNeedRelease) this.throwSand();
   }
 
@@ -2647,7 +2656,7 @@ export class Game {
         hint = throwReady ? `КРИТ / ${throwWord}` : 'КРИТ!';
       } else {
         state = throwReady ? 'mouth' : 'mouth-wait';
-        hint = throwReady ? throwWord : digging ? 'КОПАЮ…' : 'ВСКОПАТЬ';
+        hint = throwReady ? throwWord : digging ? 'КОПАЮ…' : 'ЛКМ: ПЕСОК';
       }
     } else if (shovelT) {
       if (shovelT.isSleeping()) {
@@ -2665,13 +2674,13 @@ export class Game {
       hint = 'КОПАЮ…';
     } else if (!sandLoaded && !poopLoaded && !scooping && p.pitch < SAND.digPitch) {
       state = 'dig';
-      hint = 'ВСКОПАТЬ';
+      hint = 'ЛКМ: ПЕСОК';
     }
 
     if (this.dom.crosshair.dataset.state !== state) this.dom.crosshair.dataset.state = state;
     if (this.dom.aimHint.textContent !== hint) this.dom.aimHint.textContent = hint;
 
-    // Контекстная подпись мобильной кнопки ПКМ
+    // Контекстная подпись мобильной кнопки ⛱️
     const btnSand = this.dom.btnSand;
     if (btnSand) {
       let label = '⛱️';
@@ -3026,7 +3035,7 @@ export class Game {
           kicker: 'ПРАВИЛА ХАЙПА',
           chapter: 'ЭКШЕН!',
           title: 'СНИМАЙ ВСЁ',
-          text: '⛏️ ЛКМ · ⛱️ ПКМ · ⚡ ПРОБЕЛ · 🤫 SHIFT',
+          text: '⛏️ ЛКМ: бонк и песок · ⛱️ ПКМ: бросок · ⚡ ПРОБЕЛ · 🤫 SHIFT',
         },
       ];
     }

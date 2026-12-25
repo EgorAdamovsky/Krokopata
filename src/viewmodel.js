@@ -77,17 +77,18 @@ export function createViewmodel(camera) {
     emissiveIntensity: 0.24,
   });
   const rustMat = new THREE.MeshStandardMaterial({ color: 0x5f4027, roughness: 1, flatShading: true });
-  const poopMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.95, flatShading: true });
-  const poopDark = new THREE.MeshStandardMaterial({ color: 0x4b2f18, roughness: 0.98, flatShading: true });
-  const poopLight = new THREE.MeshStandardMaterial({ color: 0x83582d, roughness: 0.95, flatShading: true });
+  // Ярче и контрастнее, чтобы говно на штыке читалось даже в сумерках
+  const poopMat = new THREE.MeshStandardMaterial({ color: 0x8a5322, roughness: 0.95, flatShading: true, emissive: 0x301a08, emissiveIntensity: 0.45 });
+  const poopDark = new THREE.MeshStandardMaterial({ color: 0x5a3415, roughness: 0.98, flatShading: true, emissive: 0x241306, emissiveIntensity: 0.4 });
+  const poopLight = new THREE.MeshStandardMaterial({ color: 0xb0732f, roughness: 0.95, flatShading: true, emissive: 0x3a2110, emissiveIntensity: 0.45 });
   const dirtMat = new THREE.MeshStandardMaterial({ color: 0x9a7a4e, roughness: 1, flatShading: true });
   const gloveMat = new THREE.MeshStandardMaterial({ color: 0xf3b23a, roughness: 0.82, flatShading: true });
   const gloveDark = new THREE.MeshStandardMaterial({ color: 0xb97a22, roughness: 0.86, flatShading: true });
   const sleeveMat = new THREE.MeshStandardMaterial({ color: 0xf4c84b, roughness: 0.86, flatShading: true });
   const skinMat = new THREE.MeshStandardMaterial({ color: 0xe9a87c, roughness: 0.88, flatShading: true });
-  const sandLight = new THREE.MeshStandardMaterial({ color: 0xf6d391, roughness: 1, flatShading: true });
-  const sandMid = new THREE.MeshStandardMaterial({ color: 0xe5b46a, roughness: 1, flatShading: true });
-  const sandDark = new THREE.MeshStandardMaterial({ color: 0xcc9750, roughness: 1, flatShading: true });
+  const sandLight = new THREE.MeshStandardMaterial({ color: 0xfff0bd, roughness: 1, flatShading: true, emissive: 0x5a4318, emissiveIntensity: 0.4 });
+  const sandMid = new THREE.MeshStandardMaterial({ color: 0xf7c96f, roughness: 1, flatShading: true, emissive: 0x4d3712, emissiveIntensity: 0.38 });
+  const sandDark = new THREE.MeshStandardMaterial({ color: 0xdea24c, roughness: 1, flatShading: true, emissive: 0x3c2a0e, emissiveIntensity: 0.3 });
 
   // ================= ЛОПАТА =================
   const shovel = new THREE.Group();
@@ -223,7 +224,7 @@ export function createViewmodel(camera) {
 
   // Куча песка на штыке, растёт по мере копания
   const sandHeap = new THREE.Group();
-  sandHeap.position.set(0.01, 1.07, 0.05);
+  sandHeap.position.set(0.01, 1.1, 0.085);
   const heapParts = [
     { geo: new THREE.IcosahedronGeometry(0.125, 0), mat: sandMid, pos: [0, 0, 0.02], scale: [1.18, 0.78, 0.5], rot: [0.2, 0.3, 0.1] },
     { geo: new THREE.IcosahedronGeometry(0.08, 0), mat: sandLight, pos: [-0.075, 0.055, 0.035], scale: [1.1, 0.8, 0.55], rot: [0.5, 0.1, 0.6] },
@@ -242,7 +243,7 @@ export function createViewmodel(camera) {
 
   // Куча говна на штыке (после зачерпывания кучки)
   const poopHeap = new THREE.Group();
-  poopHeap.position.set(0.04, 1.0, 0.075);
+  poopHeap.position.set(0.03, 1.02, 0.1);
   const poopParts = [
     { geo: new THREE.IcosahedronGeometry(0.11, 0), mat: poopMat, pos: [0, 0.01, 0.02], scale: [1.2, 0.72, 0.65], rot: [0.3, 0.4, 0.1] },
     { geo: new THREE.IcosahedronGeometry(0.08, 0), mat: poopLight, pos: [-0.085, -0.01, 0.035], scale: [1.1, 0.7, 0.6], rot: [0.5, 0.1, 0.5] },
@@ -658,10 +659,10 @@ export function createViewmodel(camera) {
       armLeft.rotateZ(0.35);
 
       if (poopLoaded) {
-        const bob = Math.sin(stinkT * 2.4) * 0.006;
-        poopHeap.position.y = 1.0 + bob;
+        const bob = Math.sin(stinkT * 2.4) * 0.007;
+        poopHeap.position.y = 1.02 + bob;
         poopHeap.rotation.z = 0.05 * Math.sin(stinkT * 1.8);
-        poopHeap.scale.setScalar(0.94 + 0.04 * Math.sin(stinkT * 3.1));
+        poopHeap.scale.setScalar(1.28 + 0.05 * Math.sin(stinkT * 3.1));
       }
 
       // Световой след удара
@@ -681,9 +682,9 @@ export function createViewmodel(camera) {
       heapScale += (heapTarget - heapScale) * (1 - Math.exp(-dt * 14));
       if (Math.abs(heapScale - heapTarget) < 0.01) heapScale = heapTarget;
       sandHeap.visible = heapScale > 0.04;
-      const hs = heapScale * 0.86;
+      const hs = heapScale * 1.2;
       sandHeap.scale.set(hs, hs * (0.86 + 0.14 * heapScale), hs);
-      sandHeap.position.y = 1.07 + Math.sin(idleTime * 2.2) * 0.004;
+      sandHeap.position.y = 1.1 + Math.sin(idleTime * 2.2) * 0.004;
       sandHeap.rotation.z = 0.04 * Math.sin(idleTime * 1.4);
     },
   };
