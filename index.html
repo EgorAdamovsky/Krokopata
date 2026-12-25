@@ -58,7 +58,7 @@
           <div id="tutorialSteps" class="tutorial__steps">
             <span><b>😮</b> пасть открыл → бей</span>
             <span><kbd>ПКМ</kbd> ⛱️ → 🐊</span>
-            <span><kbd>ЛКМ</kbd> ⛏️ → пасть</span>
+            <span><kbd>ЛКМ</kbd> <span class="shovel-ico" aria-hidden="true"></span> → пасть</span>
           </div>
         </div>
 
@@ -92,13 +92,13 @@
               <span class="stat-panel__icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24"><path d="M2 20h20l-5.2-8-2.2 3.2L11 8l-9 12zm5.6-8.4a1.1 1.1 0 1 1 0-2.2 1.1 1.1 0 0 1 0 2.2zm4.6-5.8a.9.9 0 1 1 0-1.8.9.9 0 0 1 0 1.8zm5.3 3.1a1 1 0 1 1 0-2 1 1 0 0 1 0 2z"/></svg>
               </span>
-              <span class="stat-panel__label">⛏️ Лопата · ПКМ</span>
+              <span class="stat-panel__label"><span class="shovel-ico" aria-hidden="true"></span> Лопата · ПКМ</span>
               <span id="sandValue" class="stat-panel__value">ГОТОВ</span>
             </div>
             <div class="bar bar--sand"><i id="sandFill"></i></div>
           </div>
           <div class="hud-hints">
-            <span class="hint"><kbd>ЛКМ</kbd> ⛏️ бонк</span>
+            <span class="hint"><kbd>ЛКМ</kbd> <span class="shovel-ico" aria-hidden="true"></span> бонк</span>
             <span class="hint"><kbd>ПКМ</kbd> ⛱️ песок / бросок</span>
             <span class="hint"><kbd>ПРОБЕЛ</kbd> ⚡ рывок</span>
             <span class="hint"><kbd>SHIFT</kbd> 🤫 присесть</span>
@@ -157,7 +157,7 @@
             <div class="controls-grid" aria-label="Управление">
               <div class="control-card"><b class="control-card__ico">🕹️</b><kbd>WASD</kbd><span>бег</span></div>
               <div class="control-card"><b class="control-card__ico">👀</b><kbd>МЫШЬ</kbd><span>обзор</span></div>
-              <div class="control-card control-card--hot"><b class="control-card__ico">⛏️</b><kbd>ЛКМ</kbd><span>бонк</span></div>
+              <div class="control-card control-card--hot"><b class="control-card__ico"><span class="shovel-ico" aria-hidden="true"></span></b><kbd>ЛКМ</kbd><span>бонк</span></div>
               <div class="control-card control-card--cool"><b class="control-card__ico">⛱️</b><kbd>ПКМ</kbd><span>песок · бросок</span></div>
               <div class="control-card"><b class="control-card__ico">⚡</b><kbd>ПРОБЕЛ</kbd><span>рывок</span></div>
               <div class="control-card"><b class="control-card__ico">🤫</b><kbd>SHIFT</kbd><span>присесть</span></div>
@@ -198,7 +198,7 @@
           <div class="stats-grid">
             <div class="stat-tile"><span class="stat-tile__label">⏱ Время</span><span id="resTime" class="stat-tile__value">00:00</span></div>
             <div class="stat-tile stat-tile--gold"><span class="stat-tile__label">👁 Просмотры</span><span id="resScore" class="stat-tile__value">0</span></div>
-            <div class="stat-tile"><span class="stat-tile__label">⛏️ Бонки</span><span id="resBonks" class="stat-tile__value">0</span></div>
+            <div class="stat-tile"><span class="stat-tile__label"><span class="shovel-ico" aria-hidden="true"></span> Бонки</span><span id="resBonks" class="stat-tile__value">0</span></div>
             <div class="stat-tile"><span class="stat-tile__label">⛱️ Песок в пасть</span><span id="resSand" class="stat-tile__value">0</span></div>
             <div class="stat-tile"><span class="stat-tile__label">🔥 Комбо</span><span id="resCombo" class="stat-tile__value">×1</span></div>
             <div class="stat-tile"><span class="stat-tile__label">❤️ Бонус HP</span><span id="resBonus" class="stat-tile__value">+0</span></div>
@@ -222,7 +222,7 @@
       <section id="screenCutscene" class="cutscene hidden" role="dialog" aria-modal="true">
         <div class="cutscene__top">
           <div class="cutscene__who">
-            <span class="cutscene__avatar">⛏️</span>
+            <span class="cutscene__avatar"><span class="shovel-ico" aria-hidden="true"></span></span>
             <span class="cutscene__nick">@krokopata_live</span>
             <span class="cutscene__live">LIVE</span>
           </div>
@@ -251,7 +251,7 @@
           <div class="stats-grid stats-grid--five">
             <div class="stat-tile"><span class="stat-tile__label">🎬 Ролик</span><span id="goShift" class="stat-tile__value">1</span></div>
             <div class="stat-tile stat-tile--gold"><span class="stat-tile__label">👁 Просмотры</span><span id="goScore" class="stat-tile__value">0</span></div>
-            <div class="stat-tile"><span class="stat-tile__label">⛏️ Бонки</span><span id="goBonks" class="stat-tile__value">0</span></div>
+            <div class="stat-tile"><span class="stat-tile__label"><span class="shovel-ico" aria-hidden="true"></span> Бонки</span><span id="goBonks" class="stat-tile__value">0</span></div>
             <div class="stat-tile"><span class="stat-tile__label">⛱️ Песок в пасть</span><span id="goSand" class="stat-tile__value">0</span></div>
             <div class="stat-tile"><span class="stat-tile__label">🌊 В бассейн</span><span id="goSent" class="stat-tile__value">0</span></div>
             <div class="stat-tile"><span class="stat-tile__label">🔥 Комбо</span><span id="goCombo" class="stat-tile__value">×1</span></div>
@@ -285,7 +285,7 @@
       <div id="mobileControls" class="mobile-controls hidden" aria-hidden="true">
         <div id="joyBase" class="joy-base"><div id="joyKnob" class="joy-knob"></div></div>
         <div class="mobile-buttons">
-          <button id="btnSwing" class="mobile-btn mobile-btn--swing" type="button" aria-label="Бонк лопатой">⛏️</button>
+          <button id="btnSwing" class="mobile-btn mobile-btn--swing" type="button" aria-label="Бонк лопатой"><span class="shovel-ico" aria-hidden="true"></span></button>
           <button id="btnSand" class="mobile-btn mobile-btn--sand" type="button" aria-label="Песок" data-label="⛱️">⛱️</button>
           <button id="btnDodge" class="mobile-btn mobile-btn--dodge" type="button" aria-label="Рывок">⚡</button>
           <button id="btnSneak" class="mobile-btn mobile-btn--sneak" type="button" aria-label="Присесть">🤫</button>
@@ -295,7 +295,7 @@
       <!-- TikTok full UI: декор поверх игры, клики не ловит -->
       <div id="tiktokOverlay" class="tiktok-ui hidden" aria-hidden="true">
         <div class="tt-top">
-          <div id="ttAvatar" class="tt-avatar"><span>⛏️</span></div>
+          <div id="ttAvatar" class="tt-avatar"><span><span class="shovel-ico" aria-hidden="true"></span></span></div>
           <div class="tt-top__info">
             <div class="tt-top__live"><i></i>LIVE</div>
             <div class="tt-top__views"><span id="ttViews">0</span> зрителей</div>
@@ -327,7 +327,7 @@
 
         <div class="tt-bottom">
           <div class="tt-bottom__nick">@krokopata_live <span class="tt-bottom__follow">Подписаться</span></div>
-          <div class="tt-bottom__desc">залез в вольер ради хайпа ⛏️🐊 <b>#крокопата</b> <b>#эфир</b></div>
+          <div class="tt-bottom__desc">залез в вольер ради хайпа <span class="shovel-ico" aria-hidden="true"></span>🐊 <b>#крокопата</b> <b>#эфир</b></div>
           <div class="tt-bottom__sound"><span class="tt-bottom__note">♪</span><span id="ttSoundTitle">оригинальный звук</span></div>
         </div>
       </div>

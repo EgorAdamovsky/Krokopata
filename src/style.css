@@ -3910,3 +3910,21 @@ button {
     font-size: 14px;
   }
 }
+
+/* --- Иконка лопаты (вместо эмодзи кирки) --- */
+
+.shovel-ico {
+  display: inline-block;
+  width: 1.15em;
+  height: 1.15em;
+  vertical-align: -0.22em;
+  background-color: currentColor;
+  -webkit-mask: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHBhdGggZmlsbD0iIzAwMCIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNMjIgNmgyMGE0IDQgMCAwIDEgNCA0djZhNCA0IDAgMCAxLTQgNGgtNnY0SDI4di00aC02YTQgNCAwIDAgMS00LTR2LTZhNCA0IDAgMCAxIDQtNHptNCA0djVoMTJ2LTVIMjZ6Ii8+PHJlY3QgeD0iMjkiIHk9IjIzIiB3aWR0aD0iNiIgaGVpZ2h0PSIxNyIvPjxwYXRoIGQ9Ik0yMSAzOWgyMmMyLjQgMCAzLjggMi40IDIuOCA0LjdsLTYuNiAxMy4yQzM3LjYgNjAgMzQuNyA2MiAzMiA2MnMtNS42LTItNy4yLTUuMUwxOC4yIDQzLjdDMTcuMiA0MS40IDE4LjYgMzkgMjEgMzl6Ii8+PC9zdmc+") center / contain no-repeat;
+  mask: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHBhdGggZmlsbD0iIzAwMCIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNMjIgNmgyMGE0IDQgMCAwIDEgNCA0djZhNCA0IDAgMCAxLTQgNGgtNnY0SDI4di00aC02YTQgNCAwIDAgMS00LTR2LTZhNCA0IDAgMCAxIDQtNHptNCA0djVoMTJ2LTVIMjZ6Ii8+PHJlY3QgeD0iMjkiIHk9IjIzIiB3aWR0aD0iNiIgaGVpZ2h0PSIxNyIvPjxwYXRoIGQ9Ik0yMSAzOWgyMmMyLjQgMCAzLjggMi40IDIuOCA0LjdsLTYuNiAxMy4yQzM3LjYgNjAgMzQuNyA2MiAzMiA2MnMtNS42LTItNy4yLTUuMUwxOC4yIDQzLjdDMTcuMiA0MS40IDE4LjYgMzkgMjEgMzl6Ii8+PC9zdmc+") center / contain no-repeat;
+}
+
+.qte__key .shovel-ico {
+  width: 1.6em;
+  height: 1.6em;
+  vertical-align: middle;
+}

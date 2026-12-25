@@ -39,6 +39,48 @@ function fitText(ctx, text, maxW) {
   return `${s}...`;
 }
 
+// Векторная лопата для оверлея ролика: эмодзи лопаты есть не во всех шрифтах
+function drawShovelIcon(ctx, cx, cy, size, color) {
+  const u = size / 64;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(u, u);
+  ctx.translate(-32, -34);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(22, 6);
+  ctx.lineTo(42, 6);
+  ctx.quadraticCurveTo(46, 6, 46, 10);
+  ctx.lineTo(46, 16);
+  ctx.quadraticCurveTo(46, 20, 42, 20);
+  ctx.lineTo(36, 20);
+  ctx.lineTo(36, 24);
+  ctx.lineTo(28, 24);
+  ctx.lineTo(28, 20);
+  ctx.lineTo(22, 20);
+  ctx.quadraticCurveTo(18, 20, 18, 16);
+  ctx.lineTo(18, 10);
+  ctx.quadraticCurveTo(18, 6, 22, 6);
+  ctx.closePath();
+  ctx.rect(26, 10, 12, 5);
+  ctx.moveTo(29, 24);
+  ctx.lineTo(35, 24);
+  ctx.lineTo(35, 40);
+  ctx.lineTo(29, 40);
+  ctx.closePath();
+  ctx.moveTo(21, 39);
+  ctx.lineTo(43, 39);
+  ctx.quadraticCurveTo(47.5, 39, 45.8, 43.2);
+  ctx.lineTo(39.2, 56.4);
+  ctx.quadraticCurveTo(37.4, 60.5, 32, 61.5);
+  ctx.quadraticCurveTo(26.6, 60.5, 24.8, 56.4);
+  ctx.lineTo(18.2, 43.2);
+  ctx.quadraticCurveTo(16.5, 39, 21, 39);
+  ctx.closePath();
+  ctx.fill('evenodd');
+  ctx.restore();
+}
+
 function roundRect(ctx, x, y, w, h, r) {
   const rr = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
@@ -504,10 +546,9 @@ export class ClipRecorder {
     ctx.fillStyle = grad;
     ctx.fill();
     ctx.shadowColor = 'transparent';
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `${S(26)}px ${family}`;
+    ctx.shadowColor = 'transparent';
+    drawShovelIcon(ctx, ax, ay - S(1), S(30), '#ffffff');
     ctx.textAlign = 'center';
-    ctx.fillText('⛏', ax, ay + S(1));
     ctx.shadowColor = 'rgba(0, 0, 0, 0.62)';
 
     ctx.textAlign = 'left';
@@ -573,7 +614,7 @@ export class ClipRecorder {
       const nick = `${m.nick}: `;
       const nickW = ctx.measureText(nick).width;
       const maxW = S(340);
-      const body = fitText(ctx, m.text, Math.max(S(60), maxW - nickW));
+      const body = fitText(ctx, String(m.text || '').replace(/⛏️?/g, '').replace(/\s+$/, ''), Math.max(S(60), maxW - nickW));
       const tw = nickW + ctx.measureText(body).width;
       ctx.shadowColor = 'transparent';
       roundRect(ctx, S(18), cy - S(15), tw + S(20), S(27), S(9));
@@ -595,7 +636,7 @@ export class ClipRecorder {
     ctx.fillText('@krokopata_live', S(22), S(866));
     ctx.font = `500 ${S(15.5)}px ${family}`;
     ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
-    const desc = fitText(ctx, 'залез в вольер ради хайпа ⛏🐊 #крокопата #эфир', S(450));
+    const desc = fitText(ctx, 'залез в вольер ради хайпа 🐊 #крокопата #эфир', S(450));
     ctx.fillText(desc, S(22), S(894));
     ctx.font = `500 ${S(14)}px ${family}`;
     ctx.fillStyle = 'rgba(255, 255, 255, 0.82)';

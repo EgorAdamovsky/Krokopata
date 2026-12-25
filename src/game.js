@@ -37,6 +37,11 @@ import {
 const EYE = ARENA.eyeHeight;
 const POOL = ARENA.pool;
 const BEST_KEY = 'krokopata.best.v1';
+// Своя иконка лопаты вместо эмодзи: ⛏️ это кирка, а 🪏 есть не во всех шрифтах
+const SHOVEL_ICO = '<span class="shovel-ico" aria-hidden="true"></span>';
+const icoText = (s) => String(s ?? '').replace(/⛏️?/g, SHOVEL_ICO);
+const escapeHtml = (s) =>
+  String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // Зрители в чате: ники и их реплики, чтобы эфир жил сам по себе
 const TT_VIEWERS = [
@@ -266,7 +271,7 @@ export class Game {
     if (this.app) this.app.classList.toggle('is-mobile', this.mobile);
     // На телефоне нет ПКМ: у панели лопаты подпись без мыши
     const sandLabel = this.dom?.sandPanel?.querySelector('.stat-panel__label');
-    if (sandLabel && this.mobile) sandLabel.textContent = '⛏️ Лопата';
+    if (sandLabel && this.mobile) sandLabel.innerHTML = `${SHOVEL_ICO} Лопата`;
     this.lockAcquiredAt = 0;
     this._hudCache = {};
     this._announceTimer = 0;
@@ -987,7 +992,7 @@ export class Game {
       d.tutorialSteps.innerHTML =
         '<span><b>😮</b> пасть открыл → бей</span>' +
         '<span><kbd>ПКМ</kbd> ⛱️ → 🐊</span>' +
-        '<span><kbd>ЛКМ</kbd> ⛏️ → пасть</span>';
+        `<span><kbd>ЛКМ</kbd> ${SHOVEL_ICO} → пасть</span>`;
     }
   }
 
@@ -2099,7 +2104,7 @@ export class Game {
       finishing: 0,
     };
     d.qteLabel.textContent = 'УВОРОТ!';
-    d.qteKey.textContent = '⚡';
+    d.qteKey.textContent = '⚡'; // до следующей правки QTE
     d.qteSub.textContent = this.mobile ? 'ЖМИ ⚡' : 'ПРОБЕЛ';
     d.qteOverlay.classList.remove('hidden', 'is-live', 'is-success', 'is-fail', 'is-urgent');
     d.qteOverlay.style.setProperty('--p', '0');
@@ -2161,7 +2166,7 @@ export class Game {
     d.qteOverlay.classList.add('is-success');
     d.qteOverlay.classList.remove('is-live', 'is-urgent');
     d.qteLabel.textContent = 'КОНТРАТАКА!';
-    d.qteKey.textContent = '⛏️';
+    d.qteKey.innerHTML = SHOVEL_ICO;
     d.qteSub.textContent = 'ЧИСТО!';
 
     const p = this.player;
@@ -2811,7 +2816,8 @@ export class Game {
     user.style.color = color;
     const body = document.createElement('span');
     body.className = 'tt-msg__text';
-    body.textContent = text;
+    if (/⛏/.test(text)) body.innerHTML = icoText(escapeHtml(text));
+    else body.textContent = text;
     msg.append(user, document.createTextNode(' '), body);
     chat.appendChild(msg);
     while (chat.children.length > 5) chat.removeChild(chat.firstChild);
@@ -3114,7 +3120,8 @@ export class Game {
     d.csChapter.textContent = s.chapter || `РОЛИК ${String(c.n).padStart(2, '0')}`;
     d.csKicker.textContent = s.kicker || 'LIVE';
     d.csTitle.textContent = s.title;
-    d.csText.textContent = s.text;
+    if (/⛏/.test(s.text)) d.csText.innerHTML = icoText(escapeHtml(s.text));
+    else d.csText.textContent = s.text;
     d.csDots.replaceChildren();
     for (let i = 0; i < c.slides.length; i++) {
       const dot = document.createElement('i');
