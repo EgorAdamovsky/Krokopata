@@ -97,13 +97,15 @@ function roundRect(ctx, x, y, w, h, r) {
 }
 
 export class ClipRecorder {
-  constructor({ renderer, scene, camera, friend, avatar, viewmodel }) {
+  constructor({ renderer, scene, camera, friend, avatar, viewmodel, sound = null }) {
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
     this.friend = friend;
     this.avatar = avatar;
     this.viewmodel = viewmodel;
+    // Общий звук игры: его шины (эффекты и эффекты с битом) идут в дорожки ролика
+    this.sound = sound;
 
     this.supported =
       typeof MediaRecorder !== 'undefined' &&
@@ -184,19 +186,23 @@ export class ClipRecorder {
     this._startAudio();
     const hudV = hudStream.getVideoTracks()[0] || null;
     const cleanV = cleanStream.getVideoTracks()[0] || null;
-    const audioT = this.audio && this.audio.track ? this.audio.track : null;
+    const aInfo = this.audio;
+    // Дорожка эффектов: звук игры целиком (удары, лопата, лягушки, крокодилы)
+    // Дорожка музыки: то же самое плюс бит ролика
+    const sfxT = aInfo && aInfo.trackSfx ? aInfo.trackSfx : aInfo && aInfo.trackMusic ? aInfo.trackMusic : null;
+    const musicT = aInfo && aInfo.trackMusic ? aInfo.trackMusic : sfxT;
 
     const defs = [
-      ['hudMusic', hudV, audioT],
-      ['hud', hudV, null],
-      ['cleanMusic', cleanV, audioT],
-      ['clean', cleanV, null],
+      ['hudMusic', hudV, musicT, true],
+      ['hud', hudV, sfxT, false],
+      ['cleanMusic', cleanV, musicT, true],
+      ['clean', cleanV, sfxT, false],
     ];
     this.recorders = {};
     let started = 0;
-    for (const [id, v, a] of defs) {
+    for (const [id, v, a, isMusic] of defs) {
       if (!v) continue;
-      if (id.endsWith('Music') && !a) continue;
+      if (isMusic && !a) continue;
       const tracks = a ? [v, a] : [v];
       let rec = null;
       let stream = null;
@@ -213,7 +219,7 @@ export class ClipRecorder {
         rec = null;
       }
       if (!rec) continue;
-      const entry = { id, rec, stream, chunks: [], done: false, started: false, hasAudio: !!a };
+      const entry = { id, rec, stream, chunks: [], done: false, started: false, hasAudio: !!a, hasMusic: isMusic && !!a };
       rec.ondataavailable = (e) => {
         if (e.data && e.data.size > 0) entry.chunks.push(e.data);
       };
@@ -370,7 +376,8 @@ export class ClipRecorder {
         w: this.w,
         h: this.h,
         hud: id.startsWith('hud'),
-        music: !!e.hasAudio,
+        audio: !!e.hasAudio,
+        music: !!e.hasMusic,
       };
       variants[id] = v;
       if (!main) main = v;
@@ -395,46 +402,91 @@ export class ClipRecorder {
     }
     this.streams = [];
     if (this.audio) {
+      if (this.audio.capture && this.sound && typeof this.sound.endCapture === 'function') {
+        try {
+          this.sound.endCapture();
+        } catch {
+          /* шины уже отключены */
+        }
+      }
       try {
-        if (this.audio.ctx.state !== 'closed') this.audio.ctx.close();
+        if (this.audio.master) this.audio.master.disconnect();
       } catch {
-        /* контекст уже закрыт */
+        /* уже отключён */
+      }
+      if (this.audio.ownCtx) {
+        try {
+          if (this.audio.ctx.state !== 'closed') this.audio.ctx.close();
+        } catch {
+          /* контекст уже закрыт */
+        }
       }
       this.audio = null;
     }
   }
 
   // ============================================================
-  //  ЗВУК РОЛИКА: простой бит в WebAudio, идёт только в запись
+  //  ЗВУК РОЛИКА: звук игры через общие шины и простой бит поверх
   // ============================================================
 
   _startAudio() {
     this.audio = null;
     try {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      const ctx = new AC();
-      const dest = ctx.createMediaStreamDestination();
+      const sound = this.sound;
+      let ctx = null;
+      let capture = null;
+      let ownCtx = false;
+      let dest = null;
+      if (sound && sound.ctx) {
+        ctx = sound.ctx;
+        if (ctx.state === 'suspended') {
+          const p = ctx.resume();
+          if (p && p.catch) p.catch(() => {});
+        }
+        if (typeof sound.beginCapture === 'function') capture = sound.beginCapture();
+      }
+      let trackSfx = capture ? capture.trackSfx : null;
+      let trackMusic = capture ? capture.trackMusic : null;
+      if (!ctx || !capture || (!trackSfx && !trackMusic)) {
+        // Резерв: свой контекст только с битом, если общего звука ещё нет
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        ctx = new AC();
+        ownCtx = true;
+        capture = null;
+        dest = ctx.createMediaStreamDestination();
+        const tracks = dest.stream.getAudioTracks();
+        if (!tracks.length) {
+          ctx.close();
+          return;
+        }
+        trackSfx = null;
+        trackMusic = tracks[0];
+      }
+      if (ctx.state === 'suspended') {
+        const p = ctx.resume();
+        if (p && p.catch) p.catch(() => {});
+      }
+
       const master = ctx.createGain();
       master.gain.value = 0.5;
-      master.connect(dest);
+      if (dest) master.connect(dest);
+      else if (capture) master.connect(capture.destMusic);
 
       const len = Math.floor(ctx.sampleRate * 0.14);
       const noise = ctx.createBuffer(1, len, ctx.sampleRate);
       const data = noise.getChannelData(0);
       for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
 
-      const tracks = dest.stream.getAudioTracks();
-      if (!tracks.length) {
-        ctx.close();
-        return;
-      }
-      this.audio = { ctx, dest, master, noise, track: tracks[0] };
-      if (ctx.state === 'suspended') {
-        const p = ctx.resume();
-        if (p && p.catch) p.catch(() => {});
-      }
+      this.audio = { ctx, ownCtx, capture, master, noise, trackSfx, trackMusic };
     } catch {
+      if (this.sound && this.sound.capture && typeof this.sound.endCapture === 'function') {
+        try {
+          this.sound.endCapture();
+        } catch {
+          /* шины уже отключены */
+        }
+      }
       this.audio = null;
     }
   }

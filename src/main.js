@@ -47,7 +47,7 @@ async function boot() {
   // Друг-оператор снимает игрока со стороны, а модель игрока нужна только в его кадре
   const friend = createFriend(scene);
   const avatar = createAvatar(scene);
-  const recorder = new ClipRecorder({ renderer, scene, camera, friend, avatar, viewmodel });
+  const recorder = new ClipRecorder({ renderer, scene, camera, friend, avatar, viewmodel, sound });
   const game = new Game({ scene, camera, renderer, world, fx, viewmodel, sound, friend, avatar, recorder });
 
   window.addEventListener('resize', () => {
