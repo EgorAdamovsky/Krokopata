@@ -38,6 +38,8 @@ import {
 
 const EYE = ARENA.eyeHeight;
 const POOL = ARENA.pool;
+// Сколько секунд после старта смены крокодилы не бросаются на игрока: время осмотреться
+const CROC_GRACE = 4.0;
 const BEST_KEY = 'krokopata.best.v1';
 // Вступление первого ролика: тиктокер перелазит через южный забор вольера.
 // Точки по оси Z: снаружи, у забора, приземление внутри, старт игрока.
@@ -312,6 +314,7 @@ export class Game {
     this.hurtFlash = 0;
     this.endPending = false;
     this.endDelay = 0;
+    this.crocGrace = 0;
     this.deathT = 0;
     this.deathRollSign = 1;
     this.pendingGameoverSound = -1;
@@ -1256,6 +1259,8 @@ export class Game {
     this.resetTikTok();
     this.dom.btnSneak?.classList.remove('is-active');
 
+    // Первые секунды смены крокодилы только принюхиваются и не бросаются в атаку
+    this.crocGrace = CROC_GRACE;
     this.populateShift(n, false);
     this.spawnPoops();
 
@@ -2351,6 +2356,7 @@ export class Game {
   }
 
   alertNearby(except, radius, chance) {
+    if (this.crocGrace > 0) return;
     const finalChance = chance + Math.min(0.15, this.shift * 0.015);
     for (const c of this.crocs) {
       if (c === except || c.state !== 'idle' || !c.isTargetable()) continue;
@@ -2360,7 +2366,7 @@ export class Game {
   }
 
   emitNoise(x, z, radius, except = null, chance = 1) {
-    if (radius <= 0 || this.mode !== 'playing') return;
+    if (radius <= 0 || this.mode !== 'playing' || this.crocGrace > 0) return;
     if (this.night) this.noiseT = Math.max(this.noiseT, 0.95);
     for (const c of this.crocs) {
       if (c === except || c.state !== 'idle' || !c.isTargetable()) continue;
@@ -3047,7 +3053,14 @@ export class Game {
 
   updateCrocs(dt, playerActive) {
     if (dt <= 0) return;
-    const ctx = { playerPos: this.player, playerActive, playerSneaking: !!this.keys.sneak };
+    // Стартовая пауза агрессии тикает только в самой игре, а не в меню, роликах и катсценах
+    if (playerActive && this.crocGrace > 0) this.crocGrace = Math.max(0, this.crocGrace - dt);
+    const ctx = {
+      playerPos: this.player,
+      playerActive,
+      playerSneaking: !!this.keys.sneak,
+      allowAggro: this.crocGrace <= 0,
+    };
     for (const c of this.crocs) c.update(dt, ctx);
   }
 

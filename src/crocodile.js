@@ -716,7 +716,7 @@ export class Crocodile {
 
   update(dt, ctx = {}) {
     if (dt <= 0) return;
-    const { playerPos = null, playerActive = true } = ctx;
+    const { playerPos = null, playerActive = true, allowAggro = true } = ctx;
     const px = playerPos ? playerPos.x : 999;
     const pz = playerPos ? playerPos.z : 999;
     const dx = px - this.x;
@@ -735,7 +735,7 @@ export class Crocodile {
           // Ночь: спит, пасть закрыта, к игроку не поворачивается
           this.baskOpen = false;
           this.mouthTarget = 0.02;
-          if (playerActive && dist < this.aggroRadius && this.stateTime > 0.25) {
+          if (playerActive && allowAggro && dist < this.aggroRadius && this.stateTime > 0.25) {
             const sneaking = !!ctx.playerSneaking;
             let wake = sneaking ? NIGHT.wakeSneak : NIGHT.wakeNormal;
             const facing = Math.cos(wrapAngle(targetYaw - this.yaw));
@@ -759,7 +759,7 @@ export class Crocodile {
         if (playerActive && dist < 13) {
           this.yaw = turnToward(this.yaw, targetYaw, 0.5 * dt);
         }
-        if (playerActive && dist < this.aggroRadius && this.stateTime > 0.25) {
+        if (playerActive && allowAggro && dist < this.aggroRadius && this.stateTime > 0.25) {
           this.attackCooldown = rand(0.35, 0.7);
           this.setState('chase');
           this.hooks.onAggro?.(this);
