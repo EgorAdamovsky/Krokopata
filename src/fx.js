@@ -25,7 +25,7 @@ export class FX {
     this.popupLayer = popupLayer;
 
     // --- Пул частиц на InstancedMesh ---
-    this.maxParticles = 300;
+    this.maxParticles = 600;
     this.cursor = 0;
     this.particles = [];
     this.colorDirty = false;

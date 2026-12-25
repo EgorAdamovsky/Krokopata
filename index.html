@@ -260,21 +260,56 @@
         </div>
       </div>
 
-      <!-- TikTok live overlay -->
-      <div id="tiktokOverlay" class="tiktok-overlay hidden" aria-hidden="true">
-        <div class="tiktok-overlay__header">
-          <div class="tiktok-avatar"></div>
-          <div class="tiktok-info">
-            <span class="tiktok-nick">@krokopata_live</span>
-            <span class="tiktok-status">В ЭФИРЕ</span>
+      <!-- TikTok full UI -->
+      <div id="tiktokOverlay" class="tiktok-ui hidden" aria-hidden="true">
+        <!-- Правая панель действий -->
+        <div class="tiktok-ui__right">
+          <div class="tiktok-ui__avatar">
+            <div class="tiktok-ui__avatar-img"></div>
+            <div class="tiktok-ui__plus">+</div>
           </div>
-          <div class="tiktok-live-badge">LIVE</div>
+          <button class="tiktok-ui__action" type="button" aria-label="Лайк">
+            <span class="tiktok-ui__icon">❤</span>
+            <span class="tiktok-ui__count" id="ttLikes">0</span>
+          </button>
+          <button class="tiktok-ui__action" type="button" aria-label="Комментарии">
+            <span class="tiktok-ui__icon">💬</span>
+            <span class="tiktok-ui__count">0</span>
+          </button>
+          <button class="tiktok-ui__action" type="button" aria-label="Избранное">
+            <span class="tiktok-ui__icon">★</span>
+            <span class="tiktok-ui__count">0</span>
+          </button>
+          <button class="tiktok-ui__action" type="button" aria-label="Поделиться">
+            <span class="tiktok-ui__icon">↗</span>
+            <span class="tiktok-ui__count">0</span>
+          </button>
+          <div class="tiktok-ui__music">
+            <div class="tiktok-ui__music-disc"></div>
+          </div>
         </div>
-        <div class="tiktok-stats">
-          <div class="tiktok-stat"><span class="tiktok-stat__num" id="ttViews">0</span><span class="tiktok-stat__label">зрителей</span></div>
-          <div class="tiktok-stat"><span class="tiktok-stat__num" id="ttLikes">0</span><span class="tiktok-stat__label">лайков</span></div>
+
+        <!-- Нижняя часть: описание + хэштеги + звук -->
+        <div class="tiktok-ui__bottom">
+          <div class="tiktok-ui__desc">
+            <span class="tiktok-ui__nick">@krokopata_live</span>
+            <span class="tiktok-ui__text">Проник в зоопарк ради контента 🪏🐊 #крокопата #стрим #зоопарк</span>
+          </div>
+          <div class="tiktok-ui__sound">
+            <span class="tiktok-ui__sound-icon">♪</span>
+            <span class="tiktok-ui__sound-text">Оригинальный звук — krokopata_live</span>
+          </div>
         </div>
-        <div class="tiktok-chat" id="tiktokChat"></div>
+
+        <!-- Счётчик просмотров (верхний левый) -->
+        <div class="tiktok-ui__views">
+          <span class="tiktok-ui__live">LIVE</span>
+          <span class="tiktok-ui__views-num" id="ttViews">0</span>
+          <span class="tiktok-ui__views-label">зрителей</span>
+        </div>
+
+        <!-- Чат (левый нижний) -->
+        <div class="tiktok-ui__chat" id="tiktokChat"></div>
       </div>
     </div>
 

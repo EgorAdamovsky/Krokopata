@@ -1355,8 +1355,8 @@ export class Game {
     // Двойной слой: звонкий хлоп и низкий «бум» для веса
     this.sound.play('bonk', { vol: isCrit || stink ? 1.0 : 0.95, rate: isCrit ? 0.86 : undefined, minGap: 0 });
     this.sound.play('bonk', { vol: isCrit || stink ? 0.5 : 0.32, rate: isCrit ? 0.6 : 0.68, variant: 1, minGap: 0 });
-    this.trauma = Math.min(1, this.trauma + (isCrit || stink ? 0.62 : 0.46));
-    this.fovPunch += isCrit || stink ? 8.5 : 5.5;
+    this.trauma = Math.min(1, this.trauma + (isCrit || stink ? 0.85 : 0.62));
+    this.fovPunch += isCrit || stink ? 12 : 8;
     this.hitStop = Math.max(this.hitStop, isCrit || stink ? 0.105 : 0.075);
     this.punchScore();
     this.pushChat(stink ? 'ГОВНО-БОНК! 💩' : isCrit ? 'КРИТ! 🔥' : 'БОНК! 🪏');
@@ -2049,12 +2049,14 @@ export class Game {
     });
 
     const sandLoaded = p.sandLoaded;
+    const pooped = this.pooped && !sandLoaded;
     const digging = p.digT >= 0;
-    const sandFrac = sandLoaded ? 1 : digging ? p.digProgress : 0;
-    const sandReady = sandLoaded && p.sandCooldown <= 0;
+    const sandFrac = sandLoaded || pooped ? 1 : digging ? p.digProgress : 0;
+    const sandReady = (sandLoaded || pooped) && p.sandCooldown <= 0;
     d.sandFill.style.width = `${Math.round(sandFrac * 100)}%`;
     let sandText;
     if (digging) sandText = `КОПАЕШЬ ${Math.max(0, SAND.digTime - p.digT).toFixed(1)}с`;
+    else if (pooped) sandText = 'ГОВНО';
     else if (sandLoaded && p.sandCooldown > 0) sandText = `${p.sandCooldown.toFixed(1)}с`;
     else if (sandLoaded) sandText = 'ГОТОВ';
     else if (p.sandCooldown > 0) sandText = `${p.sandCooldown.toFixed(1)}с`;
