@@ -88,7 +88,7 @@ export const TEXTS = {
   title: {
     handle: '@krokopata_live',
     live: 'LIVE',
-    leadHtml: 'Залез в вольер ради хайпа. <strong>Снимай, пока не съели.</strong>',
+    leadHtml: 'Хайп на крокодилах. <strong>Снимаю с хоуми, пока не сожрут.</strong>',
     start: 'В ЭФИР ▶',
     startKey: 'Enter',
     help: '❓ КНОПКИ',
