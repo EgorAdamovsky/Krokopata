@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ARENA, SHOVEL, SAND, clamp, lerp } from './config.js';
 import { TEXTS } from './texts.js';
 
-// Трейлер на движке: от третьего лица, в стиле учебных фильмов пятидесятых.
+// Трейлер-инструктаж на движке: динамичный ролик с диктором и субтитрами.
 // Все сцены разыгрываются на настоящем вольере: модель тиктокера, крокодилы,
 // вода, лопата и звуки те же, что и в игре. Камера, свет и монтаж здесь свои.
 
@@ -21,15 +21,15 @@ const crocYaw = (fx, fz, tx, tz) => Math.atan2(tx - fx, tz - fz);
 
 // Сценарий: времена в секундах от начала трейлера
 const T = {
-  cardIn: 0.25,
-  cardOut: 2.55,
-  walk: 3.0,
-  sand: 7.2,
-  dodge: 12.8,
-  pool: 19.0,
-  end: 24.0,
+  cardIn: 0.08,
+  cardOut: 1.12,
+  walk: 1.5,
+  sand: 6.0,
+  dodge: 11.6,
+  pool: 17.0,
+  end: 21.8,
 };
-const CARD_FADE = 0.4;
+const CARD_FADE = 0.2;
 
 // Точки на вольере
 const WALK_FROM = { x: 2.4, z: 10.6 };
@@ -53,9 +53,9 @@ const DUB = {
   fadeOut: 0.4,
 };
 
-// Тексты карточек и субтитров трейлера живут в src/texts.js
+// Тексты карточки, реплик диктора и субтитров живут в src/texts.js
 const CARDS = { intro: TEXTS.trailer.card };
-const SCENE_TEXT = TEXTS.trailer.scenes;
+const CUES = TEXTS.trailer.cues || [];
 
 const _camFrom = new THREE.Vector3();
 const _camTo = new THREE.Vector3();
@@ -99,6 +99,8 @@ export class Trailer {
     this._scene = '';
     this._cardKey = '';
     this._lowerKey = '';
+    this._cueKey = '';
+    this._voice = null;
     this._cued = new Set();
     this._resetScene();
     this._bind();
@@ -179,6 +181,8 @@ export class Trailer {
     this._scene = '';
     this._cardKey = '';
     this._lowerKey = '';
+    this._cueKey = '';
+    this._shutUp();
     this._cued.clear();
     this._resetScene();
 
@@ -234,6 +238,7 @@ export class Trailer {
     if (!this.active) return;
     this.active = false;
     this.ended = false;
+    this._shutUp();
     this.root?.classList.add('hidden');
     this.root?.classList.remove('is-ended');
     this.card?.classList.add('hidden');
@@ -332,7 +337,7 @@ export class Trailer {
     this.lower.style.animation = '';
   }
 
-  _showEnd() {
+  _showEnd(silent = false) {
     if (this.ended) return;
     this.ended = true;
     this.root?.classList.add('is-ended');
@@ -341,8 +346,13 @@ export class Trailer {
     this.skipBtn?.classList.add('hidden');
     this.endCard?.classList.remove('hidden');
     this.game.sound.play('win', { vol: 0.55 });
-    this._fanfare();
+    if (silent) this._shutUp();
+    else {
+      this._fanfare();
+      this._speak(TEXTS.trailer.end.voice || '');
+    }
     this._lowerKey = '';
+    this._cueKey = '';
   }
 
   /** Короткая «киношная» фанфара через WebAudio: труба, бас и тарелка. */
@@ -377,7 +387,7 @@ export class Trailer {
           osc.stop(now + at + dur + 0.15);
         }
       }
-      // Мягкий «шорох плёнки» на финальном аккорде
+      // Короткий шумовой акцент на финальном аккорде
       const len = Math.floor(ctx.sampleRate * 0.35);
       const buf = ctx.createBuffer(1, len, ctx.sampleRate);
       const data = buf.getChannelData(0);
@@ -411,7 +421,8 @@ export class Trailer {
     this.avatarState.speedFactor = 0;
     this._posePool(1);
     this._setCard(null);
-    this._showEnd();
+    this._setLower('', '');
+    this._showEnd(true);
     this._setFade(1);
   }
 
@@ -488,15 +499,18 @@ export class Trailer {
       this._setCard(null);
     }
 
-    // Подпись-нижняя треть для каждого кадра
-    if (t >= T.walk && t < T.end) {
-      const key = scene;
-      const txt = SCENE_TEXT[key];
-      this._setLower(txt[0], txt[1]);
-    } else if (t < T.walk) {
-      this._setLower('', '');
+    // Реплики диктора: субтитр по сценарию и озвучка при смене реплики
+    const cue = CUES.find((c) => t >= c.from && t < c.to) || null;
+    if (cue) {
+      this._setLower(cue.tag, cue.line);
+      const key = `${cue.from}|${cue.line}`;
+      if (this._cueKey !== key) {
+        this._cueKey = key;
+        this._speak(cue.line);
+      }
     } else {
       this._setLower('', '');
+      this._cueKey = '';
     }
 
     // Сценарий по сценам
@@ -528,6 +542,8 @@ export class Trailer {
 
   _enterScene(scene) {
     const st = this.avatarState;
+    // Короткий щелчок на склейке: монтаж звучит собраннее
+    if (scene !== 'card') this.game.sound.uiClick({ big: true, vol: 0.24 });
     if (scene === 'sand') {
       st.x = WALK_TO.x;
       st.z = WALK_TO.z;
@@ -994,6 +1010,44 @@ export class Trailer {
     st.z = POOL_HERO.z;
     cam.lookAt(_look);
     cam.rotation.z = Math.sin(this.time * 0.5) * 0.006;
+  }
+
+  // ---------- Диктор ----------
+
+  /** Озвучка реплики штатным синтезатором браузера; субтитры остаются всегда. */
+  _speak(text) {
+    if (!text) return;
+    const snd = this.game.sound;
+    if (snd && snd.muted) return;
+    try {
+      const synth = window.speechSynthesis;
+      const Utter = window.SpeechSynthesisUtterance;
+      if (!synth || !Utter) return;
+      synth.cancel();
+      const u = new Utter(text);
+      u.lang = 'ru-RU';
+      u.rate = 1.08;
+      u.pitch = 0.82;
+      u.volume = 1;
+      const voices = synth.getVoices ? synth.getVoices() : [];
+      const ru =
+        voices.find((v) => /^ru/i.test(v.lang) && /google|yandex|milena|alena|dmitr|pavel/i.test(v.name)) ||
+        voices.find((v) => /^ru/i.test(v.lang));
+      if (ru) u.voice = ru;
+      this._voice = u;
+      synth.speak(u);
+    } catch {
+      /* диктор не повод срывать показ */
+    }
+  }
+
+  _shutUp() {
+    try {
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
+    } catch {
+      /* синтезатор недоступен */
+    }
+    this._voice = null;
   }
 
   // ---------- Вспышки и тряска ----------
