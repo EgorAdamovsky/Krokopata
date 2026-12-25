@@ -3,6 +3,7 @@ import { Crocodile } from './crocodile.js';
 import { PoopPile } from './poop.js';
 import { CLIMB_SPOT, DEATH } from './friend.js';
 import { Trailer } from './trailer.js';
+import { TEXTS, SHOVEL_ICO } from './texts.js';
 import {
   ARENA,
   SHIFT_NAMES,
@@ -56,36 +57,14 @@ const CLIMB = {
   runT: 2.3,
   lift: 1.55,
 };
-// Что оператор кричит в чат, пока гибнет герой (по секундам от начала гибели)
-const DEATH_LINES = [
-  [0.3, 'я же говорил, не лезь к ним!'],
-  [1.5, 'всё, всё, я сваливаю!'],
-  [2.8, 'ты мне за камеру заплатишь!'],
-];
-// Своя иконка лопаты вместо эмодзи: ⛏️ это кирка, а 🪏 есть не во всех шрифтах
-const SHOVEL_ICO = '<span class="shovel-ico" aria-hidden="true"></span>';
+// Тексты чата, оператора и зрителей лежат в src/texts.js
+const DEATH_LINES = TEXTS.death.operatorLines;
+const TT_VIEWERS = TEXTS.viewerNames;
+const TT_USER_COLORS = TEXTS.viewerColors;
+const TT_AUTO_CHAT = TEXTS.autoChat;
 const icoText = (s) => String(s ?? '').replace(/⛏️?/g, SHOVEL_ICO);
 const escapeHtml = (s) =>
   String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-// Зрители в чате: ники и их реплики, чтобы эфир жил сам по себе
-const TT_VIEWERS = [
-  'shovel_god', 'krok_fan_228', 'lolita_2007', 'zalipator', 'mama_v_kurse',
-  'den4ik_zoo', 'tihiy_bonk', 'pool_watcher', 'pops_ohoho', 'kaban_zritel',
-  'anon_iz_chata', 'sasha_plushka', 'grib_lesnoy', 'krot_ivan', 'kefir_v_tube',
-  'zritel_777', 'sumka_s_edoy', 'boss_gena_fan', 'ooo_vatrushka', 'turist_pasha',
-];
-const TT_USER_COLORS = ['#8be9fd', '#ffb86c', '#bd93f9', '#50fa7b', '#ff79c6', '#f1fa8c', '#7dd3fc', '#fdba74'];
-const TT_AUTO_CHAT = [
-  'ааа он идёт!', 'лопата имба', 'жаль крокодила', 'плюс в карму',
-  'давай по пасти!', 'готовь песок!', 'чёрт, близко!', 'жёстко',
-  'стрим года', 'а кучки вкусные?', 'крокодил недоволен', 'в слоу-мо не зевай!',
-  'это легально?', 'уже репостнул', 'ещё раз по башке!', 'в чате пахнет',
-  'кто видел эту лопату?', 'зрители ликуют', 'алгоритм, покажи всем!', 'бонк!',
-  'он мимо проплыл, не считается', 'этот зелёный грустный',
-  'гена, отомсти!', 'закинь кого-нибудь в бассейн', 'ночью страшнее',
-  'камера трясётся, мне нравится', 'ставлю лайк за хруст', 'песок это классика',
-];
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
@@ -335,9 +314,6 @@ export class Game {
     // На телефоне играем только в альбомной ориентации: в портрете показываем экран «поверни телефон»
     this.portrait = false;
     if (this.app) this.app.classList.toggle('is-mobile', this.mobile);
-    // Подпись панели лопаты без привязки к мыши
-    const sandLabel = this.dom?.sandPanel?.querySelector('.stat-panel__label');
-    if (sandLabel) sandLabel.innerHTML = `${SHOVEL_ICO} <span class="stat-panel__label-text">Лопата</span>`;
     this.lockAcquiredAt = 0;
     this._hudCache = {};
     this._announceTimer = 0;
@@ -425,7 +401,8 @@ export class Game {
 
   updateBestUI() {
     const best = this.best.score > 0 ? formatScore(this.best.score) : '0';
-    this.dom.titleBest.innerHTML = `🏆 Рекорд: <strong>${best}</strong>`;
+    const value = document.getElementById('titleBestValue');
+    if (value) value.textContent = best;
   }
 
   // ============================================================
@@ -649,7 +626,7 @@ export class Game {
       const p = points[i];
       const isBoss = i === bossIndex;
       const hp = isBoss ? baseHp + 3 : baseHp;
-      const name = isBoss ? 'Гена Геннадьевич' : names[i % names.length];
+      const name = isBoss ? TEXTS.bossName : names[i % names.length];
       const yaw = Math.atan2(ARENA.playerStart.x - p.x, ARENA.playerStart.z - p.z) + rand(-0.25, 0.25);
 
       const croc = new Crocodile(this.scene, {
@@ -746,7 +723,7 @@ export class Game {
   toggleMute() {
     const muted = this.sound.toggleMute();
     this.dom.muteBtn.textContent = muted ? '🔇' : '🔊';
-    this.dom.muteBtn.setAttribute('aria-label', muted ? 'Включить звук' : 'Выключить звук');
+    this.dom.muteBtn.setAttribute('aria-label', muted ? TEXTS.a11y.muteOn : TEXTS.a11y.muteOff);
     this.dom.muteBtn.classList.toggle('is-muted', muted);
   }
 
@@ -1193,28 +1170,20 @@ export class Game {
 
   announceShift() {
     const n = this.shift;
-    const num = `РОЛИК ${String(n).padStart(2, '0')}`;
+    const num = TEXTS.announce.shift(n);
     if (this.night) {
-      this.announce(`${num} · НОЧЬ`, '🤫 SHIFT присесть · 😴 спящих бить первым', 'night');
+      this.announce(`${num} · ${TEXTS.announce.nightTag}`, TEXTS.announce.nightSub, 'night');
     } else {
-      this.announce(num, `${SHIFT_NAMES[(n - 1) % SHIFT_NAMES.length]} · 🐊 ${this.crocs.length}`);
+      this.announce(num, TEXTS.announce.shiftSub(n, this.crocs.length));
     }
   }
 
   setTutorialContent(night) {
     const d = this.dom;
     if (!d.tutorialTitle || !d.tutorialSteps) return;
-    if (night) {
-      d.tutorialTitle.textContent = '🤫 НОЧЬ: ТИХО = ×2';
-      d.tutorialSteps.innerHTML =
-        '<span><kbd>SHIFT</kbd> присесть</span>' +
-        '<span><kbd>ЛКМ</kbd> 😴 спящему → ×2</span>';
-    } else {
-      d.tutorialTitle.textContent = '🐊 ОКНО ПАСТИ';
-      d.tutorialSteps.innerHTML =
-        '<span><b>😮</b> пасть открыл → бей или кидай</span>' +
-        `<span><kbd>ЛКМ</kbd> по песку ${SHOVEL_ICO} → <kbd>ПКМ</kbd> бросок в пасть</span>`;
-    }
+    const t = night ? TEXTS.hud.tutorial.night : TEXTS.hud.tutorial.day;
+    d.tutorialTitle.textContent = t.title;
+    d.tutorialSteps.innerHTML = t.stepsHtml;
   }
 
   startShift(n, opts = {}) {
@@ -1514,27 +1483,28 @@ export class Game {
     d.resCombo.textContent = `×${Math.max(1, this.stats.maxCombo)}`;
     d.resBonus.textContent = `+${formatScore(bonus)}`;
     d.resTotal.textContent = formatScore(this.score);
-    d.resStamp.textContent = this.runBest ? 'НОВЫЙ РЕКОРД!' : 'В ТОПЕ!';
+    const res = TEXTS.death.result;
+    d.resStamp.textContent = this.runBest ? res.newBest : res.top;
     d.resStamp.classList.toggle('is-record', this.runBest);
 
     let lead;
     if (this.stats.hitsTaken === 0) {
-      lead = this.stats.crits > 0 ? 'Чисто! Крокодилы не поняли, что стрим уже в топе.' : 'Ни царапины. Чат в восторге, алгоритм в шоке.';
+      lead = this.stats.crits > 0 ? res.leads.clean : res.leads.flawless;
     } else if (this.stats.crits >= 2) {
-      lead = 'Криты по пасти решают: чат сходит с ума.';
+      lead = res.leads.crits;
     } else if (this.stats.sandHits > 0 && this.stats.bonks > 0) {
-      lead = 'Лопата и песок, идеальный дуэт. Видос разлетится.';
+      lead = res.leads.balanced;
     } else if (this.stats.sandHits === 0) {
-      lead = 'Одна лопата против всех. Жёстко.';
+      lead = res.leads.hard;
     } else {
-      lead = 'Песок и дипломатия. Крокодилы уважают.';
+      lead = res.leads.sand;
     }
-    if (this.stats.hitsTaken === 1) lead += ' Один укус для драмы.';
+    if (this.stats.hitsTaken === 1) lead += ` ${res.leads.oneBite}`;
     if (this.stats.poops > 0) lead += ` Говно-бонков: ${this.stats.poops}.`;
     d.resLead.textContent = lead;
 
     d.resBadge.classList.toggle('hidden', this.shift < 5);
-    d.btnNext.innerHTML = `СЛЕДУЮЩИЙ РОЛИК ${String(this.shift + 1).padStart(2, '0')} ▶ <span class="btn__key">Enter</span>`;
+    d.btnNext.innerHTML = res.next(this.shift + 1);
 
     this.showScreen('result');
     this.endClip('result');
@@ -1652,7 +1622,7 @@ export class Game {
       this.deathBiteT = this.deathT;
       this.sound.play('snap', { vol: 1, rate: 0.78, minGap: 0 });
       this.sound.play('hurt', { vol: 0.8, rate: 1.25, minGap: 0 });
-      this.pushChat('ОПЕРАТОРА ТОЖЕ СЪЕЛИ!', true);
+      this.pushChat(TEXTS.death.operatorEaten, true);
     }
     this._eaterBit = bitNow;
     this._eaterPrevState = e.state;
@@ -1673,7 +1643,7 @@ export class Game {
 
   showGameOver() {
     this.mode = 'gameover';
-    this.pushChat('ЭФИР ОБОРВАН!', true);
+    this.pushChat(TEXTS.death.gameoverTitle, true);
     this.showScreen('gameover');
     this.setHudVisible(false);
     this.dom.crocLabels.classList.add('hidden');
@@ -1684,7 +1654,7 @@ export class Game {
     this.endClip('gameover');
 
     const d = this.dom;
-    d.goSub.textContent = `Ролик ${this.shift} · «${SHIFT_NAMES[(this.shift - 1) % SHIFT_NAMES.length]}». ${this.run.poops > 0 ? `Говно-бонков: ${this.run.poops}. ` : ''}Чат требует ещё дубль.`;
+    d.goSub.textContent = TEXTS.death.gameoverLead(this.shift, SHIFT_NAMES[(this.shift - 1) % SHIFT_NAMES.length], this.run.poops);
     d.goShift.textContent = String(this.shift);
     d.goScore.textContent = formatScore(this.score);
     d.goBonks.textContent = formatScore(this.run.bonks);
@@ -1748,7 +1718,7 @@ export class Game {
         music: tr ? { id: tr.id, title: tr.title, author: tr.author, source: tr.source, license: tr.license } : null,
       });
     }
-    this.pushChat('я сбоку, снимаю!', false, 'оператор');
+    this.pushChat(TEXTS.tiktok.climbLines[0], false, TEXTS.tiktok.operatorName);
   }
 
   /** Остановить запись и показать кнопку видео, когда ролик будет готов. */
@@ -1831,7 +1801,7 @@ export class Game {
       if (link) link.classList.add('hidden');
       if (opts) opts.classList.add('hidden');
       if (d.clipCredits) d.clipCredits.classList.add('hidden');
-      if (meta) meta.textContent = this.clipPending ? 'Собираем ролик для TikTok...' : 'Видео не записалось. Попробуй ещё дубль.';
+      if (meta) meta.textContent = this.clipPending ? TEXTS.clip.collecting : TEXTS.clip.error;
       return;
     }
     // Вариант записи: hud (с интерфейсом эфира) или clean (чистый кадр).
@@ -1873,7 +1843,7 @@ export class Game {
       const dur = sel.duration || clip.duration;
       const w = sel.w || clip.w;
       const h = sel.h || clip.h;
-      meta.textContent = `${name}${formatTime(dur)} · 9:16 · ${w}×${h} · ${sizeMb} МБ`;
+      meta.textContent = `${name}${formatTime(dur)} · 9:16 · ${w}×${h} · ${sizeMb} ${TEXTS.clip.metaSize}`;
     }
     if (link) {
       const num = String(clipMeta.shift || this.shift).padStart(2, '0');
@@ -1895,7 +1865,7 @@ export class Game {
       fav: Math.floor(t.fav || 0),
       share: Math.floor(t.share || 0),
       chat: this.chatLines.slice(-4),
-      sound: t.sound || 'оригинальный звук',
+      sound: t.sound || TEXTS.tiktok.soundOriginal,
       shift: this.shift,
       night: this.night,
     };
@@ -2265,7 +2235,7 @@ export class Game {
     const dpos = new THREE.Vector3(p.x - Math.sin(p.yaw) * 1.15, 0.1, p.z - Math.cos(p.yaw) * 1.15);
     this.fx.digBurst(dpos);
     this.sound.play('sandThrow', { vol: 0.62, rate: 0.62, minGap: 0 });
-    this.popup(this.frontPopupPos(1.9), 'ПЕСОК НАБРАН!', 'dig', this.mobile ? 'жми ⛱️, швырнуть в пасть' : 'ПКМ, швырнуть в пасть');
+    this.popup(this.frontPopupPos(1.9), TEXTS.popups.sandLoaded, 'dig', this.mobile ? TEXTS.popups.sandLoadedSubMobile : TEXTS.popups.sandLoadedSubPc);
     this.fovPunch += 1.5;
     this.trauma = Math.min(1, this.trauma + 0.06);
     if (this.night) this.emitNoise(p.x, p.z, SAND.digNoise);
@@ -2316,8 +2286,8 @@ export class Game {
     this.score += pts;
     this.stats.poops += 1;
     this.punchScore();
-    this.pushChat('Куча на лопате! ⛏️');
-    this.popup(pos, pick(SCOOP_WORDS), 'poop', `+${pts}  жми ${this.mobile ? '⛱️' : 'ПКМ'} ещё раз`);
+    this.pushChat(TEXTS.popups.scoopToast);
+    this.popup(pos, pick(SCOOP_WORDS), 'poop', TEXTS.popups.scoopSub(pts, this.mobile ? '⛱️' : 'ПКМ'));
     this.viewmodel.onHit(false);
     this.trauma = Math.min(1, this.trauma + 0.12);
     if (this.night) this.emitNoise(p.x, p.z, POOP.throwNoise);
@@ -2477,13 +2447,14 @@ export class Game {
     }
     this.fx.sandPuff(new THREE.Vector3(target.x, 0.07, target.z), isCrit ? 10 : 5);
 
+    const pt = TEXTS.popups;
     let sub = `+${formatScore(pts)}${mult > 1 ? `  ×${mult}` : ''}`;
-    if (sneak) sub += '  ТИХИЙ ×2';
-    else if (crit) sub += '  КРИТ ×2';
-    if (result.chased) sub += '  ДОГОН!';
-    if (stink) sub += '  ГОВНО-БОНК';
-    if (result.fled && target.isBoss) sub += '  БОСС УХОДИТ!';
-    if (result.hpLeft > 0 && target.rageT > 0) sub += '  ЗЛИТСЯ';
+    if (sneak) sub += pt.sneakTag;
+    else if (crit) sub += pt.critTag;
+    if (result.chased) sub += pt.chaseTag;
+    if (stink) sub += pt.poopBonkTag;
+    if (result.fled && target.isBoss) sub += pt.bossFleeTag;
+    if (result.hpLeft > 0 && target.rageT > 0) sub += pt.angryTag;
 
     let word;
     let type;
@@ -2517,7 +2488,7 @@ export class Game {
     this.fovPunch += heavy ? 14 : 10;
     this.hitStop = Math.max(this.hitStop, heavy ? 0.115 : 0.085);
     this.punchScore();
-    this.pushChat(result.chased ? 'ДОГОН! ⛏️' : stink ? 'ГОВНО-БОНК! 💩' : isCrit ? 'КРИТ! 🔥' : 'БОНК! ⛏️', heavy);
+    this.pushChat(result.chased ? pt.chaseToast : stink ? pt.poopBonkToast : isCrit ? pt.critToast : pt.bonkToast, heavy);
 
     if (sneak) {
       this.sound.play('grunt', { vol: 0.5, rate: rand(0.8, 0.9), minGap: 0 });
@@ -2671,14 +2642,14 @@ export class Game {
     }
 
     let sub = `+${formatScore(pts)}${mult > 1 ? `  ×${mult}` : ''}`;
-    if (isPoop) sub += '  ГОВНО В ПАСТЬ!';
-    if (c.isBoss) sub += '  БОСС ПОВЕРЖЕН!';
+    if (isPoop) sub += TEXTS.popups.poopFaceTag;
+    if (c.isBoss) sub += TEXTS.popups.bossDownTag;
     this.popup(mouth, isPoop ? pick(POOP_WORDS) : pick(SAND_WORDS), isPoop ? 'poop' : 'sand', sub);
 
     this.sound.play(isPoop ? 'sandHit' : 'sandHit', { vol: 1.0, minGap: 0, rate: isPoop ? 0.7 : 1 });
     this.trauma = Math.min(1, this.trauma + (isPoop ? 0.42 : 0.3));
     this.fovPunch += isPoop ? 4.4 : 3.2;
-    this.pushChat(isPoop ? 'ГОВНО В ПАСТЬ! 💩' : 'ПЕСОК В ПАСТЬ! 🏖️', true);
+    this.pushChat(isPoop ? TEXTS.popups.poopFaceToast : TEXTS.popups.sandFaceToast, true);
     this.hitStop = Math.max(this.hitStop, isPoop ? 0.09 : 0.06);
     if (this.night) this.emitNoise(c.x, c.z, NIGHT.noiseDive * 0.75, c);
     else this.alertNearby(c, 8, 0.3);
@@ -2703,14 +2674,15 @@ export class Game {
       this.fx.poopBurst(face, this.camera.position);
       this.fx.stinkPuff(face, 14);
       this.fx.ring(face, 0x8a6b2f, 1.3, 0.26);
-      let sub = `+${formatScore(pts)}${mult > 1 ? `  ×${mult}` : ''}  В ХАРЮ!`;
-      if (res.fled) sub += '  ВОНЬ ДОБИЛА!';
+      const pt = TEXTS.popups;
+      let sub = `+${formatScore(pts)}${mult > 1 ? `  ×${mult}` : ''}${pt.faceTag}`;
+      if (res.fled) sub += pt.stinkTag;
       this.popup(face, pick(POOP_WORDS), 'poop', sub);
       this.trauma = Math.min(1, this.trauma + 0.26);
       this.fovPunch += 3.2;
       this.hitStop = Math.max(this.hitStop, 0.055);
       this.sound.play('sandHit', { vol: 0.9, rate: 0.78, minGap: 0 });
-      this.pushChat(res.fled ? 'ВОНЬ ДОБИЛА КРОКОДИЛА! 💩' : 'ГОВНО В ХАРЮ! 💩', true);
+      this.pushChat(res.fled ? pt.stinkToast : pt.poopFaceToast2, true);
       if (res.fled) {
         if (!this.night) this.alertNearby(c, 7, 0.28);
       } else if (this.night) {
@@ -2722,7 +2694,7 @@ export class Game {
     const stunned = c.sandFace(dirX, dirZ);
     this.fx.sandBurst(face, { count: 16, power: 3.1 });
     this.fx.ring(face, 0xffffff, 0.75, 0.18);
-    this.popup(face, pick(MISS_WORDS), 'miss', stunned && stunned.hit ? 'нужна открытая пасть' : '');
+    this.popup(face, pick(MISS_WORDS), 'miss', stunned && stunned.hit ? TEXTS.popups.needOpenMouth : '');
     this.trauma = Math.min(1, this.trauma + 0.07);
     this.sound.play('sandThrow', { vol: 0.55, rate: 1.25, minGap: 0 });
     if (this.night) this.emitNoise(c.x, c.z, 2.4, c);
@@ -2742,8 +2714,8 @@ export class Game {
     const pts = 250;
     this.score += pts;
     this.stats.sent += 1;
-    this.popup(new THREE.Vector3(croc.x, 1.25, croc.z), pick(WATER_WORDS), 'water', `+${pts}  в бассейн`);
-    this.pushChat('МИНУС КРОКОДИЛ, ПЛЮС ПРОСМОТРЫ! 🐊', true);
+    this.popup(new THREE.Vector3(croc.x, 1.25, croc.z), pick(WATER_WORDS), 'water', TEXTS.popups.toPool(pts));
+    this.pushChat(TEXTS.popups.crocDownToast, true);
   }
 
   frontPopupPos(dist = 2.2) {
@@ -2758,7 +2730,7 @@ export class Game {
 
   handleLungeMiss(croc) {
     if (this.mode !== 'playing') return;
-    this.popup(this.frontPopupPos(2.2), pick(DODGE_WORDS), 'dodge', 'ПРОЗЕВАЛ, БЕЙ!');
+    this.popup(this.frontPopupPos(2.2), pick(DODGE_WORDS), 'dodge', TEXTS.popups.missWindow);
     this.sound.play('dodge', { vol: 0.35, rate: 1.08, minGap: 120 });
   }
 
@@ -2794,7 +2766,7 @@ export class Game {
   qteKeyHtml() {
     return this.mobile
       ? '<span class="qte__tap"><span class="shovel-ico" aria-hidden="true"></span></span>'
-      : '<span class="qte__kbd">ЛКМ</span>';
+      : `<span class="qte__kbd">${TEXTS.qte.mouseKey}</span>`;
   }
 
   /** QTE в супер-слоу-мо: компактное кольцо внизу экрана сжимается, надо успеть нажать ЛКМ, кнопку лопаты или тап по кольцу. */
@@ -2809,9 +2781,9 @@ export class Game {
       side: Math.random() < 0.5 ? -1 : 1,
       finishing: 0,
     };
-    d.qteLabel.textContent = 'УВОРОТ!';
+    d.qteLabel.textContent = TEXTS.qte.dodge;
     d.qteKey.innerHTML = this.qteKeyHtml();
-    d.qteSub.textContent = this.mobile ? 'ЖМИ ЛОПАТУ' : 'ЖМИ!';
+    d.qteSub.textContent = this.mobile ? TEXTS.qte.pressMobile : TEXTS.qte.pressDesktop;
     d.qteOverlay.classList.remove('hidden', 'is-live', 'is-success', 'is-fail', 'is-urgent');
     d.qteOverlay.style.setProperty('--p', '0');
     if (this.app) this.app.classList.add('is-qte');
@@ -2852,10 +2824,10 @@ export class Game {
       q.finishing = 0.34;
       d.qteOverlay.classList.add('is-fail');
       d.qteOverlay.classList.remove('is-live');
-      d.qteLabel.textContent = 'ПОЗДНО!';
+      d.qteLabel.textContent = TEXTS.qte.late;
       d.qteKey.innerHTML = '<span class="qte__boom">💥</span>';
-      d.qteSub.textContent = 'НЕ УСПЕЛ';
-      this.popup(this.frontPopupPos(2.2), 'ПОЗДНО!', 'miss', '');
+      d.qteSub.textContent = TEXTS.qte.failed;
+      this.popup(this.frontPopupPos(2.2), TEXTS.qte.late, 'miss', '');
       this.sound.play('dodge', { vol: 0.3, rate: 0.7, minGap: 0 });
     }
   }
@@ -2873,9 +2845,9 @@ export class Game {
     q.finishing = 0.34;
     d.qteOverlay.classList.add('is-success');
     d.qteOverlay.classList.remove('is-live', 'is-urgent');
-    d.qteLabel.textContent = 'КОНТРАТАКА!';
+    d.qteLabel.textContent = TEXTS.qte.counter;
     d.qteKey.innerHTML = this.qteKeyHtml();
-    d.qteSub.textContent = 'ЧИСТО!';
+    d.qteSub.textContent = TEXTS.qte.clean;
 
     const p = this.player;
     // Шаг в сторону от пасти и короткая неуязвимость. Наклон героя живёт в leanT
@@ -2919,7 +2891,7 @@ export class Game {
     this.fx.ring(impact, 0xfff3b0, 2.45, 0.44);
     this.fx.ring(impact, 0x9cecff, 1.65, 0.36);
     this.fx.sandPuff(new THREE.Vector3(croc.x, 0.07, croc.z), 14);
-    const sub = `+${formatScore(pts)}${mult > 1 ? `  ×${mult}` : ''}  КОНТРАТАКА`;
+    const sub = `+${formatScore(pts)}${mult > 1 ? `  ×${mult}` : ''}  ${TEXTS.qte.counterBonus}`;
     if (result.fled) this.popup(impact, pick(FLEE_WORDS), 'fear', sub);
     else this.popup(impact, pick(COUNTER_WORDS), 'crit', sub);
 
@@ -2933,7 +2905,7 @@ export class Game {
     this.fovPunch += 18;
     this.hitStop = Math.max(this.hitStop, 0.13);
     this.counterT = 0.5;
-    this.pushChat('КОНТРАТАКА! ⛏️', true);
+    this.pushChat(TEXTS.qte.counterToast, true);
 
     if (this.night) {
       this.emitNoise(croc.x, croc.z, NIGHT.noiseBonk, croc);
@@ -2975,7 +2947,7 @@ export class Game {
 
     this.fx.ring(mouth, 0xff4b3b, 1.2, 0.26);
     this.fx.sandBurst(mouth, { count: 12, power: 3.6 });
-    this.popup(this.frontPopupPos(2.2), 'КУСЬ!', 'hurt', `−${damage} здоровья`);
+    this.popup(this.frontPopupPos(2.2), TEXTS.popups.bite, 'hurt', TEXTS.popups.damage(damage));
     this.sound.play('hurt', { vol: 1, minGap: 0 });
 
     let dx = p.x - croc.x;
@@ -3263,11 +3235,12 @@ export class Game {
     const sandReady = sandLoaded && p.sandCooldown <= 0;
     const poopReady = poopLoaded && p.sandCooldown <= 0;
     const throwReady = sandReady || poopReady;
-    const throwWord = poopReady ? 'ГОВНО!' : 'ПЕСОК!';
+    const aim = TEXTS.hud.aim;
+    const throwWord = poopReady ? aim.poop : aim.sand;
     const scooping = p.poopDigT >= 0;
     const digging = p.digT >= 0;
     // На телефоне песка набирает кнопка ⛱️, а не ЛКМ
-    const digHint = this.mobile ? '⛱️: ПЕСОК' : 'ЛКМ: ПЕСОК';
+    const digHint = this.mobile ? aim.digMobile : aim.dig;
 
     // Подсказка у прицела только про действие: «БОНК!», «КРИТ!», «КОПАЮ…» и «ЧЕРПАЮ…» дублировали крестик и панель лопаты
     let state = 'idle';
@@ -3276,11 +3249,11 @@ export class Game {
       state = 'poop';
     } else if (pile) {
       state = 'poop';
-      hint = this.swingT < 0 ? 'ЧЕРПНУТЬ' : '';
+      hint = this.swingT < 0 ? aim.scoop : '';
     } else if (sandT && sandT.isMouthOpen()) {
       if (shovelT === sandT && sandT.isVulnerable()) {
         state = throwReady ? 'crit' : 'crit-wait';
-        hint = throwReady ? `КРИТ / ${throwWord}` : '';
+        hint = throwReady ? aim.crit(throwWord) : '';
       } else {
         state = throwReady ? 'mouth' : 'mouth-wait';
         hint = throwReady ? throwWord : digging ? '' : digHint;
@@ -3288,10 +3261,10 @@ export class Game {
     } else if (shovelT) {
       if (shovelT.isSleeping()) {
         state = 'crit';
-        hint = this.swingT < 0 ? 'ТИХИЙ!' : '';
+        hint = this.swingT < 0 ? aim.sneak : '';
       } else if (shovelT.isVulnerable() || poopLoaded) {
         state = 'crit';
-        hint = this.swingT < 0 && poopLoaded ? 'ГОВНО!' : '';
+        hint = this.swingT < 0 && poopLoaded ? aim.poop : '';
       } else {
         state = 'hit';
       }
@@ -3341,7 +3314,7 @@ export class Game {
     t.viewers = 0;
     t.chatT = 1.0;
     t.heartT = 0.35;
-    t.sound = this.musicLabel() || 'оригинальный звук';
+    t.sound = this.musicLabel() || TEXTS.tiktok.soundOriginal;
     t.shown = { likes: 0, comments: 0, fav: 0, share: 0, viewers: 0 };
     const d = this.dom;
     if (d.tiktokChat) d.tiktokChat.replaceChildren();
@@ -3432,7 +3405,7 @@ export class Game {
     }
 
     {
-      const want = this.musicLabel() || (this.night ? 'ночной эфир · krokopata_live' : 'оригинальный звук');
+      const want = this.musicLabel() || (this.night ? TEXTS.tiktok.soundNight : TEXTS.tiktok.soundOriginal);
       if (t.sound !== want) {
         t.sound = want;
         if (d.ttSoundTitle) d.ttSoundTitle.textContent = want;
@@ -3475,7 +3448,7 @@ export class Game {
     };
 
     set('shift', this.shift, (v) => {
-      d.hudShift.textContent = `РОЛИК ${String(v).padStart(2, '0')}`;
+      d.hudShift.textContent = TEXTS.announce.shift(v);
       d.hudShiftName.textContent = SHIFT_NAMES[(v - 1) % SHIFT_NAMES.length];
     });
     set('score', this.score, (v) => {
@@ -3515,12 +3488,14 @@ export class Game {
     const sandLoaded = p.sandLoaded;
     const pooped = this.pooped && !sandLoaded;
     const sandReady = (sandLoaded || pooped) && p.sandCooldown <= 0;
+    const sandWords = TEXTS.hud.sand;
+    const cooldownText = sandWords.cooldown(p.sandCooldown.toFixed(1));
     let sandText;
-    if (pooped) sandText = 'ГОВНО';
-    else if (sandLoaded && p.sandCooldown > 0) sandText = `${p.sandCooldown.toFixed(1)}с`;
-    else if (sandLoaded) sandText = 'ПЕСОК';
-    else if (p.sandCooldown > 0) sandText = `${p.sandCooldown.toFixed(1)}с`;
-    else sandText = 'ПУСТО';
+    if (pooped) sandText = sandWords.poop;
+    else if (sandLoaded && p.sandCooldown > 0) sandText = cooldownText;
+    else if (sandLoaded) sandText = sandWords.sand;
+    else if (p.sandCooldown > 0) sandText = cooldownText;
+    else sandText = sandWords.empty;
     set('sandText', sandText, (v) => {
       d.sandValue.textContent = v;
     });
@@ -3534,7 +3509,7 @@ export class Game {
     const sneaking = !!this.keys.sneak;
     const noise = this.noiseT > 0;
     // Пилюля появляется только когда есть что сказать: крадёшься или нашумел
-    const stealthWord = sneaking ? '🤫 ТИХО: ×2' : noise ? '🔊 ШУМНО!' : '';
+    const stealthWord = sneaking ? TEXTS.hud.stealth.sneak : noise ? TEXTS.hud.stealth.noise : '';
     const showStealth = this.mode === 'playing' && (sneaking || noise);
     const stealthKey = showStealth ? `${stealthWord}|${sneaking ? 1 : 0}` : '';
     set('stealth', stealthKey, (v) => {
@@ -3573,30 +3548,31 @@ export class Game {
 
       // Статус только по делу: замах, окно после промаха, стан, побег, пробуждение и сон.
       // Спокойный крокодил не пишет «ЗЛИТСЯ» и «ПАСТЬ ОТКРЫТА», а его имя прячется, остаются полоски HP.
+      const label = TEXTS.hud.labels;
       let cls = 'croc-label';
       let status = '';
       if (c.isBoss) cls += ' is-boss';
       if (c.state === 'windup') {
         cls += ' is-danger';
-        status = 'КУСЬ ЧЕРЕЗ МГНОВЕНИЕ';
+        status = label.windup;
       } else if (c.state === 'lunge') {
         cls += ' is-danger';
-        status = 'КУСЬ!';
+        status = label.lunge;
       } else if (c.state === 'recover') {
         cls += ' is-window';
-        status = 'ПРОЗЕВАЛ, БЕЙ!';
+        status = label.recover;
       } else if (c.state === 'stir') {
         cls += ' is-stir';
-        status = 'ПРОСЫПАЕТСЯ…';
+        status = label.stir;
       } else if (c.state === 'stunned') {
         cls += ' is-stunned';
-        status = c.stunOpen && c.mouthOpen > 0.3 ? 'В АУТЕ · ПАСТЬ ОТКРЫТА' : 'В АУТЕ';
+        status = c.stunOpen && c.mouthOpen > 0.3 ? label.stunnedOpen : label.stunned;
       } else if (c.state === 'flee') {
         cls += ' is-flee';
-        status = 'УДИРАЕТ! ЛОВИ!';
+        status = label.flee;
       } else if (c.isSleeping()) {
         cls += ' is-sleep';
-        status = 'СПИТ · Z-z-z';
+        status = label.sleep;
       }
       if (!c.isBoss && !status) cls += ' is-quiet';
 
@@ -3631,46 +3607,8 @@ export class Game {
   // ============================================================
 
   getCutsceneSlides(type) {
-    // Короткие заставки: два слайда на старт, по одному на босса и ночь
-    if (type === 'intro') {
-      return [
-        {
-          shot: 'intro1',
-          kicker: '06:40 · LIVE',
-          chapter: 'РОЛИК 01',
-          title: 'ЗАЛЕЗ В ВОЛЬЕР',
-          text: 'Камера включена. Чат уже смотрит.',
-        },
-        {
-          shot: 'intro2',
-          kicker: 'ПРАВИЛА ХАЙПА',
-          chapter: 'ЭКШЕН!',
-          title: 'СНИМАЙ ВСЁ',
-          text: '⛏️ ЛКМ: бонк и песок · ⛱️ ПКМ: бросок · 🎯 в слоу-мо: ЛКМ · 👁 V: вид от 3 лица · 🤫 SHIFT',
-        },
-      ];
-    }
-    if (type === 'boss') {
-      return [
-        {
-          shot: 'boss1',
-          kicker: 'ТОП-КРОКОДИЛ',
-          chapter: 'РОЛИК 03',
-          title: 'ГЕНА ГЕННАДЬЕВИЧ',
-          text: 'Толстая шкура. Открывает пасть: туда ⛱️ или ⛏️.',
-        },
-      ];
-    }
-    // Ночной стрим
-    return [
-      {
-        shot: 'night1',
-        kicker: '23:40 · LIVE',
-        chapter: 'НОЧНОЙ СТРИМ',
-        title: 'ОНИ СПЯТ. ТЫ НЕТ',
-        text: '🤫 SHIFT присесть · 😴 спящего бей первым · 🔊 шум будит',
-      },
-    ];
+    // Тексты заставок живут в TEXTS.cutscenes: intro, boss, night
+    return TEXTS.cutscenes[type] || TEXTS.cutscenes.night;
   }
 
   cutsceneShot(shot, k) {
@@ -3741,8 +3679,8 @@ export class Game {
     if (!c) return;
     const s = c.slides[c.index];
     const d = this.dom;
-    d.csChapter.textContent = s.chapter || `РОЛИК ${String(c.n).padStart(2, '0')}`;
-    d.csKicker.textContent = s.kicker || 'LIVE';
+    d.csChapter.textContent = s.chapter || TEXTS.announce.shift(c.n);
+    d.csKicker.textContent = s.kicker || TEXTS.tiktok.live;
     d.csTitle.textContent = s.title;
     if (/⛏/.test(s.text)) d.csText.innerHTML = icoText(escapeHtml(s.text));
     else d.csText.textContent = s.text;
@@ -3752,7 +3690,7 @@ export class Game {
       dot.className = i === c.index ? 'is-on' : i < c.index ? 'is-done' : '';
       d.csDots.appendChild(dot);
     }
-    d.csNext.innerHTML = `${c.index === c.slides.length - 1 ? 'ПОШЛИ! ▶' : 'ДАЛЬШЕ ▶'} <span class="btn__key">Enter</span>`;
+    d.csNext.innerHTML = `${c.index === c.slides.length - 1 ? TEXTS.cutscenes.go : TEXTS.cutscenes.next} <span class="btn__key">Enter</span>`;
     d.screenCutscene.classList.remove('is-entering');
     void d.screenCutscene.offsetWidth;
     d.screenCutscene.classList.add('is-entering');
@@ -3893,7 +3831,7 @@ export class Game {
       }
       // Друг ругается в чат по ходу гибели
       while (this._deathChat < DEATH_LINES.length && this.deathT >= DEATH_LINES[this._deathChat][0]) {
-        this.pushChat(DEATH_LINES[this._deathChat][1], false, 'оператор');
+        this.pushChat(DEATH_LINES[this._deathChat][1], false, TEXTS.death.operatorName);
         this._deathChat += 1;
       }
       this.world.update(realDt, time);
@@ -3906,8 +3844,8 @@ export class Game {
       const fp = this.friend ? this.friend._deathPhase : '';
       if (fp !== this._prevFriendPhase) {
         if (fp === 'turn') {
-          if (this.deathFriendEaten) this.pushChat('ааа, не подходи!', false, 'оператор');
-          else this.pushChat('я на заборе, снимаю!', false, 'оператор');
+          if (this.deathFriendEaten) this.pushChat(TEXTS.tiktok.climbLines[1], false, TEXTS.tiktok.operatorName);
+          else this.pushChat(TEXTS.tiktok.climbLines[0], false, TEXTS.tiktok.operatorName);
         }
         this._prevFriendPhase = fp;
       }

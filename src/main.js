@@ -8,8 +8,10 @@ import { ClipRecorder } from './clip.js';
 import { FX } from './fx.js';
 import { AudioManager } from './audio.js';
 import { Game } from './game.js';
+import { applyTexts } from './texts.js';
 
 async function boot() {
+  applyTexts(document);
   // Ждём шрифты, чтобы надписи на 3D-табличках рисовались правильным шрифтом
   try {
     await Promise.all([

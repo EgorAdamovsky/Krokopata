@@ -1,3 +1,5 @@
+import { TEXTS } from './texts.js';
+
 export const ARENA = {
   fenceRadius: 20.6,
   playerBound: 18.9,
@@ -9,27 +11,13 @@ export const ARENA = {
   titleFov: 60,
 };
 
-export const SHIFT_NAMES = [
-  'Залаз в вольер',
-  'Ночной стрим',
-  'Босс на связи',
-  'Сонный час',
-  'Хайп в вольере',
-  'Свет выключили',
-  'Вольер в огне',
-  'Последний дубль',
-];
+// Тексты живут в src/texts.js, здесь только удобные ссылки для игрового кода
+export const SHIFT_NAMES = TEXTS.shifts;
 
 /** Чётные ролики, ночные: темно, крокодилы спят, работает стелс. */
 export const isNightShift = (n) => n % 2 === 0;
 
-export const CROC_NAMES = [
-  'Гена', 'Клавдия', 'Борис', 'Люся', 'Аркадий', 'Зина', 'Толян', 'Марго',
-  'Фёдор', 'Снежана', 'Кузя', 'Роза', 'Валера', 'Тоня', 'Гоша', 'Лариса',
-  'Барсик', 'Мурка', 'Чебурашка', 'Шрек', 'Дракоша', 'Годзилла', 'Крок',
-  'Патрик', 'Джордж', 'Матильда', 'Вася', 'Петя', 'Катя', 'Оля', 'Маша',
-  'Серёга', 'Димон', 'Лёха', 'Света', 'Наташа', 'Игорь', 'Олег', 'Саша',
-];
+export const CROC_NAMES = TEXTS.crocNames;
 
 // Точки на суше: не в бассейне и не на старте игрока. Первые пять, стартовая смена.
 export const SPAWN_POINTS = [
@@ -142,18 +130,19 @@ export const SLOWMO = {
   counterKnock: 7.4,
 };
 
-export const BONK_WORDS = ['ХЛОБЫСЬ!', 'БОНК!', 'ХРЯСЬ!', 'ШЛЁП!', 'БАМ!', 'БОНЬК!', 'ЧПОК!', 'ХЛОБ!'];
-export const CRIT_WORDS = ['БОНК В ЧЕЛЮСТЬ!', 'КРИТ-БОНК!', 'БОНК-БОНК!', 'ХЛОБЫСЬ ПО ПАСТИ!'];
-export const SAND_WORDS = ['ПЕСОК В ПАСТЬ!', 'ПЕСОЧНЫЙ ОБЕД!', 'ХРУМ-ХРУМ!', 'ПОЛНЫЙ РОТ!'];
-export const MISS_WORDS = ['ПЫХ!', 'МИМО!', 'В ГЛАЗА!', 'ПЕСОЧНАЯ АТАКА!'];
-export const WATER_WORDS = ['БУЛЬК!', 'В ВОДУ!', 'ПЛЮХ!'];
-export const DODGE_WORDS = ['МИМО!', 'УВЕРНУЛСЯ!', 'НЕ СЕГОДНЯ!', 'ЗУБЫ В ВОЗДУХЕ!'];
-export const CHASE_WORDS = ['ДОГНАЛ!', 'ПО ПЯТАМ!', 'НЕ УЙДЁШЬ!', 'БЕГИ, БЕГИ!'];
-export const SNEAK_WORDS = ['ТИХИЙ БОНК!', 'ШЁПОТОМ ПО МОРДЕ!', 'СПЯЩИЙ НЕ ПОНЯЛ!'];
-export const SCOOP_WORDS = ['ПОДДЕТО!', 'КУЧА НА ЛОПАТЕ!', 'ЧЕРПНУЛ!'];
-export const POOP_WORDS = ['ГОВНО-БОНК!', 'ВОНЮЧИЙ ХЛОБЫСЬ!', 'ФУУУ! ОТБИРАЕТ!'];
-export const COUNTER_WORDS = ['КОНТРАТАКА!', 'ОБРАТКА!', 'ПОЛУЧИ!', 'НА ЛОПАТЕ!'];
-export const FLEE_WORDS = ['СДАЮСЬ!', 'ВСЁ, ПЛЫВУ!', 'НЕ БЕЙ, Я В ВОДУ!', 'ТРУБА, СДАЮСЬ!'];
+const POPUP_WORDS = TEXTS.popupWords;
+export const BONK_WORDS = POPUP_WORDS.bonk;
+export const CRIT_WORDS = POPUP_WORDS.crit;
+export const SAND_WORDS = POPUP_WORDS.sand;
+export const MISS_WORDS = POPUP_WORDS.miss;
+export const WATER_WORDS = POPUP_WORDS.water;
+export const DODGE_WORDS = POPUP_WORDS.dodge;
+export const CHASE_WORDS = POPUP_WORDS.chase;
+export const SNEAK_WORDS = POPUP_WORDS.sneak;
+export const SCOOP_WORDS = POPUP_WORDS.scoop;
+export const POOP_WORDS = POPUP_WORDS.poop;
+export const COUNTER_WORDS = POPUP_WORDS.counter;
+export const FLEE_WORDS = POPUP_WORDS.flee;
 
 export const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
 export const lerp = (a, b, t) => a + (b - a) * t;

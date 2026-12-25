@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ARENA, SHOVEL, SAND, clamp, lerp } from './config.js';
+import { TEXTS } from './texts.js';
 
 // Трейлер на движке: от третьего лица, в стиле учебных фильмов пятидесятых.
 // Все сцены разыгрываются на настоящем вольере: модель тиктокера, крокодилы,
@@ -52,21 +53,9 @@ const DUB = {
   fadeOut: 0.4,
 };
 
-const CARDS = {
-  intro: {
-    kicker: 'Зоопарк «Зубастик» представляет',
-    title: 'Безопасность в вольере',
-    sub: 'Учебный фильм · 1957',
-    foot: 'Сериал «Крокопата»',
-  },
-};
-
-const SCENE_TEXT = {
-  walk: ['Кадр 1', 'Знакомьтесь: ваш вольер.'],
-  sand: ['Кадр 2', 'Пасть открыта? Песок уже летит.'],
-  dodge: ['Кадр 3', 'Бросок. Шаг в сторону. Полный хлопок.'],
-  pool: ['Кадр 4', 'Крокодил в бассейне. Ролик в топе.'],
-};
+// Тексты карточек и субтитров трейлера живут в src/texts.js
+const CARDS = { intro: TEXTS.trailer.card };
+const SCENE_TEXT = TEXTS.trailer.scenes;
 
 const _camFrom = new THREE.Vector3();
 const _camTo = new THREE.Vector3();
