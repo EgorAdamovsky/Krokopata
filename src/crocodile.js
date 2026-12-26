@@ -113,6 +113,12 @@ export class Crocodile {
     this.baskTimer = this.baskOpen ? rand(1.6, 2.8) : rand(0.8, 1.7);
     this.mouthTarget = this.baskOpen ? 0.56 : 0.02;
     this.mouthOpen = this.mouthTarget;
+    // Живость: в покое крокодил осматривается по сторонам и изредка бьёт хвостом
+    this.lookTimer = rand(1.2, 3.4);
+    this.lookTarget = 0;
+    this.lookCur = 0;
+    this.lookTilt = Math.random() < 0.5 ? 1 : -1;
+    this.flickT = 0;
 
     this.stunTime = 0.36;
     this.stunOpen = false;
@@ -786,6 +792,7 @@ export class Crocodile {
     const targetYaw = Math.atan2(dx, dz);
 
     this.stateTime += dt;
+    if (this.flickT > 0) this.flickT = Math.max(0, this.flickT - dt);
     this.moving = false;
     if (this.hopTime > 0) this.hopTime = Math.max(0, this.hopTime - dt);
     if (this.stinkTime > 0) this.stinkTime = Math.max(0, this.stinkTime - dt);
@@ -817,6 +824,17 @@ export class Crocodile {
           this.baskTimer = this.baskOpen ? rand(1.4, 2.6) : rand(0.9, 1.9);
         }
         this.mouthTarget = this.baskOpen ? 0.56 : 0.02;
+
+        // Осматривается: раз в пару секунд голова медленно поворачивается в новую сторону,
+        // иногда крокодил лениво хлопает хвостом по песку
+        this.lookTimer -= dt;
+        if (this.lookTimer <= 0) {
+          this.lookTimer = rand(1.4, 3.8);
+          const r = Math.random();
+          this.lookTarget = r < 0.3 ? 0 : r < 0.65 ? -rand(0.5, 1.05) : rand(0.5, 1.05);
+          this.lookTilt = this.lookTarget === 0 ? (Math.random() < 0.5 ? 1 : -1) : Math.sign(this.lookTarget);
+          if (Math.random() < 0.4) this.flickT = 0.55;
+        }
 
         if (playerActive && dist < 13) {
           this.yaw = turnToward(this.yaw, targetYaw, 0.5 * dt);
@@ -1262,6 +1280,11 @@ export class Crocodile {
     let rotX = 0;
     let rotY = 0;
     let rotZ = 0;
+    // В покое крокодил медленно переносит вес с боку на бок: поза не выглядит замороженной
+    if (state === 'idle' && !sleeping) {
+      rotZ += Math.sin(this.animTime * 0.62 + this.phase * 0.7) * 0.022;
+      rigX += Math.sin(this.animTime * 0.45 + this.phase) * 0.015;
+    }
     // Змеиная волна: основную работу теперь делает цепочка сегментов тела (см. ниже),
     // корпус только чуть доворачивает и сдвигается в такт
     const wavePhase = isSwim ? this.animTime * 3.2 : this.walkPhase;
@@ -1401,6 +1424,10 @@ export class Crocodile {
     this.headPivot.rotation.x = hx;
 
     let hy = 0.04 * Math.sin(this.animTime * 0.8 + this.phase);
+    // Голова осматривается по сторонам: у каждого крокодила свой ритм и любимая сторона
+    const lookT = state === 'idle' && !sleeping ? this.lookTarget : 0;
+    this.lookCur += (lookT - this.lookCur) * (1 - Math.exp(-dt * 2.2));
+    hy += this.lookCur * 0.42;
     // Голова сидит на первом сегменте тела, опаздывает за волной и сама чуть покачивается, по-крокодильи
     if (sleeping) hy = 0.015 * Math.sin(this.animTime * 0.7 + this.phase);
     else if (isSwim) hy = 0.18 * Math.sin(wavePhase - 1.15);
@@ -1420,6 +1447,8 @@ export class Crocodile {
     this.headPivot.rotation.y = hy;
 
     let hz = 0;
+    // Наклон головы к выбранной стороне: крокодил как будто разглядывает что-то вдалеке
+    hz += this.lookCur * 0.07 * this.lookTilt;
     if (state === 'stunned') {
       const fadeZ = Math.max(0, 1 - stunK);
       hz += Math.sin(this.stateTime * 17) * 0.12 * fadeZ + Math.sin(this.stateTime * 23) * 0.06 * fadeZ;
@@ -1472,7 +1501,12 @@ export class Crocodile {
       const seg = this.tail[i];
       const grow = 0.7 + i * 0.32;
       const wave = isDive ? 0.04 : Math.sin(tailPhase - i * 0.7 + this.phase * 0.2) * tailSway * grow;
-      seg.rotation.y = (i === 0 ? 0.07 : 0.04) + wave + (state === 'lunge' ? -this.hitSide * 0.09 * lungeArc : 0);
+      // Короткий ленивый хлопок хвостом: волна быстро пробегает от хвоста к кончику
+      const flick =
+        this.flickT > 0 && !sleeping && !isDive
+          ? Math.sin((1 - this.flickT / 0.55) * Math.PI) * Math.sin(this.animTime * 24 - i * 1.0) * 0.2 * grow
+          : 0;
+      seg.rotation.y = (i === 0 ? 0.07 : 0.04) + wave + flick + (state === 'lunge' ? -this.hitSide * 0.09 * lungeArc : 0);
       let tailX = isSwim ? Math.sin(this.animTime * 4.0 - i * 0.5) * 0.055 : isDive ? -0.1 * diveK : 0;
       if (coward && !isSwim && !isDive) {
         // Поджал хвост между задними лапами

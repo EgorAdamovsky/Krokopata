@@ -4,6 +4,9 @@ import { mergeRigid } from './batch.js';
 
 const SHOVEL_SCALE = 0.58;
 const SAND_DUR = 0.44;
+// Перчатки и манжеты от первого лица крупнее не делаем: у камеры они кажутся
+// огромными шарами, поэтому кисть собрана в натуральную величину и прижата к черенку.
+const HAND_SCALE = 0.66;
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -21,30 +24,6 @@ function makePose(px, py, pz, dx, dy, dz, nx, ny, nz) {
   return { pos, quat: new THREE.Quaternion().setFromRotationMatrix(m) };
 }
 
-// Ключевые позы. Подбирались так, чтобы штык не закрывал прицел и был виден сбоку-справа.
-const POSE = {
-  // Спокойная стойка: лопата справа по диагонали, штык выше и левее D-рукояти.
-  idle: makePose(0.37, -0.47, -0.56, -0.24, 0.46, -0.85, 0.1, 0.56, 0.82),
-  // На весу с грузом: штык поднят почти горизонтально, лицом вверх, песок и говно не сыпятся.
-  carry: makePose(0.34, -0.5, -0.54, -0.14, 0.2, -0.97, 0.05, 0.96, 0.28),
-  // Замах двуручный: обе перчатки внизу справа на черенке, лопата поднята над правым плечом,
-  // широкий штык смотрит в камеру у верхнего правого края.
-  windup: makePose(0.395, 0.217, -0.866, 0.16, 0.80, -0.58, 0.12, 0.567, 0.815),
-  // Удар: руки с черенка уходят вниз-вперёд, штык дугой сверху через центр падает плашмя
-  // перед игроком и немного вниз, оставаясь в кадре.
-  strike: makePose(0.201, -0.683, -0.982, -0.20, -0.44, -0.875, -0.30, -0.72, 0.63),
-  // Проводка после контакта: штык всей плоскостью вбивает цель в песок ещё ниже.
-  strikeLow: makePose(0.173, -0.774, -0.932, -0.22, -0.56, -0.80, -0.30, -0.62, 0.72),
-  // Копание: замах перед тычком в землю.
-  digUp: makePose(0.34, -0.2, -0.5, -0.12, 0.3, -0.95, 0.1, 0.7, 0.7),
-  // Тычок штыком в песок перед собой.
-  digDown: makePose(0.22, -0.26, -0.55, -0.15, -0.5, -0.85, 0.1, 0.6, 0.8),
-  // Бросок: замах вправо-назад.
-  throwWind: makePose(0.42, -0.26, -0.42, 0.28, 0.5, -0.82, 0.1, 0.5, 0.86),
-  // Бросок: штык смахивает содержимое вперёд-влево.
-  throwStrike: makePose(0.16, -0.3, -0.52, -0.24, 0.16, -0.96, 0.2, 0.8, 0.56),
-};
-
 // Точки хвата в локальных координатах лопаты: правая рука на D-рукояти, левая на черенке.
 const GRIP_RIGHT = new THREE.Vector3(0, -1.03, 0.03);
 // Левая рука на черенке ближе к штыку: на замахе обе перчатки видны на черенке,
@@ -54,6 +33,42 @@ const GRIP_LEFT = new THREE.Vector3(0, -0.25, 0.03);
 // Плечи в пространстве камеры, откуда тянутся рукава.
 const SHOULDER_RIGHT = new THREE.Vector3(0.44, -0.58, 0.02);
 const SHOULDER_LEFT = new THREE.Vector3(-0.42, -0.52, 0.0);
+
+// Поза задаётся точкой правой кисти на D-рукояти (gx, gy, gz) и направлением черенка к штыку:
+// так кисть всегда остаётся на черенке и не ныряет под нос камере.
+function gripPose(gx, gy, gz, dx, dy, dz, nx, ny, nz) {
+  const p = makePose(0, 0, 0, dx, dy, dz, nx, ny, nz);
+  const off = GRIP_RIGHT.clone().multiplyScalar(SHOVEL_SCALE).applyQuaternion(p.quat);
+  p.pos.set(gx - off.x, gy - off.y, gz - off.z);
+  return p;
+}
+
+// Ключевые позы. Подбирались так, чтобы штык не закрывал прицел и был виден сбоку-справа,
+// а обе перчатки на черенке не вылезали на передний план.
+const POSE = {
+  // Спокойная стойка: лопата справа по диагонали, штык выше и правее D-рукояти.
+  idle: gripPose(0.28, -0.4, -0.76, 0.22, 0.55, -0.8, 0.25, 0.35, 0.9),
+  // На весу с грузом: штык поднят почти горизонтально, лицом вверх, песок и говно не сыпятся.
+  carry: gripPose(0.3, -0.43, -0.74, -0.12, 0.22, -0.97, 0.05, 0.95, 0.3),
+  // Замах двуручный: обе перчатки внизу справа на черенке, лопата поднята над правым плечом,
+  // широкий штык смотрит в камеру у верхнего правого угла.
+  windup: gripPose(0.27, -0.26, -0.72, 0.28, 0.72, -0.63, -0.35, 0.15, 0.92),
+  // Верх дуги: штык уходит к верхнему краю кадра, руки на груди, черенок почти вертикально.
+  over: gripPose(0.22, -0.22, -0.74, 0.14, 0.86, -0.49, 0.1, 0.2, 0.97),
+  // Удар: штык дугой сверху через центр падает плашмя перед игроком и немного вниз,
+  // оставаясь в кадре над нижней панелью.
+  strike: gripPose(0.28, -0.10, -0.56, -0.30, -0.34, -0.89, 0, 0, 1),
+  // Проводка после контакта: штык уходит влево-вниз, вбивая цель в песок.
+  strikeLow: gripPose(0.24, -0.20, -0.58, -0.36, -0.42, -0.83, 0, 0, 1),
+  // Копание: замах перед тычком в землю.
+  digUp: gripPose(0.29, -0.34, -0.74, 0.2, 0.42, -0.88, 0.1, 0.55, 0.83),
+  // Тычок штыком в песок перед собой.
+  digDown: gripPose(0.25, -0.45, -0.72, 0.05, -0.42, -0.9, 0.0, -0.4, 0.92),
+  // Бросок: замах вправо-назад.
+  throwWind: gripPose(0.3, -0.24, -0.72, 0.26, 0.58, -0.77, 0.15, 0.55, 0.82),
+  // Бросок: штык смахивает содержимое вперёд-влево.
+  throwStrike: gripPose(0.2, -0.28, -0.76, -0.2, 0.2, -0.96, 0.2, 0.75, 0.6),
+};
 
 export function createViewmodel(camera) {
   const root = new THREE.Group();
@@ -275,25 +290,29 @@ export function createViewmodel(camera) {
   // Рука: перчатка в начале координат, рукав уходит вниз по -Y к плечу. +Y смотрит от плеча к черенку.
   function makeArm(glove, gloveCuff, sleeve, cuffCol) {
     const g = new THREE.Group();
-    const palm = new THREE.Mesh(new THREE.SphereGeometry(0.082, 8, 6), glove);
-    palm.scale.set(1.0, 1.12, 0.98);
+    // Ладонь плоская, как сжатый кулак: шаром она читалась бы просто жёлтым мячом на палке
+    const palm = new THREE.Mesh(new THREE.SphereGeometry(0.074, 8, 6), glove);
+    palm.scale.set(1.0, 1.18, 0.66);
     g.add(palm);
-    // Пальцы обхватывают черенок спереди (по +Z от ладони)
-    for (let i = 0; i < 3; i++) {
-      const finger = new THREE.Mesh(new THREE.SphereGeometry(0.04, 7, 5), glove);
-      finger.position.set(-0.044 + i * 0.044, 0.03, 0.055);
-      finger.scale.set(0.95, 1.25, 0.8);
+    // Четыре пальца лежат вдоль черенка и загибаются сверху на трубу (по +Z от ладони)
+    for (let i = 0; i < 4; i++) {
+      const finger = new THREE.Mesh(new THREE.SphereGeometry(0.032, 7, 5), glove);
+      finger.position.set(-0.054 + i * 0.036, 0.024, 0.066);
+      finger.scale.set(0.84, 1.35, 0.9);
       g.add(finger);
     }
-    const thumb = new THREE.Mesh(new THREE.SphereGeometry(0.04, 7, 5), glove);
-    thumb.position.set(-0.075, -0.01, 0.015);
-    thumb.scale.set(1.2, 0.72, 1);
+    // Большой палец подхватывает трубу с другой стороны
+    const thumb = new THREE.Mesh(new THREE.SphereGeometry(0.034, 7, 5), glove);
+    thumb.position.set(-0.03, -0.028, 0.06);
+    thumb.scale.set(1.3, 0.9, 0.9);
     g.add(thumb);
-    const cuffBand = new THREE.Mesh(new THREE.CylinderGeometry(0.086, 0.092, 0.04, 8), gloveCuff);
-    cuffBand.position.y = -0.078;
+    // Манжета уже ладони и сходит на нет к плечу: широким цилиндром она разворачивалась
+    // к камере жёлтым диском и закрывала кулак целиком.
+    const cuffBand = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.064, 0.034, 8), gloveCuff);
+    cuffBand.position.y = -0.082;
     g.add(cuffBand);
-    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.098, 0.075, 8), sleeve);
-    cuff.position.y = -0.12;
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.062, 0.085, 8), sleeve);
+    cuff.position.y = -0.14;
     g.add(cuff);
     // Длинный жёлтый рукав до плеча убран: в замахе и при укусе он вылезал в кадр
     // жёлтым цилиндром перед глазами. Короткая манжета у кисти остаётся.
@@ -303,11 +322,31 @@ export function createViewmodel(camera) {
 
   const armRight = makeArm(gloveMat, gloveDark, sleeveMat, 0);
   const armLeft = makeArm(skinMat, gloveDark, sleeveMat, 1);
+  // Кисти собраны в натуральную величину: у камеры необработанная ладонь кажется огромным шаром
+  armRight.scale.setScalar(HAND_SCALE);
+  armLeft.scale.setScalar(HAND_SCALE);
   root.add(armRight, armLeft);
 
-  // Короткий след от взмаха: узкая дуга по пути штыка, не закрывает центр экрана
+  // Световой след удара: лента, повторяющая реальную дугу штыка (от проноса через верх
+  // до проводки). Строится один раз по тем же позам, что и взмах, а в кадре открывается
+  // вслед за штыком: видно, где он только что прошёл.
+  const SMEAR_SEGS = 18;
+  const smearCanvas = document.createElement('canvas');
+  smearCanvas.width = 128;
+  smearCanvas.height = 16;
+  const smearCtx = smearCanvas.getContext('2d');
+  if (smearCtx) {
+    const gx = smearCtx.createLinearGradient(0, 0, 128, 0);
+    gx.addColorStop(0, 'rgba(255,240,190,0)');
+    gx.addColorStop(0.45, 'rgba(255,240,190,0.5)');
+    gx.addColorStop(0.9, 'rgba(255,250,225,1)');
+    gx.addColorStop(1, 'rgba(255,250,225,0)');
+    smearCtx.fillStyle = gx;
+    smearCtx.fillRect(0, 0, 128, 16);
+  }
+  const smearTex = new THREE.CanvasTexture(smearCanvas);
   const smearMat = new THREE.MeshBasicMaterial({
-    color: 0xfff0c0,
+    map: smearTex,
     transparent: true,
     opacity: 0,
     side: THREE.DoubleSide,
@@ -316,15 +355,42 @@ export function createViewmodel(camera) {
     blending: THREE.AdditiveBlending,
     toneMapped: false,
   });
-  // Дуга следов от удара плашмя: от верхнего правого угла вниз к центру, вдоль пути штыка
-  const smear = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.62, 26, 1, -1.72, 2.35), smearMat);
-  smear.position.set(0.05, -0.02, -0.95);
+  const smearGeo = new THREE.BufferGeometry();
+  {
+    const posArr = new Float32Array((SMEAR_SEGS + 1) * 2 * 3);
+    const uvArr = new Float32Array((SMEAR_SEGS + 1) * 2 * 2);
+    const idxArr = [];
+    const pa = new THREE.Vector3();
+    const qa = new THREE.Quaternion();
+    const pt = new THREE.Vector3();
+    for (let i = 0; i <= SMEAR_SEGS; i++) {
+      const k = i / SMEAR_SEGS;
+      if (k < 0.55) blendPose(pa, qa, POSE.over, POSE.strike, Math.pow(k / 0.55, 2));
+      else blendPose(pa, qa, POSE.strike, POSE.strikeLow, easeOutCubic((k - 0.55) / 0.45));
+      // Пятка и носок штыка: между ними натянута лента следа
+      pt.set(0, 0.95 * SHOVEL_SCALE, 0).applyQuaternion(qa).add(pa);
+      posArr.set([pt.x, pt.y, pt.z], i * 6);
+      pt.set(0, 1.66 * SHOVEL_SCALE, 0).applyQuaternion(qa).add(pa);
+      posArr.set([pt.x, pt.y, pt.z], i * 6 + 3);
+      uvArr.set([k, 0, k, 1], i * 4);
+      if (i < SMEAR_SEGS) {
+        const a = i * 2;
+        idxArr.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+    }
+    smearGeo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+    smearGeo.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+    smearGeo.setIndex(idxArr);
+    smearGeo.setDrawRange(0, 0);
+  }
+  const smear = new THREE.Mesh(smearGeo, smearMat);
+  smear.frustumCulled = false;
   smear.renderOrder = 6;
   smear.visible = false;
   root.add(smear);
 
   root.traverse((obj) => {
-    if (obj.isMesh) {
+    if (obj.isMesh && obj !== smear) {
       obj.frustumCulled = false;
       obj.castShadow = false;
       obj.receiveShadow = false;
@@ -366,7 +432,32 @@ export function createViewmodel(camera) {
     outQuat.slerpQuaternions(a.quat, b.quat, k);
   }
 
-  let smearK = -1;
+  let smearP = 0;
+  let smearA = 0;
+  const _shaftDir = new THREE.Vector3();
+  const _hx = new THREE.Vector3();
+  const _hy = new THREE.Vector3();
+  const _hz = new THREE.Vector3();
+  const _hm = new THREE.Matrix4();
+  // Кулак обхватывает черенок: ось пальцев (локальный X кисти) идёт вдоль черенка,
+  // предплечье (локальный Y) смотрит от плеча к кисти, а пальцы заворачиваются сверху на трубу.
+  function placeHand(arm, handPos, shoulder, shaftDir, twist) {
+    _hy.copy(handPos).sub(shoulder);
+    if (_hy.lengthSq() < 1e-4) _hy.set(0.3, -0.4, -0.5);
+    _hy.normalize();
+    _hx.copy(shaftDir).addScaledVector(_hy, -shaftDir.dot(_hy));
+    if (_hx.lengthSq() < 1e-4) _hx.set(1, 0, 0);
+    _hx.normalize();
+    _hz.crossVectors(_hx, _hy);
+    if (_hz.y < 0) {
+      _hx.negate();
+      _hz.negate();
+    }
+    _hm.makeBasis(_hx, _hy, _hz);
+    arm.quaternion.setFromRotationMatrix(_hm);
+    if (twist) arm.rotateX(twist);
+    arm.position.copy(handPos).addScaledVector(_hy, -0.022);
+  }
   const _restPos = new THREE.Vector3();
   const _restQuat = new THREE.Quaternion();
   const REST = { pos: _restPos, quat: _restQuat };
@@ -406,6 +497,7 @@ export function createViewmodel(camera) {
       stinkT = 0;
       smear.visible = false;
       smearMat.opacity = 0;
+      smearGeo.setDrawRange(0, 0);
       armRight.visible = true;
       armLeft.visible = true;
     },
@@ -497,33 +589,46 @@ export function createViewmodel(camera) {
       let poseA = REST;
       let poseB = REST;
       let blend = 0;
-      smearK = -1;
+      smearP = 0;
+      smearA = 0;
 
       if (swingT >= 0) {
         const t = swingT;
-        // Замах 0.15 с, рубящий спуск 0.09 с до hitTime, проводка 0.09 с, остаток на возврат
-        const tWind = SHOVEL.hitTime - 0.09;
+        // Замах 0.13 с, пронос через верх до 0.185 с, рубящий спуск до hitTime,
+        // проводка 0.08 с, остаток на возврат в стойку
+        const tWind = 0.13;
+        const tOver = 0.185;
         const tHit = SHOVEL.hitTime;
-        const tFollow = tHit + 0.09;
+        const tFollow = tHit + 0.08;
         if (t < tWind) {
-          // Замах: лопата взлетает над головой, широкий штык развёрнут в камеру
+          // Замах: лопата взлетает к правому плечу, широкий штык развёрнут в камеру
           poseA = REST;
           poseB = POSE.windup;
           blend = easeOutCubic(clamp(t / tWind, 0, 1));
-        } else if (t < tHit) {
-          // Удар как молотом: широкий штык всей плоскостью падает сверху вниз перед лицом
-          const k = clamp((t - tWind) / (tHit - tWind), 0, 1);
+        } else if (t < tOver) {
+          // Пронос через верх: штык идёт к верхнему краю кадра над головой
+          const k = clamp((t - tWind) / (tOver - tWind), 0, 1);
           poseA = POSE.windup;
+          poseB = POSE.over;
+          blend = easeInOut(k);
+          smearP = 0;
+          smearA = 0.25 * k;
+        } else if (t < tHit) {
+          // Рубящий спуск разгоняется к удару: штык проносится сверху вниз через центр
+          const k = clamp((t - tOver) / (tHit - tOver), 0, 1);
+          poseA = POSE.over;
           poseB = POSE.strike;
           blend = k * k;
-          smearK = k;
+          smearP = k * 0.55;
+          smearA = Math.pow(k, 1.15);
         } else if (t < tFollow) {
           // Проводка после контакта: штык плашмя уходит ниже, вбивая цель в песок
-          const k = easeOutCubic(clamp((t - tHit) / (tFollow - tHit), 0, 1));
+          const k = clamp((t - tHit) / (tFollow - tHit), 0, 1);
           poseA = POSE.strike;
           poseB = POSE.strikeLow;
-          blend = k;
-          smearK = 1;
+          blend = easeOutCubic(k);
+          smearP = 0.55 + 0.45 * k;
+          smearA = (1 - k) * (1 - k);
         } else {
           // Возврат в стойку
           const k = easeInOut(clamp((t - tFollow) / (SHOVEL.duration - tFollow), 0, 1));
@@ -651,23 +756,14 @@ export function createViewmodel(camera) {
       shovel.quaternion.copy(_qa);
 
       // --- Руки следуют за точками хвата ---
+      _shaftDir.set(0, 1, 0).applyQuaternion(_qa);
       // Правая рука на D-рукояти
       _hand.copy(GRIP_RIGHT).multiplyScalar(SHOVEL_SCALE).applyQuaternion(_qa).add(_pos);
-      _armDir.copy(_hand).sub(SHOULDER_RIGHT);
-      if (_armDir.lengthSq() < 0.0001) _armDir.set(0.3, -0.4, -0.5);
-      _armDir.normalize();
-      armRight.position.copy(_hand).addScaledVector(_armDir, -0.035);
-      armRight.quaternion.setFromUnitVectors(UP, _armDir);
-      armRight.rotateZ(-0.35);
+      placeHand(armRight, _hand, SHOULDER_RIGHT, _shaftDir, 0.14);
 
       // Левая рука на черенке
       _hand.copy(GRIP_LEFT).multiplyScalar(SHOVEL_SCALE).applyQuaternion(_qa).add(_pos);
-      _armDir.copy(_hand).sub(SHOULDER_LEFT);
-      if (_armDir.lengthSq() < 0.0001) _armDir.set(-0.1, 0.2, -0.8);
-      _armDir.normalize();
-      armLeft.position.copy(_hand).addScaledVector(_armDir, -0.035);
-      armLeft.quaternion.setFromUnitVectors(UP, _armDir);
-      armLeft.rotateZ(0.35);
+      placeHand(armLeft, _hand, SHOULDER_LEFT, _shaftDir, -0.14);
 
       // Обе руки всё время на лопате: правая на D-рукояти, левая на черенке чуть выше.
       // На замахе и ударе видны оба рукава, это двуручный удар, а не одиночный взмах.
@@ -681,18 +777,17 @@ export function createViewmodel(camera) {
         poopHeap.scale.setScalar(2.42 + 0.07 * Math.sin(stinkT * 3.1));
       }
 
-      // Световой след удара
-      if (smearK >= 0) {
-        const k = clamp(smearK, 0, 1);
+      // Световой след удара: лента открывается вслед за штыком, разгорается к контакту
+      // и быстро гаснет на проводке
+      if (smearA > 0.02) {
         smear.visible = true;
-        // Во время спуска дуга чуть разгорается, на проводке быстро гаснет и не заслоняет бой
-        smearMat.opacity = smearK >= 1 ? 0.16 : Math.sin(k * Math.PI) * 0.34;
-        smear.rotation.z = lerp(0.04, -0.02, k);
-        const s = 0.92 + 0.12 * k;
-        smear.scale.set(s, s, 1);
+        smearMat.opacity = clamp(smearA, 0, 1) * 0.62;
+        const rows = clamp(Math.floor(smearP * SMEAR_SEGS) + 1, 2, SMEAR_SEGS + 1);
+        smearGeo.setDrawRange(0, (rows - 1) * 6);
       } else if (smear.visible) {
         smear.visible = false;
         smearMat.opacity = 0;
+        smearGeo.setDrawRange(0, 0);
       }
 
       // Наполнение штыка песком
