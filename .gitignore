@@ -5,3 +5,9 @@ dist/
 .DS_Store
 Thumbs.db
 USER_MESSAGES.md
+.tmp/
+uploads/
+
+# В репозитории нужна только картинка для README, остальные скриншоты это локальный мусор
+screenshots/*
+!screenshots/title.png
