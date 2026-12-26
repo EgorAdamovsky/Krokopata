@@ -3631,6 +3631,11 @@ export class Game {
       z1: SLOWMO.dodge.zone[1],
       side: Math.random() < 0.5 ? -1 : 1,
       finishing: 0,
+      // Провал первой фазы: крокодил уже доводит бросок, а герой остаётся в кадре
+      // и полностью проигрывает укус с кувырком, прежде чем вернётся первый взгляд
+      failed: false,
+      failedT: 0,
+      bitten: false,
       lock: 0,
       earlyT: 0,
     };
@@ -3682,6 +3687,17 @@ export class Game {
     if (!q) return;
     const d = this.dom;
     const el = d.qteOverlay;
+    if (q.failed) {
+      // Первая фаза провалена: ждём, пока крокодил действительно куснёт, а герой
+      // отлетит кубарем и приземлится; только после этого отпускаем QTE-камеру
+      q.failedT += realDt;
+      const p = this.player;
+      if (p.hitT >= 0) q.bitten = true;
+      const croc = q.croc;
+      const lungeOver = !croc || croc.state !== 'lunge' || croc.inPool;
+      if ((q.bitten && p.hitT < 0) || (!q.bitten && lungeOver) || q.failedT > 2.4) this.clearQte();
+      return;
+    }
     if (q.finishing > 0) {
       q.finishing -= realDt;
       if (q.finishing <= 0) this.clearQte();
@@ -3716,13 +3732,20 @@ export class Game {
   /** Промах по полосе QTE: поздно, рано на всю полосу или окно закрылось. */
   qteMiss() {
     const q = this.qte;
-    if (!q || q.finishing > 0) return;
+    if (!q || q.finishing > 0 || q.failed) return;
     const d = this.dom;
     const el = d.qteOverlay;
     const isDodge = q.phase === 1;
     q.lock = 0;
     q.earlyT = 0;
-    q.finishing = isDodge ? SLOWMO.failHold : SLOWMO.dodgeHold;
+    if (isDodge) {
+      // Уворот сорван: не прячем героя, а даём крокодилу довести бросок и куснуть
+      q.failed = true;
+      q.failedT = 0;
+      q.bitten = this.player.hitT >= 0;
+    } else {
+      q.finishing = SLOWMO.dodgeHold;
+    }
     el.classList.remove('is-live', 'is-urgent', 'is-early', 'is-locked', 'is-success', 'is-phase2');
     el.classList.add('is-fail');
     d.qteLabel.textContent = isDodge ? TEXTS.qte.late : TEXTS.qte.noCounter;
@@ -3735,7 +3758,7 @@ export class Game {
   /** Первая фаза пройдена: герой уходит с линии укуса, полоса переключается на контратаку. */
   qteDodgeSuccess() {
     const q = this.qte;
-    if (!q || q.finishing > 0 || q.phase !== 1) return false;
+    if (!q || q.finishing > 0 || q.failed || q.phase !== 1) return false;
     const croc = q.croc;
     if (!croc || croc.state !== 'lunge' || croc.inPool) {
       this.clearQte();
@@ -3783,7 +3806,7 @@ export class Game {
   /** Вторая фаза QTE пройдена: контратака лопатой с бонусом и комбо. */
   qteSuccess() {
     const q = this.qte;
-    if (!q || q.finishing > 0) return false;
+    if (!q || q.finishing > 0 || q.failed) return false;
     const croc = q.croc;
     if (!croc || croc.state !== 'lunge' || croc.inPool) {
       this.clearQte();
@@ -3877,6 +3900,12 @@ export class Game {
     p.bites = (p.bites || 0) + 1;
     this.clipPulse(1.0, '#ff4d6d', 'hurt');
     p.hitT = 0;
+    // Укус во время первой фазы QTE означает провал уворота: фиксируем его,
+    // чтобы герой в кадре со стороны докрутил полёт, а не пропал вместе с QTE
+    if (this.qte && this.qte.phase === 1) {
+      this.qte.bitten = true;
+      if (!this.qte.finishing && !this.qte.failed) this.qteMiss('bite');
+    }
     this.hurtFlash = 1;
     this.combo = 0;
     this.comboTimer = 0;
@@ -3945,7 +3974,7 @@ export class Game {
   tryQte() {
     if (this.mode !== 'playing') return false;
     const q = this.qte;
-    if (!q || q.finishing > 0) return false;
+    if (!q || q.finishing > 0 || q.failed) return false;
     if (q.lock > 0) return false;
     const p = (q.t - q.delay) / q.window;
     // Рано: бегунок ещё не дошёл до зоны. Короткий лок ввода, фаза не провалена
@@ -4027,9 +4056,9 @@ export class Game {
       }
       // Шаги звучат по своей дистанции: бег чаще, тихий шаг реже и глуше
       p.footAcc += moved;
-      if (p.footAcc > (sneaking ? 0.78 : 1.12)) {
+      if (p.footAcc > (sneaking ? 0.78 : 0.98)) {
         p.footAcc = 0;
-        this.sound.synthStep({ vol: sneaking ? 0.42 : 0.62, soft: sneaking, rate: rand(0.92, 1.1) });
+        this.sound.synthStep({ vol: sneaking ? 0.46 : 0.78, soft: sneaking, rate: rand(0.92, 1.1) });
       }
     }
     const curSpeed = dt > 0 ? moved / dt : 0;
@@ -5172,11 +5201,14 @@ export class Game {
     }
     this.updateQte(realDt);
     // Супер-слоу-мо: пока открыто окно уворота, мир почти замирает, камера подъезжает ближе
-    const superActive = slowActive && !!this.qte && this.qte.finishing <= 0 && !!this.qte.croc && this.qte.croc.state === 'lunge';
+    const qFailed = !!(this.qte && this.qte.failed);
+    const superActive = slowActive && !qFailed && !!this.qte && this.qte.finishing <= 0 && !!this.qte.croc && this.qte.croc.state === 'lunge';
     this.superZoom += ((superActive ? 1 : 0) - this.superZoom) * (1 - Math.exp(-realDt * 20));
     if (this.app) this.app.classList.toggle('is-super', superActive);
 
-    let simDt = realDt * (slowActive ? (superActive ? SLOWMO.superScale : SLOWMO.scale) : 1);
+    // После провала уворота мир идёт в обычном темпе: крокодил успевает куснуть,
+    // а кувырок героя в кадре QTE проигрывается целиком, без растянутого слоу-мо
+    let simDt = realDt * (qFailed ? 1 : slowActive ? (superActive ? SLOWMO.superScale : SLOWMO.scale) : 1);
     if (this.hitStop > 0) {
       this.hitStop -= realDt;
       simDt = 0;
