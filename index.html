@@ -140,9 +140,18 @@
             <div id="titleBest" class="title-best"><span data-text="title.bestLabel"></span> <strong id="titleBestValue">0</strong></div>
             <!-- Переключатель языка: выбор запоминается и перезагружает страницу -->
             <div id="langSwitch" class="lang-switch" role="radiogroup" aria-label="Язык / Language / Мова">
-              <button type="button" class="lang-btn" data-lang="ru" role="radio" aria-checked="true">Рус</button>
-              <button type="button" class="lang-btn" data-lang="en" role="radio" aria-checked="false">Eng</button>
-              <button type="button" class="lang-btn" data-lang="be" role="radio" aria-checked="false">Бел</button>
+              <button type="button" class="lang-btn" data-lang="ru" role="radio" aria-checked="true">
+                <svg class="lang-flag" viewBox="0 0 24 16" aria-hidden="true" focusable="false"><rect width="24" height="5.34" fill="#fff"/><rect y="5.33" width="24" height="5.34" fill="#0039a6"/><rect y="10.66" width="24" height="5.34" fill="#d52b1e"/></svg>
+                <span>Рус</span>
+              </button>
+              <button type="button" class="lang-btn" data-lang="en" role="radio" aria-checked="false">
+                <svg class="lang-flag" viewBox="0 0 60 30" aria-hidden="true" focusable="false"><rect width="60" height="30" fill="#012169"/><path d="M0 0L60 30M60 0L0 30" stroke="#fff" stroke-width="6"/><path d="M0 0L60 30M60 0L0 30" stroke="#c8102e" stroke-width="4"/><path d="M30 0V30M0 15H60" stroke="#fff" stroke-width="10"/><path d="M30 0V30M0 15H60" stroke="#c8102e" stroke-width="6"/></svg>
+                <span>Eng</span>
+              </button>
+              <button type="button" class="lang-btn" data-lang="be" role="radio" aria-checked="false">
+                <svg class="lang-flag" viewBox="0 0 24 16" aria-hidden="true" focusable="false"><rect width="24" height="10.67" fill="#c8313e"/><rect y="10.67" width="24" height="5.33" fill="#4aa657"/><rect width="4.6" height="16" fill="#fff"/><path d="M2.3 0L4.5 2.7L2.3 5.4L0.1 2.7ZM2.3 5.4L4.5 8.1L2.3 10.8L0.1 8.1ZM2.3 10.8L4.5 13.5L2.3 16.2L0.1 13.5Z" fill="#c8313e"/></svg>
+                <span>Бел</span>
+              </button>
             </div>
           </div>
         </div>

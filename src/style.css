@@ -1586,7 +1586,10 @@ button {
   appearance: none;
   border: 0;
   cursor: pointer;
-  padding: 4px 10px 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px 3px 8px;
   border-radius: 999px;
   background: transparent;
   color: rgba(247, 227, 193, 0.72);
@@ -1596,6 +1599,15 @@ button {
   letter-spacing: 0.08em;
   line-height: 1.2;
   transition: color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+}
+
+.lang-flag {
+  display: block;
+  flex: none;
+  width: 18px;
+  height: 12px;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.28), 0 1px 2px rgba(0, 0, 0, 0.25);
 }
 
 .lang-btn:hover {
@@ -4060,8 +4072,14 @@ a.title-kicker:hover {
   }
 
   #app.is-mobile .screen--title .lang-btn {
-    padding: 3px 8px 2px;
+    gap: 4px;
+    padding: 3px 8px 2px 6px;
     font-size: 10.5px;
+  }
+
+  #app.is-mobile .screen--title .lang-flag {
+    width: 15px;
+    height: 10px;
   }
 
   /* С открытой панелью «КНОПКИ» кнопки титула остаются на месте, а карточки идут под ними */
