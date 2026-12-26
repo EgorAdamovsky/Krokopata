@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ARENA, rand } from './config.js';
 import { mergeRigid, batchStatic } from './batch.js';
+import { TEXTS } from './texts.js';
 
 const POOL = ARENA.pool;
 const FENCE_R = ARENA.fenceRadius;
@@ -534,7 +535,7 @@ function makeInfoBoardTexture() {
   ctx.strokeStyle = '#f2b544';
   ctx.lineWidth = 5;
   ctx.strokeRect(38, 38, W - 76, 104);
-  drawFittedText(ctx, 'ПАМЯТКА ПОСЕТИТЕЛЮ', W / 2, 92, W - 140, 58, '#ffe9bf');
+  drawFittedText(ctx, TEXTS.world.info.title, W / 2, 92, W - 140, 58, '#ffe9bf');
 
   // Светлое поле с силуэтом
   ctx.fillStyle = '#e2cda3';
@@ -555,10 +556,10 @@ function makeInfoBoardTexture() {
   }
   ctx.stroke();
 
-  drawFittedText(ctx, 'ЭТО КРОКОДИЛ.', W / 2, 458, W - 140, 54, '#8a321d');
-  drawFittedText(ctx, 'ОН БЫСТРЕЕ, ЧЕМ КАЖЕТСЯ.', W / 2, 520, W - 150, 40, '#3d2818', { shadow: false });
-  drawFittedText(ctx, 'НЕ КОРМИТЬ. НЕ ГЛАДИТЬ. НЕ ДОГОНЯТЬ.', W / 2, 578, W - 130, 36, '#3d2818', { shadow: false });
-  drawFittedText(ctx, 'ПРИ ВСТРЕЧЕ УЛЫБАЙТЕСЬ. ОН ЭТО ЛЮБИТ.', W / 2, 634, W - 150, 29, '#7c5336', {
+  drawFittedText(ctx, TEXTS.world.info.line1, W / 2, 458, W - 140, 54, '#8a321d');
+  drawFittedText(ctx, TEXTS.world.info.line2, W / 2, 520, W - 150, 40, '#3d2818', { shadow: false });
+  drawFittedText(ctx, TEXTS.world.info.line3, W / 2, 578, W - 130, 36, '#3d2818', { shadow: false });
+  drawFittedText(ctx, TEXTS.world.info.line4, W / 2, 634, W - 150, 29, '#7c5336', {
     family: '"Rubik", sans-serif',
     weight: 800,
     shadow: false,
@@ -575,9 +576,9 @@ function makeArchTexture() {
   const ctx = c.getContext('2d');
   paintBoardFrame(ctx, W, H, '#1f5642', '#e8b04a', 'rgba(255, 220, 140, 0.55)');
 
-  drawFittedText(ctx, 'ЗООПАРК', W / 2, 92, W - 300, 86, '#ffe9bf');
-  drawFittedText(ctx, '«ЗУБАСТИК»', W / 2, 216, W - 380, 152, '#ffd166');
-  drawFittedText(ctx, 'ВОЛЬЕР С КРОКОДИЛАМИ · ОСТОРОЖНО, ОНИ МИЛЫЕ', W / 2, 332, W - 220, 34, '#fff0d2', {
+  drawFittedText(ctx, TEXTS.world.arch.kicker, W / 2, 92, W - 300, 86, '#ffe9bf');
+  drawFittedText(ctx, TEXTS.world.arch.name, W / 2, 216, W - 380, 152, '#ffd166');
+  drawFittedText(ctx, TEXTS.world.arch.sub, W / 2, 332, W - 220, 34, '#fff0d2', {
     family: '"Rubik", sans-serif',
     weight: 800,
     shadow: false,
@@ -604,8 +605,8 @@ function makeTicketSignTexture() {
   c.height = H;
   const ctx = c.getContext('2d');
   paintBoardFrame(ctx, W, H, '#a83628', '#2c170d', 'rgba(255, 220, 150, 0.5)');
-  drawFittedText(ctx, 'КАССА', W / 2, 104, W - 220, 122, '#ffd166');
-  drawFittedText(ctx, 'БИЛЕТЫ · СУВЕНИРЫ · НАКЛЕЙКИ', W / 2, 204, W - 150, 40, '#fff0d2', {
+  drawFittedText(ctx, TEXTS.world.ticket.title, W / 2, 104, W - 220, 122, '#ffd166');
+  drawFittedText(ctx, TEXTS.world.ticket.sub, W / 2, 204, W - 150, 40, '#fff0d2', {
     family: '"Rubik", sans-serif',
     weight: 800,
     shadow: false,
@@ -631,9 +632,9 @@ function createSignpost(angle, radius) {
   group.add(cap);
 
   const boards = [
-    { text: 'БАССЕЙН', dir: -1, y: 3.75, bg: '#2f6f73', fg: '#fff0cf' },
-    { text: 'КАССА', dir: 1, y: 3.2, bg: '#d9a03a', fg: '#3a2412' },
-    { text: 'ВЫХОД', dir: 1, y: 2.65, bg: '#b54c38', fg: '#fff0cf' },
+    { text: TEXTS.world.signpost.pool, dir: -1, y: 3.75, bg: '#2f6f73', fg: '#fff0cf' },
+    { text: TEXTS.world.signpost.ticket, dir: 1, y: 3.2, bg: '#d9a03a', fg: '#3a2412' },
+    { text: TEXTS.world.signpost.exit, dir: 1, y: 2.65, bg: '#b54c38', fg: '#fff0cf' },
   ];
   const bw = 2.6;
   const bh = 0.5;
@@ -1480,8 +1481,8 @@ function createShack() {
     border: '#2a170d',
     planks: false,
     lines: [
-      { text: 'ИНВЕНТАРЬ', size: 88, y: 78, color: '#ffd166' },
-      { text: 'лопаты · вёдра · песок', size: 28, y: 136, color: '#ffe9bf', family: '"Rubik", sans-serif', weight: 800 },
+      { text: TEXTS.world.inventory.title, size: 88, y: 78, color: '#ffd166' },
+      { text: TEXTS.world.inventory.sub, size: 28, y: 136, color: '#ffe9bf', family: '"Rubik", sans-serif', weight: 800 },
     ],
   });
   const signFrame = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.68, 0.08), trimMat);
@@ -1567,11 +1568,11 @@ function makeProgramTexture() {
     border: '#3b2417',
     planks: true,
     lines: [
-      { text: 'СЕГОДНЯ В КРОКОПАРКЕ', size: 86, y: 92, color: '#ffd166' },
-      { text: '12:00 КОРМЛЕНИЕ КРОКОДИЛОВ', size: 50, y: 200, color: '#ffeccf', family: '"Rubik", sans-serif', weight: 800 },
-      { text: '15:00 ПЛАНОВОЕ КУПАНИЕ', size: 50, y: 282, color: '#ffeccf', family: '"Rubik", sans-serif', weight: 800 },
-      { text: '18:00 ПОБЕГ СМОТРИТЕЛЯ (ЕСЛИ ПОЛУЧИТСЯ)', size: 44, y: 372, color: '#ffb347', family: '"Rubik", sans-serif', weight: 800 },
-      { text: 'БИЛЕТЫ НЕ ВОЗВРАЩАЮТСЯ. КРОКОДИЛЫ ТОЖЕ.', size: 34, y: 446, color: '#cfe3d6', family: '"Rubik", sans-serif', weight: 700, shadow: false },
+      { text: TEXTS.world.program.title, size: 86, y: 92, color: '#ffd166' },
+      { text: TEXTS.world.program.feed, size: 50, y: 200, color: '#ffeccf', family: '"Rubik", sans-serif', weight: 800 },
+      { text: TEXTS.world.program.swim, size: 50, y: 282, color: '#ffeccf', family: '"Rubik", sans-serif', weight: 800 },
+      { text: TEXTS.world.program.escape, size: 44, y: 372, color: '#ffb347', family: '"Rubik", sans-serif', weight: 800 },
+      { text: TEXTS.world.program.note, size: 34, y: 446, color: '#cfe3d6', family: '"Rubik", sans-serif', weight: 700, shadow: false },
     ],
   });
 }
@@ -1964,8 +1965,8 @@ export function buildWorld(scene, renderer) {
     border: '#2c180e',
     planks: true,
     lines: [
-      { text: 'КРОКОПАРК «ЗУБАСТИК»', size: 122, y: 112, color: '#ffd166' },
-      { text: 'ПЛАНОВОЕ КУПАНИЕ · ЕЖЕДНЕВНО · ПРИ ЛЮБОЙ ПОГОДЕ', size: 40, y: 222, color: '#ffeccf' },
+      { text: TEXTS.world.backSign.title, size: 122, y: 112, color: '#ffd166' },
+      { text: TEXTS.world.backSign.sub, size: 40, y: 222, color: '#ffeccf' },
     ],
   });
   // Все щиты стоят вплотную к забору с внутренней стороны, чтобы столбы и жерди не резали надписи
@@ -1979,12 +1980,12 @@ export function buildWorld(scene, renderer) {
     border: '#5a3520',
     planks: false,
     lines: [
-      { text: 'ПРАВИЛА УБОРКИ', size: 64, y: 88, color: '#8a321d' },
-      { text: '1. НЕ КОРМИТЬ КРОКОДИЛОВ.', size: 35, y: 176, color: '#3d2818', shadow: false },
-      { text: '2. НЕ БИТЬ ИХ ЛОПАТОЙ.', size: 35, y: 240, color: '#3d2818', shadow: false },
-      { text: '3. ПЕСОК В ПАСТЬ, НЕ АРГУМЕНТ.', size: 31, y: 304, color: '#3d2818', shadow: false },
-      { text: '4. НО ЕСЛИ ОЧЕНЬ ХОЧЕТСЯ...', size: 32, y: 374, color: '#8a321d', shadow: false },
-      { text: '(ПУНКТ 4, ШУТКА. НАВЕРНОЕ.)', size: 27, y: 440, color: '#7c5336', shadow: false, family: '"Rubik", sans-serif', weight: 800 },
+      { text: TEXTS.world.rules.title, size: 64, y: 88, color: '#8a321d' },
+      { text: TEXTS.world.rules.r1, size: 35, y: 176, color: '#3d2818', shadow: false },
+      { text: TEXTS.world.rules.r2, size: 35, y: 240, color: '#3d2818', shadow: false },
+      { text: TEXTS.world.rules.r3, size: 31, y: 304, color: '#3d2818', shadow: false },
+      { text: TEXTS.world.rules.r4, size: 32, y: 374, color: '#8a321d', shadow: false },
+      { text: TEXTS.world.rules.joke, size: 27, y: 440, color: '#7c5336', shadow: false, family: '"Rubik", sans-serif', weight: 800 },
     ],
   });
   scene.add(createSign({ angle: 1.12, radius: SIGN_R, y: 3.15, width: 4.1, height: 3.02, texture: rulesTex, postHeight: 5.2 }));
@@ -1996,8 +1997,8 @@ export function buildWorld(scene, renderer) {
     border: '#2c180e',
     planks: true,
     lines: [
-      { text: 'ОСТОРОЖНО: КРОКОДИЛЫ', size: 76, y: 120, color: '#ffd166' },
-      { text: 'ЗАДУМАЛИСЬ · НЕ ПОВОРАЧИВАЙСЯ К НИМ СПИНОЙ', size: 35, y: 220, color: '#ffeccf' },
+      { text: TEXTS.world.caution.title, size: 76, y: 120, color: '#ffd166' },
+      { text: TEXTS.world.caution.sub, size: 35, y: 220, color: '#ffeccf' },
     ],
   });
   scene.add(createSign({ angle: 3.86, radius: SIGN_R, y: 3.05, width: 4.9, height: 1.63, texture: cautionTex, postHeight: 5.2 }));
@@ -2035,8 +2036,8 @@ export function buildWorld(scene, renderer) {
     angle: 0.36,
     y: 1.98,
     texture: makeFenceSignTexture({
-      title: 'НЕ КОРМИТЬ!',
-      sub: 'КРОКОДИЛЫ И ТАК ЗЛЫЕ. ПРОВЕРЕНО.',
+      title: TEXTS.world.feed.title,
+      sub: TEXTS.world.feed.sub,
       bandColor: '#a33122',
     }),
   });
@@ -2045,8 +2046,8 @@ export function buildWorld(scene, renderer) {
     angle: -0.3,
     y: 1.98,
     texture: makeFenceSignTexture({
-      title: 'НЕ КУПАТЬСЯ!',
-      sub: 'ЗДЕСЬ КУПАЮТСЯ ТОЛЬКО КРОКОДИЛЫ.',
+      title: TEXTS.world.swim.title,
+      sub: TEXTS.world.swim.sub,
       bandColor: '#2f6f73',
     }),
   });
@@ -2123,8 +2124,8 @@ export function buildWorld(scene, renderer) {
     width: 2.2,
     height: 0.9,
     texture: makeFenceSignTexture({
-      title: 'СЛУЖЕБНЫЙ ВХОД',
-      sub: 'ПОСТОРОННИМ НЕЛЬЗЯ. ЛАЗИТЬ ТЕМ БОЛЕЕ.',
+      title: TEXTS.world.service.title,
+      sub: TEXTS.world.service.sub,
       bandColor: '#a33122',
     }),
   });

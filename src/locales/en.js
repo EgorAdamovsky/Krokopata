@@ -412,6 +412,7 @@ export default {
     download: '⬇ DOWNLOAD FOR TIKTOK',
     close: '← BACK',
     link: 'Post the clip, tag @krokopata_live and send us the link: we will repost it!',
+    povHook: 'POV: started the shift',
     stop: [
       'a',
       'an',
@@ -507,6 +508,68 @@ export default {
       hurt: ['POV: pain', 'ow', 'that really hurt'],
       win: ['POV: shift is over', 'hype caught', 'he survived'],
       death: ['POV: that is it', 'well, that is all', 'the cameraman is in shock'],
+    },
+  },
+  world: {
+    info: {
+      title: 'VISITOR REMINDER',
+      line1: 'THIS IS A CROCODILE.',
+      line2: 'HE IS FASTER THAN HE LOOKS.',
+      line3: 'DO NOT FEED. DO NOT PET. DO NOT CHASE.',
+      line4: 'SMILE WHEN YOU MEET HIM. HE LIKES IT.',
+    },
+    arch: {
+      kicker: 'ZOO',
+      name: '"TOOTHY"',
+      sub: 'CROCODILE ENCLOSURE · CAREFUL, THEY ARE CUTE',
+    },
+    ticket: {
+      title: 'TICKETS',
+      sub: 'TICKETS · SOUVENIRS · STICKERS',
+    },
+    signpost: {
+      pool: 'POOL',
+      ticket: 'TICKETS',
+      exit: 'EXIT',
+    },
+    inventory: {
+      title: 'SUPPLIES',
+      sub: 'shovels · buckets · sand',
+    },
+    program: {
+      title: 'TODAY AT THE CROCOPARK',
+      feed: '12:00 CROCODILE FEEDING',
+      swim: '15:00 SCHEDULED SWIM',
+      escape: '18:00 KEEPER ESCAPE (IF HE MAKES IT)',
+      note: 'TICKETS ARE NON-REFUNDABLE. SO ARE CROCODILES.',
+    },
+    backSign: {
+      title: 'CROCOPARK "TOOTHY"',
+      sub: 'SCHEDULED SWIM · DAILY · IN ANY WEATHER',
+    },
+    rules: {
+      title: 'CLEANING RULES',
+      r1: '1. DO NOT FEED THE CROCODILES.',
+      r2: '2. DO NOT HIT THEM WITH A SHOVEL.',
+      r3: '3. SAND IN THE MOUTH IS NOT AN ARGUMENT.',
+      r4: '4. BUT IF YOU REALLY WANT TO...',
+      joke: '(RULE 4 IS A JOKE. PROBABLY.)',
+    },
+    caution: {
+      title: 'CAUTION: CROCODILES',
+      sub: 'DAYDREAMING? · DO NOT TURN YOUR BACK ON THEM',
+    },
+    feed: {
+      title: 'DO NOT FEED!',
+      sub: 'THE CROCODILES ARE MEAN ENOUGH ALREADY. TESTED.',
+    },
+    swim: {
+      title: 'NO SWIMMING!',
+      sub: 'ONLY CROCODILES SWIM HERE.',
+    },
+    service: {
+      title: 'STAFF ONLY',
+      sub: 'NO ENTRY. CLIMBING OVER IS EVEN WORSE.',
     },
   },
   rotate: {

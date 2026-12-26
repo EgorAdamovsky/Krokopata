@@ -260,7 +260,7 @@ export class ClipRecorder {
     this.capInterval = CAPTURE_STEP;
     this._resetEdit();
     // Крючок в начале ролика: мемная подпись в духе коротких видео
-    this._meme = { text: 'POV: вышел на смену', t: 0, dur: 2.3 };
+    this._meme = { text: TEXTS.clip.povHook, t: 0, dur: 2.3 };
 
     let stream = null;
     try {
