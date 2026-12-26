@@ -679,23 +679,6 @@ button {
   box-shadow: 0 2px 0 rgba(0, 0, 0, 0.45);
 }
 
-.lock-hint {
-  position: absolute;
-  left: 50%;
-  top: calc(50% + 46px);
-  transform: translateX(-50%);
-  padding: 4px 11px 3px;
-  border-radius: 99px;
-  background: rgba(22, 12, 8, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  color: var(--cream);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-  animation: soft-pulse 1.6s ease-in-out infinite;
-}
-
 /* ============ Прицел ============ */
 
 .crosshair {
@@ -1181,6 +1164,11 @@ button {
 .mute-btn.is-muted {
   color: var(--muted);
   opacity: 0.78;
+}
+
+/* Вторая кнопка звука: музыка отдельно от звуков игры, стоит слева от колонки */
+.mute-btn--music {
+  right: 66px;
 }
 
 /* ============ Кнопки ============ */
@@ -2162,7 +2150,6 @@ button {
 
 @media (prefers-reduced-motion: reduce) {
   .btn--xl,
-  .lock-hint,
   .crosshair[data-state='mouth'] .aim-hint,
   .hud-bottom-left .stat-panel.is-low {
     animation: none;
@@ -2655,7 +2642,6 @@ button {
 #app.is-mobile .crosshair__line--l,
 #app.is-mobile .crosshair__line--r { top: 16.5px; width: 8px; }
 #app.is-mobile .aim-hint { top: 44px; font-size: 11px; padding: 4px 10px 3px; }
-#app.is-mobile .lock-hint { display: none !important; }
 
 #app.is-mobile .mute-btn {
   top: calc(4px + env(safe-area-inset-top, 0px));
@@ -2663,6 +2649,11 @@ button {
   padding: 0;
   font-size: 18px;
   z-index: 85;
+}
+
+#app.is-mobile .mute-btn--music {
+  top: calc(52px + env(safe-area-inset-top, 0px));
+  right: calc(6px + env(safe-area-inset-right, 0px));
 }
 
 #app.is-mobile .stealth-hud {
@@ -4346,7 +4337,7 @@ a.title-kicker:hover {
 }
 
 .modal--guide {
-  width: min(780px, 100%);
+  width: min(840px, 100%);
   max-height: calc(100vh - 32px);
   max-height: calc(100dvh - 32px);
   margin: auto 0;
@@ -4412,13 +4403,13 @@ a.title-kicker:hover {
 .guide-cards {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 14px;
+  gap: 8px;
+  margin-top: 12px;
 }
 
 .guide-card {
   display: grid;
-  grid-template-columns: 132px minmax(0, 1fr);
+  grid-template-columns: 148px minmax(0, 1fr);
   align-items: stretch;
   overflow: hidden;
   border-radius: 16px;
@@ -4437,11 +4428,16 @@ a.title-kicker:hover {
 .guide-card:nth-child(7) { grid-column: 1 / -1; }
 
 .guide-card__art {
-  min-height: 96px;
+  position: relative;
+  overflow: hidden;
+  min-height: 0;
   background: #0c1420;
 }
 
+/* Картинка заполняет блок целиком, без полос: SVG сам обрезается по центру (slice) */
 .guide-card__art svg {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
@@ -4450,8 +4446,8 @@ a.title-kicker:hover {
 .guide-card__body {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 9px 11px 10px;
+  gap: 2px;
+  padding: 6px 10px 7px;
   min-width: 0;
 }
 
@@ -4463,12 +4459,12 @@ a.title-kicker:hover {
 }
 
 .guide-card__era {
-  padding: 2px 6px 1px;
+  padding: 2px 5px 1px;
   border-radius: 6px;
   background: #2fa3b8;
   color: #04131a;
   font-family: var(--display);
-  font-size: 10px;
+  font-size: 9.5px;
   letter-spacing: 0.06em;
 }
 
@@ -4484,16 +4480,16 @@ a.title-kicker:hover {
 }
 
 .guide-card__when {
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 800;
   letter-spacing: 0.05em;
   color: rgba(255, 255, 255, 0.58);
 }
 
 .guide-card__title {
-  margin: 1px 0 0;
+  margin: 0;
   font-family: var(--display);
-  font-size: 14.5px;
+  font-size: 13.5px;
   line-height: 1.05;
   letter-spacing: 0.01em;
   color: #fff;
@@ -4501,9 +4497,9 @@ a.title-kicker:hover {
 
 .guide-card__text {
   margin: 0;
-  font-size: 12px;
+  font-size: 11.2px;
   font-weight: 500;
-  line-height: 1.38;
+  line-height: 1.3;
   color: #f1dfe4;
 }
 
@@ -4595,15 +4591,15 @@ a.title-kicker:hover {
   }
 
   .guide-card {
-    grid-template-columns: 104px minmax(0, 1fr);
-  }
-
-  .guide-card__art {
-    min-height: 84px;
+    grid-template-columns: 112px minmax(0, 1fr);
   }
 
   .guide-card__title {
-    font-size: 14px;
+    font-size: 13px;
+  }
+
+  .guide-card__text {
+    font-size: 11px;
   }
 
   .guide-facts {
@@ -4661,24 +4657,20 @@ a.title-kicker:hover {
   }
 
   .guide-card {
-    grid-template-columns: 86px minmax(0, 1fr);
-  }
-
-  .guide-card__art {
-    min-height: 74px;
+    grid-template-columns: 100px minmax(0, 1fr);
   }
 
   .guide-card__body {
-    padding: 6px 8px 7px;
+    padding: 5px 7px 6px;
   }
 
   .guide-card__title {
-    font-size: 12.5px;
+    font-size: 12px;
   }
 
   .guide-card__text {
-    font-size: 11px;
-    line-height: 1.32;
+    font-size: 10.5px;
+    line-height: 1.28;
   }
 
   .guide-facts {

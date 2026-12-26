@@ -36,6 +36,7 @@ const LOOP_DEFS = {
 export class AudioManager {
   constructor() {
     this.muted = false;
+    this.musicMuted = false;
     this.unlocked = false;
     this.duck = 1;
     this.ctx = null;
@@ -122,7 +123,7 @@ export class AudioManager {
       src.buffer = buf;
       src.loop = true;
       const gain = ctx.createGain();
-      gain.gain.value = this.muted ? 0 : loop.vol * this.duck;
+      gain.gain.value = this.musicMuted ? 0 : loop.vol * this.duck;
       src.connect(gain).connect(this.loopBus);
       src.start(0);
       loop.src = src;
@@ -563,7 +564,7 @@ export class AudioManager {
   _applyLoopVolumes() {
     for (const loop of Object.values(this.loops)) {
       if (!loop.gain) continue;
-      loop.gain.gain.value = this.muted ? 0 : loop.vol * this.duck;
+      loop.gain.gain.value = this.musicMuted ? 0 : loop.vol * this.duck;
     }
   }
 
@@ -575,7 +576,13 @@ export class AudioManager {
   toggleMute() {
     this.muted = !this.muted;
     if (this.muted) this.stopVoice();
-    this._applyLoopVolumes();
     return this.muted;
+  }
+
+  /** Отдельная кнопка музыки: глушит только фоновые циклы (музыка и эмбиент), звуки остаются. */
+  toggleMusic() {
+    this.musicMuted = !this.musicMuted;
+    this._applyLoopVolumes();
+    return this.musicMuted;
   }
 }

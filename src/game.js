@@ -59,9 +59,9 @@ const CLIMB = {
   outZ: 26.4,
   wallZ: ARENA.fenceRadius + 0.75,
   landZ: ARENA.fenceRadius - 1.25,
-  approachT: 1.25,
-  climbT: 1.9,
-  runT: 2.3,
+  approachT: 0.9,
+  climbT: 0.95,
+  runT: 1.9,
   lift: 1.55,
 };
 // Тексты чата, оператора и зрителей лежат в src/texts.js
@@ -190,7 +190,6 @@ export class Game {
       qteBar: document.getElementById('qteBar'),
       qteZone: document.getElementById('qteZone'),
       qteMark: document.getElementById('qteMark'),
-      lockHint: document.getElementById('lockHint'),
       crocLabels: document.getElementById('crocLabels'),
       popups: document.getElementById('popups'),
       tiktokOverlay: document.getElementById('tiktokOverlay'),
@@ -220,6 +219,7 @@ export class Game {
       lowHealth: document.getElementById('lowHealth'),
       deathShade: document.getElementById('deathShade'),
       muteBtn: document.getElementById('muteBtn'),
+      musicBtn: document.getElementById('musicBtn'),
       screenTitle: document.getElementById('screenTitle'),
       screenPause: document.getElementById('screenPause'),
       screenResult: document.getElementById('screenResult'),
@@ -555,6 +555,7 @@ export class Game {
     d.controlsPanel.closest('.screen')?.classList.remove('is-controls-open');
     // На узком экране кнопка звука оказалась бы поверх угла окна
     d.muteBtn.classList.add('hidden');
+    d.musicBtn.classList.add('hidden');
     d.screenGuide.classList.remove('hidden');
     d.screenGuide.scrollTop = 0;
     const modal = d.screenGuide.querySelector('.modal');
@@ -568,7 +569,10 @@ export class Game {
     d.screenGuide.scrollTop = 0;
     const modal = d.screenGuide.querySelector('.modal');
     if (modal) modal.scrollTop = 0;
-    if (this.mode === 'title') d.muteBtn.classList.remove('hidden');
+    if (this.mode === 'title') {
+      d.muteBtn.classList.remove('hidden');
+      d.musicBtn.classList.remove('hidden');
+    }
   }
 
   // ============================================================
@@ -1132,6 +1136,13 @@ export class Game {
     this.dom.muteBtn.classList.toggle('is-muted', muted);
   }
 
+  toggleMusic() {
+    const muted = this.sound.toggleMusic();
+    this.dom.musicBtn.textContent = muted ? '🔇' : '🎵';
+    this.dom.musicBtn.setAttribute('aria-label', muted ? TEXTS.a11y.musicOn : TEXTS.a11y.musicOff);
+    this.dom.musicBtn.classList.toggle('is-muted', muted);
+  }
+
   bindUI() {
     const d = this.dom;
 
@@ -1222,6 +1233,10 @@ export class Game {
       this.sound.unlock();
       this.toggleMute();
     });
+    d.musicBtn.addEventListener('click', () => {
+      this.sound.unlock();
+      this.toggleMusic();
+    });
 
     // Звук нажатия для всех кнопок меню и модалок: один общий слушатель в фазе захвата,
     // чтобы щелчок успел прозвучать до перехода на другой экран. Кнопки удара и песка
@@ -1241,7 +1256,6 @@ export class Game {
       if (this.isLocked()) {
         this.everLocked = true;
         this.lockAcquiredAt = performance.now();
-        d.lockHint.classList.add('hidden');
       } else if (
         this.mode === 'playing' &&
         this.everLocked &&
@@ -1755,6 +1769,7 @@ export class Game {
     this.cutscene = null;
     this.dom.screenCutscene.classList.add('hidden');
     this.dom.muteBtn.classList.remove('hidden');
+    this.dom.musicBtn.classList.remove('hidden');
     this.resetClip();
     if (this.app) {
       this.app.classList.remove('is-slowmo');
@@ -2327,7 +2342,7 @@ export class Game {
     d.crocLabels.classList.add('hidden');
     d.tutorial?.classList.add('hidden');
     d.muteBtn.classList.add('hidden');
-    d.lockHint?.classList.add('hidden');
+    d.musicBtn.classList.add('hidden');
     this.showScreen(null);
     this.camera.fov = 54;
     this.camera.updateProjectionMatrix();
@@ -2559,6 +2574,7 @@ export class Game {
     d.crocLabels.classList.remove('hidden');
     d.tutorial?.classList.toggle('hidden', !this.tutorialWanted);
     d.muteBtn.classList.remove('hidden');
+    d.musicBtn.classList.remove('hidden');
     this.camera.fov = ARENA.baseFov;
     this.camera.updateProjectionMatrix();
     this.updateCamera(0.016, 0, false);
@@ -4673,7 +4689,6 @@ export class Game {
       d.stealthHud.classList.toggle('is-noise', !sneaking && noise);
     });
 
-    d.lockHint.classList.toggle('hidden', this.mode !== 'playing' || this.isLocked());
   }
 
   updateLabels() {
@@ -4837,6 +4852,7 @@ export class Game {
     this.dom.crocLabels.classList.add('hidden');
     this.dom.tutorial.classList.add('hidden');
     this.dom.muteBtn.classList.add('hidden');
+    this.dom.musicBtn.classList.add('hidden');
     this.showScreen(null);
     this.dom.screenCutscene.classList.remove('hidden');
     this.sound.setDuck(0.45);
@@ -4888,6 +4904,7 @@ export class Game {
     this.cutscene = null;
     d.screenCutscene.classList.add('hidden');
     d.muteBtn.classList.remove('hidden');
+    d.musicBtn.classList.remove('hidden');
     this.mode = 'playing';
     this.viewmodel.reset();
     this.showFirstPersonView();

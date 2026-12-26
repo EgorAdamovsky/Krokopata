@@ -194,6 +194,7 @@ export class Trailer {
     g.hideLabels();
     g.dom.crocLabels?.classList.add('hidden');
     g.dom.muteBtn?.classList.add('hidden');
+    g.dom.musicBtn?.classList.add('hidden');
     if (g.app) g.app.classList.add('is-trailer');
     g.viewmodel.setVisible(false);
     // Друг-оператор в кадре трейлера не участвует
