@@ -22,6 +22,21 @@ const LINE_STYLES = [
 const LINE_STOP = new Set(TEXTS.clip.stop || []);
 const STAMPS = TEXTS.clip.stamps;
 const MEME_LINES = TEXTS.clip.memes;
+// Цвет заливки стикера по типу события (от текста не зависит и не переводится)
+const STAMP_COLORS = {
+  bonk: '#ffe600',
+  crit: '#ff4d6d',
+  ko: '#ff9f1c',
+  sand: '#00f2ea',
+  poop: '#d9a25c',
+  egg: '#ffe066',
+  selfie: '#ffffff',
+  qte: '#00f2ea',
+  dodge: '#7dff8a',
+  hurt: '#ff4d6d',
+  win: '#50fa7b',
+  death: '#ff4d6d',
+};
 
 const CONFETTI_COLORS = ['#ffe600', '#00f2ea', '#ff4d6d', '#50fa7b', '#ffffff', '#ff9f1c'];
 
