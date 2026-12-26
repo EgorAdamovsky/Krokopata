@@ -1226,6 +1226,28 @@ export function createAvatar(scene) {
   };
   const AV_GRIP = new THREE.Vector3(0, -1.03, 0);
   const AV_GRIP_L = new THREE.Vector3(0, -0.62, 0);
+  // Замах через верх и удар. Позы заданы через точку правого хвата (G) и направление
+  // черенка (D): лопата ставится так, чтобы D-рукоять пришлась точно в кисть, а не
+  // уехала за спину. Плоскость штыка лежит в плоскости удара (нормаль вправо, +X),
+  // поэтому сбоку и в кадре оператора штык видно плашмя, а не ребром.
+  const avPoseG = (gx, gy, gz, dx, dy, dz, nx, ny, nz) => {
+    const d = new THREE.Vector3(dx, dy, dz).normalize();
+    const pos = new THREE.Vector3(gx, gy, gz).addScaledVector(d, -AV_GRIP.y * SHOVEL_K);
+    const z = new THREE.Vector3(nx, ny, nz);
+    z.addScaledVector(d, -z.dot(d)).normalize();
+    const x = new THREE.Vector3().crossVectors(d, z);
+    return { pos, quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, d, z)) };
+  };
+  const AV_SW = {
+    // Замах: черенок через правое плечо вверх-назад-вправо, штык над плечом, обе кисти впереди
+    windup: avPoseG(0.14, 0.40, -0.20, 0.45, 0.62, 0.64, 1, 0, 0),
+    // Верх дуги: штык поднят перед героем чуть выше головы и наклонён вперёд
+    over: avPoseG(0.04, 0.44, -0.20, 0.10, 0.52, -0.85, 1, 0, 0),
+    // Контакт: штык всей плоскостью перед героем на уровне головы крокодила
+    strike: avPoseG(0.04, 0.44, -0.20, 0, -0.30, -0.954, 1, 0, 0),
+    // Проводка: штык уходит ниже и влево, вбивая цель в песок
+    follow: avPoseG(0.0225, 0.4125, -0.2065, -0.10, -0.50, -0.86, 1, 0, 0),
+  };
   const _avGripA = new THREE.Vector3();
   const _avGripB = new THREE.Vector3();
   const _avGripM = new THREE.Vector3();
@@ -1497,26 +1519,26 @@ export function createAvatar(scene) {
         gripBlend = true;
         if (t < tWind) {
           poseA = AV.rest;
-          poseB = AV.windup;
+          poseB = AV_SW.windup;
           blend = easeOut(clamp(t / tWind, 0, 1));
         } else if (t < tHit) {
-          // Спуск дугой через верх: сначала штык встаёт вертикально над головой, затем падает вперёд
+          // Спуск дугой через верх: сначала штык уходит за плечо, затем падает вперёд
           const k = clamp((t - tWind) / (tHit - tWind), 0, 1);
           if (k < 0.34) {
-            poseA = AV.windup;
-            poseB = AV.over;
+            poseA = AV_SW.windup;
+            poseB = AV_SW.over;
             blend = easeOut(k / 0.34);
           } else {
-            poseA = AV.over;
-            poseB = AV.strike;
+            poseA = AV_SW.over;
+            poseB = AV_SW.strike;
             blend = Math.pow((k - 0.34) / 0.66, 1.6);
           }
         } else if (t < tFollow) {
-          poseA = AV.strike;
-          poseB = AV.follow;
+          poseA = AV_SW.strike;
+          poseB = AV_SW.follow;
           blend = easeOut(clamp((t - tHit) / (tFollow - tHit), 0, 1));
         } else {
-          poseA = AV.follow;
+          poseA = AV_SW.follow;
           poseB = AV.rest;
           blend = easeInOut(clamp((t - tFollow) / (SHOVEL.duration - tFollow), 0, 1));
         }
@@ -1551,20 +1573,20 @@ export function createAvatar(scene) {
       }
       if (gripBlend) {
         _avQuat.slerpQuaternions(poseA.quat, poseB.quat, blend);
-        _avGripA.copy(AV_GRIP).applyQuaternion(poseA.quat).add(poseA.pos);
-        _avGripB.copy(AV_GRIP).applyQuaternion(poseB.quat).add(poseB.pos);
+        _avGripA.copy(AV_GRIP).multiplyScalar(SHOVEL_K).applyQuaternion(poseA.quat).add(poseA.pos);
+        _avGripB.copy(AV_GRIP).multiplyScalar(SHOVEL_K).applyQuaternion(poseB.quat).add(poseB.pos);
         _avGripM.lerpVectors(_avGripA, _avGripB, blend);
         // Черенок от хвата вверх по оси лопаты: ставим начало лопаты так, чтобы хват был в руках
         _avAxis.set(0, 1, 0).applyQuaternion(_avQuat);
-        _avPos.copy(_avGripM).addScaledVector(_avAxis, -AV_GRIP.y);
+        _avPos.copy(_avGripM).addScaledVector(_avAxis, -AV_GRIP.y * SHOVEL_K);
       } else {
         _avPos.lerpVectors(poseA.pos, poseB.pos, blend);
         _avQuat.slerpQuaternions(poseA.quat, poseB.quat, blend);
       }
       // «Готовь лопату»: заносит её над плечом в боевую стойку. «Победа»: вскидывает над головой.
       if (rk > 0.002) {
-        _avPos.lerp(AV.windup.pos, rk * 0.82);
-        _avQuat.slerp(AV.windup.quat, rk * 0.82);
+        _avPos.lerp(AV_SW.windup.pos, rk * 0.82);
+        _avQuat.slerp(AV_SW.windup.quat, rk * 0.82);
       }
       if (vk > 0.002) {
         _avPos.lerp(AV.cheer.pos, vk);
