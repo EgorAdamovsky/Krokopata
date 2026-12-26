@@ -1417,11 +1417,14 @@ export class Trailer {
       const voices = synth.getVoices ? synth.getVoices() : [];
       const pre = speech.slice(0, 2);
       const own = new RegExp('^' + pre, 'i');
-      // Голос выбранного языка; для белорусского запасной вариант русский
+      // Голос выбранного языка, по возможности мужской; для белорусского запасной русский
+      const male = /dmitr|pavel|yuri|male|brian|guy|andrew|christopher|eric|roger|steffan|oliver/i;
+      const pick = (list) => list.find((v) => male.test(v.name)) || list[0] || null;
+      const ownVoices = voices.filter((v) => own.test(v.lang));
       const ru =
-        voices.find((v) => own.test(v.lang) && /google|yandex|milena|alena|dmitr|pavel/i.test(v.name)) ||
-        voices.find((v) => own.test(v.lang)) ||
-        (pre === 'be' ? voices.find((v) => /^ru/i.test(v.lang)) : null);
+        pick(ownVoices.filter((v) => /google|yandex|dmitr|pavel/i.test(v.name))) ||
+        pick(ownVoices) ||
+        (pre === 'be' ? pick(voices.filter((v) => /^ru/i.test(v.lang))) : null);
       if (ru) u.voice = ru;
       this._voice = u;
       synth.speak(u);
@@ -1472,7 +1475,7 @@ export class Trailer {
         if (token !== this._vToken) return;
         this._speakSynth(item, done);
       };
-      const timer = setTimeout(fallback, 450);
+      const timer = setTimeout(fallback, 1800);
       snd.voiceReady(item.key).then(
         () => {
           if (settled) return;

@@ -2199,6 +2199,7 @@ export class Game {
       });
     }
     this.pushChat(TEXTS.tiktok.climbLines[0], false, TEXTS.tiktok.operatorName);
+    this._operatorSpeak(TEXTS.tiktok.climbLines[0], 'climbLine', 0);
   }
 
   /** Остановить запись и показать кнопку видео, когда ролик будет готов. */
@@ -4513,16 +4514,45 @@ export class Game {
     return true;
   }
 
+  /**
+   * Озвучка реплики оператора. Если для фразы есть записанный файл, он играет через WebAudio
+   * и попадает в звуковую дорожку ролика. Когда файл ещё грузится, ждём его, а не подменяем
+   * браузерным синтезатором (он в запись не попадает). Синтезатор остаётся только для фраз,
+   * которых нет в записи.
+   */
   _operatorSpeak(text, kind = '', lineIndex = -1) {
     if (!text || this.sound.muted) return;
-    // Сначала пробуем заранее озвученный файл: он идёт через WebAudio и попадает в клип.
-    // Если файла ещё нет под рукой, остаётся браузерный синтезатор как запасной вариант.
     this.operatorShutUp();
-    if (lineIndex >= 0 && typeof this.sound.playVoice === 'function') {
-      const file = kind ? `op-${kind}-${lineIndex}` : '';
-      const dur = this.sound.playVoice(file, { vol: 0.95, rate: 1 });
+    const seq = this._opVoiceSeq;
+    const key = lineIndex >= 0 && kind ? `op-${kind}-${lineIndex}` : '';
+    const hasFile = !!key && typeof this.sound.hasVoice === 'function' && this.sound.hasVoice(key);
+    const synth = () => {
+      if (seq !== this._opVoiceSeq) return;
+      this._operatorSpeakSynth(text, kind);
+    };
+    if (hasFile && typeof this.sound.playVoice === 'function') {
+      const dur = this.sound.playVoice(key, { vol: 0.95, rate: 1 });
       if (dur > 0) return;
+      if (typeof this.sound.voiceReady === 'function') {
+        this.sound.voiceReady(key).then(
+          (ok) => {
+            if (seq !== this._opVoiceSeq) return;
+            if (ok) {
+              const again = this.sound.playVoice(key, { vol: 0.95, rate: 1 });
+              if (again > 0) return;
+            }
+            synth();
+          },
+          () => synth(),
+        );
+        return;
+      }
     }
+    synth();
+  }
+
+  /** Запасной браузерный синтезатор для реплик оператора, которых нет в записанных файлах. */
+  _operatorSpeakSynth(text, kind = '') {
     try {
       const synth = window.speechSynthesis;
       const Utter = window.SpeechSynthesisUtterance;
@@ -4547,11 +4577,14 @@ export class Game {
       const voices = synth.getVoices ? synth.getVoices() : [];
       const pre = speech.slice(0, 2);
       const own = new RegExp('^' + pre, 'i');
-      // Свой голос выбранного языка; для белорусского запасной вариант русский, он ближе по звучанию
+      // Свой голос выбранного языка, по возможности мужской; для белорусского запасной русский
+      const male = /dmitr|pavel|yuri|male|brian|guy|andrew|christopher|eric|roger|steffan|oliver/i;
+      const pick = (list) => list.find((v) => male.test(v.name)) || list[0] || null;
+      const ownVoices = voices.filter((v) => own.test(v.lang));
       const ru =
-        voices.find((v) => own.test(v.lang) && /google|yandex|milena|alena|dmitr|pavel/i.test(v.name)) ||
-        voices.find((v) => own.test(v.lang)) ||
-        (pre === 'be' ? voices.find((v) => /^ru/i.test(v.lang)) : null);
+        pick(ownVoices.filter((v) => /google|yandex|dmitr|pavel/i.test(v.name))) ||
+        pick(ownVoices) ||
+        (pre === 'be' ? pick(voices.filter((v) => /^ru/i.test(v.lang))) : null);
       if (ru) u.voice = ru;
       this._opVoice = u;
       synth.speak(u);
@@ -4561,6 +4594,7 @@ export class Game {
   }
 
   operatorShutUp() {
+    this._opVoiceSeq = (this._opVoiceSeq || 0) + 1;
     if (this.sound && typeof this.sound.stopVoice === 'function') this.sound.stopVoice();
     try {
       if (window.speechSynthesis && this._opVoice) window.speechSynthesis.cancel();
@@ -5055,6 +5089,7 @@ export class Game {
       // Друг ругается в чат по ходу гибели
       while (this._deathChat < DEATH_LINES.length && this.deathT >= DEATH_LINES[this._deathChat][0]) {
         this.pushChat(DEATH_LINES[this._deathChat][1], false, TEXTS.death.operatorName);
+        this._operatorSpeak(DEATH_LINES[this._deathChat][1], 'deathLine', this._deathChat);
         this._deathChat += 1;
       }
       this.world.update(realDt, time);
@@ -5067,8 +5102,9 @@ export class Game {
       const fp = this.friend ? this.friend._deathPhase : '';
       if (fp !== this._prevFriendPhase) {
         if (fp === 'turn') {
-          if (this.deathFriendEaten) this.pushChat(TEXTS.tiktok.climbLines[1], false, TEXTS.tiktok.operatorName);
-          else this.pushChat(TEXTS.tiktok.climbLines[0], false, TEXTS.tiktok.operatorName);
+          const ci = this.deathFriendEaten ? 1 : 0;
+          this.pushChat(TEXTS.tiktok.climbLines[ci], false, TEXTS.tiktok.operatorName);
+          this._operatorSpeak(TEXTS.tiktok.climbLines[ci], 'climbLine', ci);
         }
         this._prevFriendPhase = fp;
       }

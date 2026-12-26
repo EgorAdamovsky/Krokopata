@@ -18,6 +18,19 @@ const SFX_DEFS = {
   snap: [{ file: 'croc-snap.mp3', vol: 0.95, rate: [0.92, 1.06] }],
   hurt: [{ file: 'player-hurt.mp3', vol: 1.0, rate: [0.94, 1.04] }],
   splash: [{ file: 'splash-dive.mp3', vol: 0.85, rate: [0.92, 1.08] }],
+  // Шаги по песку: живые сэмплы (Kenney RPG Audio, CC0), 10 вариантов, чтобы не повторялись
+  step: [
+    { file: 'step-0.mp3', vol: 0.8, rate: [0.92, 1.08] },
+    { file: 'step-1.mp3', vol: 0.8, rate: [0.92, 1.08] },
+    { file: 'step-2.mp3', vol: 0.8, rate: [0.92, 1.08] },
+    { file: 'step-3.mp3', vol: 0.8, rate: [0.92, 1.08] },
+    { file: 'step-4.mp3', vol: 0.8, rate: [0.92, 1.08] },
+    { file: 'step-5.mp3', vol: 0.8, rate: [0.92, 1.08] },
+    { file: 'step-6.mp3', vol: 0.8, rate: [0.92, 1.08] },
+    { file: 'step-7.mp3', vol: 0.8, rate: [0.92, 1.08] },
+    { file: 'step-8.mp3', vol: 0.8, rate: [0.92, 1.08] },
+    { file: 'step-9.mp3', vol: 0.8, rate: [0.92, 1.08] },
+  ],
   win: [{ file: 'win-jingle.mp3', vol: 0.8, rate: [1, 1] }],
   gameover: [{ file: 'gameover.mp3', vol: 0.85, rate: [1, 1] }],
 };
@@ -153,24 +166,35 @@ export class AudioManager {
     const lang = getLang();
     const keys = Object.keys(VOICE);
     const order = keys.filter((k) => voiceMeta(k, lang).voice !== 'operator').concat(keys.filter((k) => voiceMeta(k, lang).voice === 'operator'));
-    let i = 0;
-    const step = () => {
-      if (i >= order.length) {
-        this._voicePreload = null;
-        return;
-      }
-      const meta = voiceMeta(order[i++], lang);
-      const file = `voice/${meta.file}`;
-      if (this.buffers[file]) {
-        step();
-        return;
-      }
-      const p = this._load(file);
-      if (p && p.then) p.then(step, step);
-      else step();
-    };
+    const queue = [];
+    for (const k of order) {
+      const file = `voice/${voiceMeta(k, lang).file}`;
+      if (!this.buffers[file]) queue.push(file);
+    }
+    if (!queue.length) return;
     this._voicePreload = true;
-    step();
+    let active = 0;
+    const next = () => {
+      while (active < 4 && queue.length) {
+        const file = queue.shift();
+        if (this.buffers[file]) continue;
+        active += 1;
+        const p = this._load(file);
+        const done = () => {
+          active -= 1;
+          next();
+        };
+        if (p && p.then) p.then(done, done);
+        else done();
+      }
+      if (active === 0 && !queue.length) this._voicePreload = null;
+    };
+    next();
+  }
+
+  /** Есть ли для реплики записанный файл на текущем языке. */
+  hasVoice(key) {
+    return !!(key && voiceMeta(key, getLang()));
   }
 
   /**
@@ -295,6 +319,13 @@ export class AudioManager {
         const post = ctx.createGain();
         post.gain.value = 1.35;
         src.connect(shelf).connect(shaper).connect(post).connect(gain).connect(this.sfxBus);
+      } else if (opts.lowpass > 0) {
+        // Присед и тихий шаг: срезаем верх, шаг звучит глуше
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = Math.max(120, Math.min(16000, opts.lowpass));
+        lp.Q.value = 0.7;
+        src.connect(lp).connect(gain).connect(this.sfxBus);
       } else {
         src.connect(gain).connect(this.sfxBus);
       }
@@ -496,27 +527,13 @@ export class AudioManager {
     return { ctx, out, vol };
   }
 
-  /** Шаг по песку: шуршащий всплеск и мягкий низ, в приседе глуше и тише. */
+  /** Шаг по песку: сэмпл шага (10 вариантов) с лёгким разбросом темпа, в приседе глуше и тише. */
   synthStep(opts = {}) {
-    const s = this._synthStart(opts);
-    if (!s) return;
-    const { ctx, out, vol } = s;
     const soft = !!opts.soft;
-    const rate = opts.rate ?? 1;
-    this._noiseBurst(ctx, out, {
-      dur: soft ? 0.075 : 0.11,
-      freq: (soft ? 560 : 820) * rate,
-      sweepTo: (soft ? 250 : 360) * rate,
-      q: 0.7,
-      vol: vol * (soft ? 0.32 : 0.5),
-      attack: 0.006,
-    });
-    this._toneSweep(ctx, out, {
-      from: (soft ? 72 : 108) * rate,
-      to: (soft ? 46 : 52) * rate,
-      dur: soft ? 0.07 : 0.1,
-      vol: vol * (soft ? 0.22 : 0.4),
-    });
+    const baseVol = Math.max(0, Math.min(1, opts.vol ?? 0.62));
+    const vol = baseVol * (soft ? 0.72 : 1);
+    const rate = (opts.rate ?? 1) * (0.96 + Math.random() * 0.08) * (soft ? 0.9 : 1);
+    this.play('step', { vol, rate, minGap: 0, lowpass: soft ? 1100 : 0 });
   }
 
   /** Черпание песка лопатой: шорох втыка, глухой подхват и второй шорох на подъёме. */
