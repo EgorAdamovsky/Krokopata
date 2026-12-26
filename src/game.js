@@ -154,6 +154,10 @@ export class Game {
       btnTrailerSkip: document.getElementById('btnTrailerSkip'),
       btnTrailerPlay: document.getElementById('btnTrailerPlay'),
       btnTrailerMenu: document.getElementById('btnTrailerMenu'),
+      btnTrailerNext: document.getElementById('btnTrailerNext'),
+      trailerNextWrap: document.getElementById('trailerNextWrap'),
+      trailerNextLabel: document.getElementById('trailerNextLabel'),
+      trailerProgressBar: document.getElementById('trailerProgressBar'),
       screenCutscene: document.getElementById('screenCutscene'),
       csKicker: document.getElementById('csKicker'),
       csChapter: document.getElementById('csChapter'),
@@ -1340,7 +1344,7 @@ export class Game {
         return;
       }
 
-      // Идёт трейлер: Enter, Пробел и Esc ускоряют показ или выводят в меню
+      // Идёт трейлер: Enter и Пробел листают по одной реплике, Esc выводит в меню
       if (this.mode === 'trailer') {
         if (code === 'Escape') {
           e.preventDefault();
@@ -1352,7 +1356,7 @@ export class Game {
             this.sound.unlock();
             this.startNewGame({ intro: true });
           } else if (this.trailer) {
-            this.trailer.skip();
+            this.trailer.next();
           }
         } else if (code === 'KeyM') {
           this.toggleMute();

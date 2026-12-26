@@ -1178,6 +1178,10 @@ export function createAvatar(scene) {
   let hitCur = 0;
   let throwCur = 0;
   let idleCur = 0;
+  let clutchCur = 0;
+  // Поза левой руки «схватился за живот»: перебивает хват за черенок во время укуса
+  const _bellyS = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.95, 0, 0.68, 'XYZ'));
+  const _bellyE = new THREE.Quaternion().setFromEuler(new THREE.Euler(1.7, 0, 0, 'XYZ'));
 
   const easeOut = (t) => 1 - Math.pow(1 - t, 3);
   const easeInOut = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
@@ -1244,6 +1248,9 @@ export function createAvatar(scene) {
       hitCur = 0;
       throwCur = 0;
       idleCur = 0;
+      clutchCur = 0;
+      // YXZ: сначала поворот по направлению героя, затем кувырок вокруг его поперечной оси
+      root.rotation.order = 'YXZ';
       dmg1.visible = false;
       dmg2.visible = false;
       faceDmg.visible = false;
@@ -1321,15 +1328,37 @@ export function createAvatar(scene) {
       legL.knee.rotation.x = kneeBase + 0.5 * crEff + kneeClimbL + runBendL - tapL;
       legR.knee.rotation.x = kneeBase + 0.5 * crEff + kneeClimbR + runBendR - tapR;
 
-      // Отшатывание от укуса: резкий рывок назад, подгиб коленей и долгая дрожь
+      // Укус: герой сгибается от боли, поджимается в комок и отлетает назад кубарем.
+      // Сначала рывок и сворачивание, затем полный оборот назад по дуге и приземление на корточки.
       let hitK = 0;
       let hitShake = 0;
+      let painK = 0;
+      let flyK = 0;
+      let tuckK = 0;
+      let hitSpin = 0;
+      let hitArc = 0;
+      let landK = 0;
       if (st.hitT >= 0) {
         const h = clamp(st.hitT / 0.5, 0, 1);
-        const decay = Math.pow(1 - h, 1.35);
+        const decay = Math.pow(1 - h, 1.2);
         hitK = decay;
         hitShake = Math.sin(st.hitT * 62) * decay;
+        // Первые доли секунды: резко складывается пополам от боли
+        painK = Math.sin(Math.PI * clamp(h / 0.62, 0, 1));
+        // Полёт кубарем: полный оборот назад, дуга вверх и мягкое приземление
+        flyK = clamp((h - 0.06) / 0.74, 0, 1);
+        tuckK = Math.sin(Math.PI * flyK);
+        hitSpin = Math.PI * 2 * easeInOut(flyK);
+        hitArc = 0.72 * Math.sin(Math.PI * flyK);
+        landK = h > 0.8 ? Math.sin(Math.PI * clamp((h - 0.8) / 0.2, 0, 1)) : 0;
       }
+      // Колени в полёте подтягиваются к груди, на приземлении пружинят
+      const tuckHip = 1.15 * tuckK + 0.28 * painK;
+      const tuckKnee = -1.55 * tuckK - 0.5 * painK - 0.85 * landK;
+      legL.hip.rotation.x += tuckHip;
+      legR.hip.rotation.x += tuckHip * 0.86;
+      legL.knee.rotation.x += tuckKnee;
+      legR.knee.rotation.x += tuckKnee * 0.9;
 
       // Корпус наклоняется вперёд на бегу, в приседе и на перелазе.
       // На замахе герой откидывается чуть назад, на ударе плашмя подаётся вперёд всем телом.
@@ -1392,8 +1421,11 @@ export function createAvatar(scene) {
         swingLean +
         climbLean +
         throwLean +
-        0.24 * dodgeK +
-        0.52 * hitK +
+        0.24 * dodgeK -
+        0.95 * painK -
+        0.7 * tuckK +
+        0.32 * hitK -
+        0.3 * landK +
         0.035 * Math.sin(time * 1.05) * idle;
       upper.rotation.y =
         swingTwist + throwTwist + 0.42 * rollTwist + climbSwing - dodgeDir * 0.34 * dodgeK +
@@ -1406,7 +1438,7 @@ export function createAvatar(scene) {
         hitShake * 0.3;
       head.rotation.x =
         0.06 * crEff - 0.04 * moveK - 0.38 * grabK - 0.3 * pullK + 0.18 * rollK -
-        0.36 * hitK + 0.04 * Math.sin(time * 1.3) * idle;
+        0.36 * hitK - 0.45 * painK - 0.3 * tuckK + 0.04 * Math.sin(time * 1.3) * idle;
       // В покое герой оглядывается: медленный обзор по сторонам плюс быстрый любопытный доворот
       head.rotation.y =
         Math.sin(time * 0.9) * 0.12 +
@@ -1536,6 +1568,16 @@ export function createAvatar(scene) {
         armL.elbow.quaternion.slerpQuaternions(_avIkE, _avProcE, ck);
       }
 
+      // Укус: левая рука бросает черенок и хватается за живот, пока герой сворачивается от боли
+      const clutchT = !climbing ? clamp(painK * 0.95 + tuckK * 0.75 + landK * 0.35, 0, 1) : 0;
+      clutchCur += (clutchT - clutchCur) * (1 - Math.exp(-stepDt * 20));
+      if (clutchCur > 0.002) {
+        armL.shoulder.quaternion.slerp(_bellyS, clutchCur);
+        armL.elbow.quaternion.slerp(_bellyE, clutchCur * 0.92);
+      } else {
+        clutchCur = 0;
+      }
+
       loadSand.visible = !!st.sandLoaded && !st.poopLoaded;
       loadPoop.visible = !!st.poopLoaded;
 
@@ -1555,29 +1597,45 @@ export function createAvatar(scene) {
       }
       tiltZ += (wantTilt - tiltZ) * (1 - Math.exp(-stepDt * 20));
 
-      // Смерть: заваливается набок
+      // Смерть: смертельный укус отбрасывает героя назад кубарем, он делает полтора оборота
+      // и остаётся лежать на спине
       if (st.dead) {
         deathSide = st.deathSide || 1;
-        const k = easeInOut(clamp((st.deathT || 0) / 0.85, 0, 1));
-        root.position.set(st.x, -0.25 * k, st.z);
-        root.rotation.set(0, st.yaw, deathSide * 1.42 * k);
+        const dt0 = st.deathT || 0;
+        const k = clamp(dt0 / 0.95, 0, 1);
+        const flyT = clamp(dt0 / 0.8, 0, 1);
+        const fly = easeOut(flyT);
+        // 2.5 оборота: полный кувырок назад и приземление плашмя на спину (угол 2.5π = лежит горизонтально)
+        const spin = Math.PI * 2.5 * easeOut(flyT);
+        const arc = 0.78 * Math.sin(Math.PI * flyT);
+        const bx = Math.sin(st.yaw);
+        const bz = Math.cos(st.yaw);
+        const D = 1.9;
+        root.position.set(st.x - bx * D * (1 - fly), 0.1 * easeInOut(k) + arc, st.z - bz * D * (1 - fly));
+        root.rotation.set(spin, st.yaw, deathSide * 0.14 * Math.sin(k * Math.PI));
       } else {
         const bob = Math.abs(Math.sin(phase)) * 0.045 * moveK;
         const lift = st.lift || 0;
-        // Отшатывание от укуса: героя ощутимо отбрасывает назад, он приседает, вздрагивает и шатается
-        const recoil = 0.42 * hitK;
-        let px = st.x + Math.sin(st.yaw) * recoil;
-        let pz = st.z + Math.cos(st.yaw) * recoil;
+        const bx = Math.sin(st.yaw);
+        const bz = Math.cos(st.yaw);
         // Живое ожидание: перенос веса с ноги на ногу и маленькие шаги на месте
         const sideStep = Math.sin(time * 0.72 + 0.3) * 0.055 * idle + Math.sin(time * 1.9) * 0.018 * fidget;
         const fwdStep = Math.cos(time * 0.58) * 0.04 * idle;
-        px += Math.cos(st.yaw) * sideStep - Math.sin(st.yaw) * fwdStep;
-        pz += -Math.sin(st.yaw) * sideStep - Math.cos(st.yaw) * fwdStep;
+        let px = st.x + Math.cos(st.yaw) * sideStep - bx * fwdStep;
+        let pz = st.z - bx * sideStep - bz * fwdStep;
         const hop = Math.abs(hitShake) * 0.09 + Math.max(0, Math.sin(time * 2.3)) * 0.025 * fidget;
-        const crouchHit = 0.34 * crEff + 0.26 * hitK + 0.05 * Math.max(0, Math.sin(time * 1.15 + 0.4)) * idle;
-        root.position.set(px, -crouchHit + bob + lift + hop, pz);
+        const crouchHit = 0.34 * crEff + 0.26 * hitK * (1 - 0.55 * flyK) + 0.3 * landK + 0.05 * Math.max(0, Math.sin(time * 1.15 + 0.4)) * idle;
+        let py = -crouchHit + bob + lift + hop;
+        // Отлёт от укуса: модель стартует с прежнего места и по дуге прилетает в новую точку игрока
+        if (st.hitT >= 0) {
+          const back = 1.55 * (1 - easeOut(flyK));
+          px -= bx * back;
+          pz -= bz * back;
+          py += hitArc;
+        }
+        root.position.set(px, py, pz);
         root.rotation.set(
-          -0.26 * rollTwist + 0.1 * hitK,
+          hitSpin - 0.26 * rollTwist,
           st.yaw + 0.34 * rollTwist + 0.12 * Math.sin(cu * Math.PI * 2) * pullK + 0.18 * hitShake + dodgeDir * 0.38 * dodgeK,
           tiltZ + 0.2 * rollTwist + 0.12 * ck + 0.07 * Math.sin(time * 0.72 + 0.3) * idle + 0.2 * hitShake
         );

@@ -4789,7 +4789,96 @@ a.title-kicker:hover {
   background: rgba(255, 255, 255, 0.16);
 }
 
-.trailer.is-ended .trailer__top {
+/* Кнопка следующей реплики с полоской прогресса шагов */
+.trailer__next-wrap {
+  position: absolute;
+  right: clamp(14px, 3vw, 34px);
+  bottom: clamp(26px, 8vh, 64px);
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 9px;
+}
+
+.trailer__progress {
+  width: clamp(96px, 11vw, 150px);
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+}
+
+.trailer__progress i {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #25f4ee 0%, #fff 50%, #fe2c55 100%);
+  transition: width 0.25s ease;
+}
+
+.trailer__next {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 16px;
+  border: 0;
+  border-radius: 12px;
+  background: #ffe600;
+  color: #140d1c;
+  font-family: var(--body);
+  font-size: clamp(12px, 1.1vw, 14px);
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  box-shadow: 0 4px 0 #fe2c55, 0 10px 24px rgba(0, 0, 0, 0.35);
+  transform: skewX(-4deg);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.trailer__next:hover {
+  background: #fff04d;
+}
+
+.trailer__next:active {
+  transform: skewX(-4deg) translateY(2px);
+  box-shadow: 0 2px 0 #fe2c55;
+}
+
+.trailer__next-key {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(20, 13, 28, 0.14);
+  font-size: 0.78em;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.trailer__next-arrow {
+  font-size: 0.9em;
+}
+
+/* Реплика доиграла: кнопка мягко пульсирует, приглашая нажать */
+.trailer.is-ready .trailer__next {
+  animation: trailer-next-pulse 1.05s ease-in-out infinite;
+}
+
+@keyframes trailer-next-pulse {
+  0%,
+  100% {
+    box-shadow: 0 4px 0 #fe2c55, 0 0 0 0 rgba(255, 230, 0, 0.55);
+  }
+  50% {
+    box-shadow: 0 4px 0 #fe2c55, 0 0 0 9px rgba(255, 230, 0, 0);
+  }
+}
+
+.trailer.is-ended .trailer__top,
+.trailer.is-ended .trailer__next-wrap {
   display: none;
 }
 
@@ -4894,7 +4983,7 @@ a.title-kicker:hover {
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
-  max-width: min(740px, calc(100% - 28px));
+  max-width: min(740px, calc(100% - 200px));
   pointer-events: none;
   animation: trailer-lower-in 0.28s cubic-bezier(0.2, 0.9, 0.25, 1.15) both;
 }
@@ -5054,8 +5143,23 @@ a.title-kicker:hover {
     left: 12px;
     right: 12px;
     bottom: clamp(22px, 5vh, 44px);
-    max-width: calc(100% - 24px);
+    max-width: calc(100% - 150px);
     gap: 6px;
+  }
+
+  .trailer__next-wrap {
+    right: 12px;
+    bottom: clamp(22px, 5vh, 44px);
+    gap: 6px;
+  }
+
+  .trailer__next {
+    padding: 9px 12px;
+    gap: 6px;
+  }
+
+  .trailer__next-key {
+    display: none;
   }
 
   .trailer-lower__line {
@@ -5101,12 +5205,33 @@ a.title-kicker:hover {
   .trailer-lower {
     bottom: 14px;
     gap: 5px;
-    max-width: min(620px, calc(100% - 24px));
+    max-width: min(620px, calc(100% - 140px));
   }
 
   .trailer-lower__line {
     padding: 6px 11px;
     font-size: clamp(14px, 2.8vw, 18px);
+  }
+
+  .trailer__next-wrap {
+    right: 12px;
+    bottom: 14px;
+    gap: 5px;
+  }
+
+  .trailer__next {
+    padding: 8px 11px;
+    font-size: 11px;
+    gap: 5px;
+  }
+
+  .trailer__next-key {
+    display: none;
+  }
+
+  .trailer__progress {
+    width: 84px;
+    height: 4px;
   }
 
   .trailer-end {

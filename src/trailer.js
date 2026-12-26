@@ -89,6 +89,10 @@ export class Trailer {
     this.skipBtn = d.btnTrailerSkip;
     this.playBtn = d.btnTrailerPlay;
     this.menuBtn = d.btnTrailerMenu;
+    this.nextBtn = d.btnTrailerNext;
+    this.nextWrap = d.trailerNextWrap;
+    this.nextLabel = d.trailerNextLabel;
+    this.progressBar = d.trailerProgressBar;
 
     this.shovel = null;
     this.crocA = null;
@@ -102,12 +106,38 @@ export class Trailer {
     this._cueKey = '';
     this._voice = null;
     this._cued = new Set();
+    // Пошаговый показ: одна реплика диктора на шаг, следующая только по кнопке
+    this.steps = [];
+    this.step = -1;
+    this.stepScene = '';
+    this.stepFrom = 0;
+    this.stepTo = 0;
+    this.stepT = 0;
+    this.waiting = false;
+    this._stepFx = 0;
+    this._nextLabelKey = '';
+    // Монтажные акценты склейки: наезд камеры, наклон кадра и врезки крупным планом
+    this._zoomKick = 0;
+    this._tilt = 0;
+    this._insertActive = '';
+    this.sandHitT = -1;
+    this.poolSplashT = -1;
     this._resetScene();
     this._bind();
   }
 
   _bind() {
     if (!this.root) return;
+    // Клик или тап в любом месте кадра (кроме кнопок) тоже листает к следующей реплике
+    this.root.addEventListener('click', (e) => {
+      if (this.ended) return;
+      if (e.target && e.target.closest && e.target.closest('.trailer__skip, .trailer__next, .trailer-end')) return;
+      this.next();
+    });
+    this.nextBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.next();
+    });
     this.skipBtn?.addEventListener('click', () => this.skip());
     this.playBtn?.addEventListener('click', () => {
       if (!this.active) return;
@@ -231,6 +261,18 @@ export class Trailer {
     // Кадр 0: общий план вольера
     this._poseCard();
     this._drift = 0;
+    this.sandHitT = -1;
+    this.poolSplashT = -1;
+    this._insertActive = '';
+    this._zoomKick = 0;
+    this._tilt = 0;
+    this._nextLabelKey = '';
+    // Пошаговый показ: первый шаг запускается сам, остальные только по кнопке
+    this._buildSteps();
+    this.step = -1;
+    this.waiting = false;
+    if (this.steps.length) this._beginStep(0);
+    else this._finish();
   }
 
   stop() {
@@ -241,9 +283,11 @@ export class Trailer {
     this._shutUp();
     this.root?.classList.add('hidden');
     this.root?.classList.remove('is-ended');
+    this.root?.classList.remove('is-ready');
     this.card?.classList.add('hidden');
     this.lower?.classList.add('hidden');
     this.endCard?.classList.add('hidden');
+    this.nextWrap?.classList.add('hidden');
     if (g.app) g.app.classList.remove('is-trailer');
     if (g.avatar) g.avatar.group.visible = false;
     if (g.camera) {
@@ -341,9 +385,11 @@ export class Trailer {
     if (this.ended) return;
     this.ended = true;
     this.root?.classList.add('is-ended');
+    this.root?.classList.remove('is-ready');
     this.lower?.classList.add('hidden');
     this.card?.classList.add('hidden');
     this.skipBtn?.classList.add('hidden');
+    this.nextWrap?.classList.add('hidden');
     this.endCard?.classList.remove('hidden');
     this.game.sound.play('win', { vol: 0.55 });
     if (silent) this._shutUp();
@@ -430,30 +476,205 @@ export class Trailer {
   //  ОБНОВЛЕНИЕ
   // ============================================================
 
+  _buildSteps() {
+    const sceneOf = (from) => {
+      if (from < T.walk - 0.02) return 'card';
+      if (from < T.sand - 0.02) return 'walk';
+      if (from < T.dodge - 0.02) return 'sand';
+      if (from < T.pool - 0.02) return 'dodge';
+      return 'pool';
+    };
+    this.steps = CUES.map((cue, idx) => ({ cue, idx, scene: sceneOf(cue.from) }));
+  }
+
+  _setNextUi() {
+    const total = this.steps.length || 1;
+    const cur = Math.max(0, this.step);
+    this.nextWrap?.classList.toggle('hidden', !this.active || this.ended);
+    if (this.progressBar) this.progressBar.style.width = `${Math.round(((cur + 1) / total) * 100)}%`;
+    const last = cur >= total - 1;
+    const key = last ? 'end' : 'next';
+    if (this.nextLabel && this._nextLabelKey !== key) {
+      this._nextLabelKey = key;
+      this.nextLabel.textContent = last
+        ? TEXTS.trailer.nextEnd || 'Финал'
+        : TEXTS.trailer.next || 'Дальше';
+    }
+    this.root?.classList.toggle('is-ready', !!this.waiting && !this.ended);
+  }
+
+  /** Запуск одного шага-реплики: сцена прыгает на cue.from и играет окно from..to. */
+  _beginStep(i) {
+    const step = this.steps[i];
+    if (!step) return;
+    const g = this.game;
+    const cue = step.cue;
+    this.step = i;
+    this.stepScene = step.scene;
+    this.stepFrom = typeof cue.from === 'number' ? cue.from : 0;
+    this.stepTo = typeof cue.to === 'number' ? Math.max(this.stepFrom + 0.3, cue.to) : this.stepFrom + 2;
+    this.stepT = 0;
+    this.waiting = false;
+    this.t = this.stepFrom;
+    this._stepFx = 0;
+    this._cueKey = `${cue.from}|${cue.line}`;
+    if (this._scene !== step.scene) {
+      this._enterScene(step.scene);
+      this._scene = step.scene;
+    }
+    // Новая реплика звучит только после нажатия: прошлая озвучка обрывается
+    this._shutUp();
+    this._setLower(cue.tag || '', cue.line || '');
+    this._speak(cue.line || '', `trailer-${step.idx}`);
+    // Каждая реплика это отдельная монтажная склейка: наезд, наклон кадра, кик и вспышка
+    this._zoomKick = 1;
+    this._tilt = (i % 2 === 0 ? 1 : -1) * 0.055;
+    if (i > 0) {
+      this._kick(0.46);
+      this.flash = Math.max(this.flash || 0, 0.32);
+      g.sound.uiClick({ big: true, vol: 0.24 });
+    } else {
+      this._kick(0.16);
+    }
+    this._setNextUi();
+  }
+
+  /** Следующая реплика по кнопке (или клику). На последней открывает финальную карточку. */
+  next() {
+    if (!this.active || this.ended) return;
+    if (!this.steps || !this.steps.length) {
+      this._finish();
+      return;
+    }
+    if (this.step + 1 >= this.steps.length) {
+      this._finish();
+      return;
+    }
+    this._beginStep(this.step + 1);
+  }
+
+  _finish() {
+    if (this.ended) return;
+    this.t = T.end;
+    this._endT = 0;
+    this._stepFx = 0;
+    this._setCard(null);
+    this._setLower('', '');
+    this._showEnd();
+    this._setFade(1);
+  }
+
+  /** Угол обзора: шире на вертикальном телефоне плюс зум-панч от вспышки и наезда склейки. */
+  _applyFov(dt) {
+    const cam = this.game.camera;
+    if (this._zoomKick > 0) {
+      this._zoomKick = Math.max(0, this._zoomKick - dt * 2.6);
+      if (this._zoomKick < 0.002) this._zoomKick = 0;
+    }
+    const fov = 50 + 12 * this.wide + (this.flash || 0) * 9 - this._zoomKick * 7;
+    if (Math.abs(cam.fov - fov) > 0.01) {
+      cam.fov = fov;
+      cam.updateProjectionMatrix();
+    }
+  }
+
+  /**
+   * Кинематографические врезки крупным планом: зубы, песок в пасти, хлопок по морде, всплеск.
+   * Вызывается после сценовой камеры и перекрывает её на своём окне.
+   */
+  _applyInserts(t, dt) {
+    let key = '';
+    let at = -1;
+    if (this.stepScene === 'walk' && t >= 4.2 && t < 5.9 && this.crocA) {
+      key = 'teeth';
+      at = smooth(t, 4.2, 4.45);
+    } else if (this.stepScene === 'sand' && this.sandHitT >= 0 && t >= this.sandHitT && t < this.sandHitT + 0.8 && this.crocA) {
+      key = 'sand';
+      at = smooth(t, this.sandHitT, this.sandHitT + 0.18);
+    } else if (this.stepScene === 'dodge' && t >= T.dodge + DUB.swingAt + HIT_T && t < T.dodge + DUB.swingAt + HIT_T + 0.85 && this.crocB) {
+      key = 'bonk';
+      at = smooth(t, T.dodge + DUB.swingAt + HIT_T, T.dodge + DUB.swingAt + HIT_T + 0.16);
+    } else if (this.stepScene === 'pool' && this.poolSplashT >= 0 && t >= this.poolSplashT && t < this.poolSplashT + 0.9 && this.crocC) {
+      key = 'splash';
+      at = smooth(t, this.poolSplashT, this.poolSplashT + 0.16);
+    }
+    if (!key) {
+      this._insertActive = '';
+      return;
+    }
+    const cam = this.game.camera;
+    if (this._insertActive !== key) {
+      // Врезка входит отдельным ударом: щелчок, кик и короткая вспышка
+      this._insertActive = key;
+      this._kick(0.5);
+      this.flash = Math.max(this.flash || 0, 0.2);
+      this.game.sound.uiClick({ big: true, vol: 0.16 });
+    }
+    const w = this.wide;
+    if (key === 'teeth') {
+      // Раскрытая пасть крокодила A: тесный план со стороны героя
+      const m = this.crocA.getMouthWorld(_v);
+      const k = clamp((t - 4.2) / 1.7, 0, 1);
+      _camFrom.set(m.x + 1.35 + 0.5 * w, m.y + 0.55, m.z + 1.9 + 0.5 * w);
+      _camTo.set(m.x + 0.85 + 0.3 * w, m.y + 0.32, m.z + 1.45 + 0.4 * w);
+      cam.position.lerpVectors(_camFrom, _camTo, ease(k));
+      _look.set(m.x, m.y, m.z);
+    } else if (key === 'sand') {
+      // Песок в пасти: крупный план морды, осыпанной песком
+      const c = this.crocA;
+      const m = c.getMouthWorld(_v);
+      const k = clamp((t - this.sandHitT) / 0.8, 0, 1);
+      _camFrom.set(m.x + 1.15 + 0.4 * w, m.y + 0.5, m.z + 1.55 + 0.4 * w);
+      _camTo.set(m.x + 2.3 + 0.7 * w, m.y + 0.95, m.z + 2.6 + 0.8 * w);
+      cam.position.lerpVectors(_camFrom, _camTo, easeOut(k));
+      _look.set(m.x, m.y - 0.05, m.z);
+    } else if (key === 'bonk') {
+      // Хлопок лопатой: врезка на оглушённую морду крокодила B
+      const c = this.crocB;
+      const core = c.getCoreWorld(_v);
+      const ax = DUB_CROC.x - DUB_HERO.x;
+      const az = DUB_CROC.z - DUB_HERO.z;
+      const al = Math.hypot(ax, az) || 1;
+      const fx = ax / al;
+      const fz = az / al;
+      const rx = -fz;
+      const rz = fx;
+      const k = clamp((t - (T.dodge + DUB.swingAt + HIT_T)) / 0.85, 0, 1);
+      const dist = lerp(2.1, 2.9, easeOut(k)) + 0.5 * w;
+      _camFrom.set(core.x + rx * dist - fx * 0.9, 1.28 + 0.15 * w, core.z + rz * dist - fz * 0.9);
+      cam.position.copy(_camFrom);
+      _look.set(core.x, core.y + 0.05, core.z);
+    } else if (key === 'splash') {
+      // Всплеск в бассейне: низкая точка у самой воды
+      const c = this.crocC;
+      const k = clamp((t - this.poolSplashT) / 0.9, 0, 1);
+      _camFrom.set(c.x + 2.0 + 0.8 * w, 0.62, c.z + 2.6 + 0.8 * w);
+      _camTo.set(c.x + 1.3 + 0.5 * w, 1.05 + 0.2 * w, c.z + 2.0 + 0.6 * w);
+      cam.position.lerpVectors(_camFrom, _camTo, easeOut(k));
+      _look.set(c.x, 0.3, c.z);
+    }
+    cam.lookAt(_look);
+    if (at > 0) cam.rotation.z += 0.045 * (key === 'bonk' ? -1 : 1);
+  }
+
   update(dt, time) {
     if (!this.active) return;
     const g = this.game;
     this.time = time;
 
-    // Диктор: следующая реплика из очереди стартует, когда отзвучала пауза после прошлой.
-    // Проверяем и на финальной карточке: последняя реплика сцены может ещё звучать в момент её показа,
-    // и без этого финальная фраза так и осталась бы в очереди
+    // Диктор: реплика из очереди стартует, когда отзвучала пауза после прошлой.
+    // Проверяем и на финальной карточке: последняя реплика может ещё звучать в момент её показа
     if (!this._vBusy && this._vQueue && this._vQueue.length && (this.time || 0) >= (this._vNext || 0)) this._drainVoice();
 
     // Вертикальный телефон: расширяем угол обзора, чтобы в кадр помещалось больше вольера
     const aspect = g.camera.aspect || 1.6;
     this.wide = clamp((0.85 - aspect) / 0.4, 0, 1);
-    // Вспышка импакта поддаёт короткий зум-панч, как в динамичном монтаже
-    const fov = 50 + 12 * this.wide + (this.flash || 0) * 9;
-    if (Math.abs(g.camera.fov - fov) > 0.01) {
-      g.camera.fov = fov;
-      g.camera.updateProjectionMatrix();
-    }
 
     if (this.ended) {
       // Финальная карточка: сцена под ней медленно живёт, камера чуть плывёт
       this._drift += dt;
       this._endT += dt;
+      this._applyFov(dt);
       this._updateWorld(dt, time);
       this._updateCrocs(dt, null, false);
       this._updateAvatar(dt, time);
@@ -467,34 +688,41 @@ export class Trailer {
       return;
     }
 
-    this.t += dt;
-    const t = this.t;
-
-    // Смена сцен и затемнения между ними
-    let scene = 'card';
-    if (t >= T.walk) scene = 'walk';
-    if (t >= T.sand) scene = 'sand';
-    if (t >= T.dodge) scene = 'dodge';
-    if (t >= T.pool) scene = 'pool';
-    if (this._scene !== scene) {
-      this._enterScene(scene);
-      this._scene = scene;
+    if (!this.steps || !this.steps.length) {
+      this._finish();
+      return;
     }
+    if (this.step < 0) this._beginStep(0);
+    const step = this.steps[this.step];
+    if (!step) {
+      this._finish();
+      return;
+    }
+    const scene = step.scene;
 
-    // Затемнение между сценами: первый член гасит чёрный занавес после входа в сцену,
-    // второй плавно закрывает её перед следующей
-    let fade = 0;
-    if (scene === 'card') fade = t < CARD_FADE ? 1 - smooth(t, 0, CARD_FADE) : 0;
-    if (scene === 'walk') fade = Math.max(1 - smooth(t, T.walk, T.walk + CARD_FADE), smooth(t, T.sand - CARD_FADE, T.sand));
-    if (scene === 'sand') fade = Math.max(1 - smooth(t, T.sand, T.sand + CARD_FADE), smooth(t, T.dodge - CARD_FADE, T.dodge));
-    if (scene === 'dodge') fade = Math.max(1 - smooth(t, T.dodge, T.dodge + CARD_FADE), smooth(t, T.pool - CARD_FADE, T.pool));
-    if (scene === 'pool') fade = Math.max(1 - smooth(t, T.pool, T.pool + CARD_FADE), smooth(t, T.end - CARD_FADE, T.end));
+    // Внутри шага сцена идёт от from до to, затем замирает в живой паузе и ждёт кнопку.
+    // Следующая реплика и следующая склейка не начнутся, пока зритель не нажмёт «Дальше»
+    this._stepFx += dt;
+    if (!this.waiting) {
+      this.stepT += dt;
+      this.t = Math.min(this.stepTo, this.stepFrom + this.stepT);
+      if (this.t >= this.stepTo - 0.001) {
+        this.t = Math.max(this.stepFrom, this.stepTo - 0.001);
+        this.waiting = true;
+        this.root?.classList.add('is-ready');
+      }
+    }
+    const t = this.t;
+    this._applyFov(dt);
+
+    // Короткое затемнение в начале каждого шага, дальше кадр открыт
+    const fade = this._stepFx < CARD_FADE ? 1 - smooth(this._stepFx, 0, CARD_FADE) : 0;
 
     // Карточка-заставка
-    if (t < T.walk) {
+    if (scene === 'card') {
       const inK = smooth(t, T.cardIn, T.cardIn + 0.35);
       const outK = 1 - smooth(t, T.cardOut, T.cardOut + 0.35);
-      this.card.style.opacity = String(Math.min(inK, outK));
+      this.card.style.opacity = String(Math.min(inK, Math.max(outK, this.waiting ? 1 : 0)));
       this._setCard('intro');
       if (inK > 0 && !this._cued.has('fanfare')) {
         this._cued.add('fanfare');
@@ -505,28 +733,22 @@ export class Trailer {
       this._setCard(null);
     }
 
-    // Реплики диктора: субтитр по сценарию и озвучка при смене реплики
-    const cue = CUES.find((c) => t >= c.from && t < c.to) || null;
-    if (cue) {
-      this._setLower(cue.tag, cue.line);
-      const key = `${cue.from}|${cue.line}`;
-      if (this._cueKey !== key) {
-        this._cueKey = key;
-        const idx = CUES.indexOf(cue);
-        this._speak(cue.line, idx >= 0 ? `trailer-${idx}` : '');
-        // Смена реплики подталкивает кадр: лёгкий кик камеры и короткая вспышка
-        this._kick(0.16);
-        this.flash = Math.max(this.flash || 0, 0.16);
-      }
-    } else {
-      this._setLower('', '');
-      this._cueKey = '';
-    }
     // Сценарий по сценам
     if (scene === 'card' || scene === 'walk') this._updateCardAndWalk(dt, t);
     else if (scene === 'sand') this._updateSand(dt, t);
     else if (scene === 'dodge') this._updateDodge(dt, t);
     else if (scene === 'pool') this._updatePool(dt, t);
+
+    // Врезки крупным планом поверх сценовой камеры
+    this._applyInserts(t, dt);
+
+    // Зум-панч и наклон склейки: камера чуть наезжает вперёд в момент смены реплики
+    const zk = this._zoomKick || 0;
+    if (zk > 0.002) {
+      _v.set(0, 0, -1).applyQuaternion(g.camera.quaternion);
+      g.camera.position.addScaledVector(_v, 0.42 * zk);
+      g.camera.rotation.z += this._tilt * zk;
+    }
 
     // Тряска камеры после хлопка и всплеска
     if (this.shake > 0.001) {
@@ -541,12 +763,6 @@ export class Trailer {
     this._setFade(fade);
     this._setFlashFade(dt);
     g.fx.update(dt);
-
-    if (t >= T.end) {
-      this.t = T.end;
-      this._endT = 0;
-      this._showEnd();
-    }
   }
 
   _enterScene(scene) {
@@ -804,6 +1020,7 @@ export class Trailer {
     }
     if (local >= hitAt && !this.sandCrocHit) {
       this.sandCrocHit = true;
+      this.sandHitT = t;
       const mouth = c.getMouthWorld(_v);
       g.fx.sandBurst(mouth, { count: 26, power: 3.2 });
       g.fx.ring(mouth, 0xffe066, 1.5, 0.32);
@@ -994,6 +1211,7 @@ export class Trailer {
 
     if (c && c.state === 'swim' && !this.poolSplash) {
       this.poolSplash = true;
+      this.poolSplashT = t;
       const pos = new THREE.Vector3(c.x, 0.06, c.z);
       g.fx.splash(pos, 70);
       g.fx.ring(new THREE.Vector3(c.x, 0.35, c.z), 0xbffcf4, 2.6, 0.5);
