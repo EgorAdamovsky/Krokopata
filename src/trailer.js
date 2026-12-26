@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ARENA, SHOVEL, SAND, clamp, lerp } from './config.js';
 import { TEXTS } from './texts.js';
+import { speechLang } from './i18n.js';
 import { VOICE } from './voice.js';
 
 // Трейлер-инструктаж на движке: динамичный ролик с диктором и субтитрами.
@@ -1405,16 +1406,21 @@ export class Trailer {
       }
       synth.cancel();
       const u = new Utter(item.text);
-      u.lang = 'ru-RU';
+      const speech = speechLang();
+      u.lang = speech;
       u.rate = 1.08;
       u.pitch = 0.82;
       u.volume = 1;
       u.onend = done;
       u.onerror = done;
       const voices = synth.getVoices ? synth.getVoices() : [];
+      const pre = speech.slice(0, 2);
+      const own = new RegExp('^' + pre, 'i');
+      // Голос выбранного языка; для белорусского запасной вариант русский
       const ru =
-        voices.find((v) => /^ru/i.test(v.lang) && /google|yandex|milena|alena|dmitr|pavel/i.test(v.name)) ||
-        voices.find((v) => /^ru/i.test(v.lang));
+        voices.find((v) => own.test(v.lang) && /google|yandex|milena|alena|dmitr|pavel/i.test(v.name)) ||
+        voices.find((v) => own.test(v.lang)) ||
+        (pre === 'be' ? voices.find((v) => /^ru/i.test(v.lang)) : null);
       if (ru) u.voice = ru;
       this._voice = u;
       synth.speak(u);

@@ -5,9 +5,14 @@
   "description": "КРОКОПАТА: мультяшный 3D-симулятор уборки вольера с крокодилами. Лопата, песок и очень плохие решения.",
   "type": "module",
   "scripts": {
+    "predev": "node scripts/i18n-sync.mjs --quiet",
     "dev": "vite --host 127.0.0.1",
+    "prebuild": "node scripts/i18n-sync.mjs --quiet",
     "build": "vite build",
-    "preview": "vite preview --host 127.0.0.1"
+    "preview": "vite preview --host 127.0.0.1",
+    "i18n": "node scripts/i18n-sync.mjs",
+    "i18n:accept": "node scripts/i18n-sync.mjs --accept",
+    "i18n:check": "node scripts/i18n-sync.mjs --check"
   },
   "dependencies": {
     "@fontsource/rubik": "^5.2.5",

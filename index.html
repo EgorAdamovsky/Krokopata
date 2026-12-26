@@ -136,7 +136,15 @@
             <div class="controls-grid controls-grid--touch" data-aria-label="controls.ariaTouch" aria-label="Управление на телефоне"></div>
           </div>
 
-          <div id="titleBest" class="title-best"><span data-text="title.bestLabel"></span> <strong id="titleBestValue">0</strong></div>
+          <div class="title-meta-row">
+            <div id="titleBest" class="title-best"><span data-text="title.bestLabel"></span> <strong id="titleBestValue">0</strong></div>
+            <!-- Переключатель языка: выбор запоминается и перезагружает страницу -->
+            <div id="langSwitch" class="lang-switch" role="radiogroup" aria-label="Язык / Language / Мова">
+              <button type="button" class="lang-btn" data-lang="ru" role="radio" aria-checked="true">Рус</button>
+              <button type="button" class="lang-btn" data-lang="en" role="radio" aria-checked="false">Eng</button>
+              <button type="button" class="lang-btn" data-lang="be" role="radio" aria-checked="false">Бел</button>
+            </div>
+          </div>
         </div>
 
         <div class="title-foot">

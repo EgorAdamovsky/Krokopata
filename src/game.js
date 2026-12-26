@@ -4,6 +4,7 @@ import { PoopPile } from './poop.js';
 import { DEATH } from './friend.js';
 import { Trailer } from './trailer.js';
 import { TEXTS, SHOVEL_ICO } from './texts.js';
+import { speechLang } from './i18n.js';
 import {
   ARENA,
   SHIFT_NAMES,
@@ -1918,9 +1919,9 @@ export class Game {
       lead = res.leads.sand;
     }
     if (this.stats.hitsTaken === 1) lead += ` ${res.leads.oneBite}`;
-    if (this.stats.poops > 0) lead += ` Говно-бонков: ${this.stats.poops}.`;
-    if (this.gameMode === 'eggs') lead += ` Яиц собрано: ${this.stats.eggs || 0}.`;
-    if (this.gameMode === 'selfie') lead += ` Селфи сделано: ${this.stats.selfies || 0}.`;
+    if (this.stats.poops > 0) lead += ` ${res.poopsSuffix(this.stats.poops)}`;
+    if (this.gameMode === 'eggs') lead += ` ${res.eggsSuffix(this.stats.eggs || 0)}`;
+    if (this.gameMode === 'selfie') lead += ` ${res.selfiesSuffix(this.stats.selfies || 0)}`;
     if (this.streak >= 2) lead += ` ${TEXTS.modes.streakLead(this.streak)}`;
     d.resLead.textContent = lead;
 
@@ -2129,7 +2130,7 @@ export class Game {
 
     const d = this.dom;
     let goLead = TEXTS.death.gameoverLead(this.shift, SHIFT_NAMES[(this.shift - 1) % SHIFT_NAMES.length], this.run.poops);
-    if (this.deathStreak > 0) goLead += ` Серия побед: ${this.deathStreak}.`;
+    if (this.deathStreak > 0) goLead += ` ${TEXTS.death.result.streakSuffix(this.deathStreak)}`;
     d.goSub.textContent = goLead;
     d.goShift.textContent = String(this.shift);
     d.goScore.textContent = formatScore(this.score);
@@ -3062,7 +3063,7 @@ export class Game {
     this.stats.poops += 1;
     this.punchScore();
     this.pushChat(TEXTS.popups.scoopToast);
-    this.popup(pos, pick(SCOOP_WORDS), 'poop', TEXTS.popups.scoopSub(pts, this.mobile ? 'ЛОПАТУ' : 'ЛКМ'));
+    this.popup(pos, pick(SCOOP_WORDS), 'poop', TEXTS.popups.scoopSub(pts, this.mobile ? TEXTS.popups.scoopKeyMobile : TEXTS.popups.scoopKeyDesktop));
     this.viewmodel.onHit(false);
     this.trauma = Math.min(1, this.trauma + 0.12);
     if (this.night) this.emitNoise(p.x, p.z, POOP.throwNoise);
@@ -4528,7 +4529,8 @@ export class Game {
       if (!synth || !Utter) return;
       synth.cancel();
       const u = new Utter(text);
-      u.lang = 'ru-RU';
+      const speech = speechLang();
+      u.lang = speech;
       // Живая эмоциональная подача: громкость на максимуме, темп и тон гуляют от реплики к реплике,
       // а горячие моменты (бросок, укус, контратака, победа) звучат выше и быстрее
       const hot =
@@ -4543,9 +4545,13 @@ export class Game {
       u.pitch = clamp((OPERATOR.pitch || 1.05) + (hot ? 0.1 : 0.02) + rand(-0.05, 0.08), 0.6, 1.6);
       u.volume = 1;
       const voices = synth.getVoices ? synth.getVoices() : [];
+      const pre = speech.slice(0, 2);
+      const own = new RegExp('^' + pre, 'i');
+      // Свой голос выбранного языка; для белорусского запасной вариант русский, он ближе по звучанию
       const ru =
-        voices.find((v) => /^ru/i.test(v.lang) && /google|yandex|milena|alena|dmitr|pavel/i.test(v.name)) ||
-        voices.find((v) => /^ru/i.test(v.lang));
+        voices.find((v) => own.test(v.lang) && /google|yandex|milena|alena|dmitr|pavel/i.test(v.name)) ||
+        voices.find((v) => own.test(v.lang)) ||
+        (pre === 'be' ? voices.find((v) => /^ru/i.test(v.lang)) : null);
       if (ru) u.voice = ru;
       this._opVoice = u;
       synth.speak(u);
@@ -4802,7 +4808,7 @@ export class Game {
         return [
           {
             shot: 'boss1',
-            kicker: `ТОП-КРОКОДИЛ${b.trait ? ' · ' + b.trait.toUpperCase() : ''}`,
+            kicker: `${TEXTS.announce.topCroc}${b.trait ? ' · ' + b.trait.toUpperCase() : ''}`,
             chapter: TEXTS.announce.shift(n),
             title: b.name.toUpperCase(),
             text: b.text,

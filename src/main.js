@@ -9,8 +9,10 @@ import { FX } from './fx.js';
 import { AudioManager } from './audio.js';
 import { Game } from './game.js';
 import { applyTexts } from './texts.js';
+import { initLangSwitch } from './i18n.js';
 
 async function boot() {
+  initLangSwitch(document);
   applyTexts(document);
   // Ждём шрифты, чтобы надписи на 3D-табличках рисовались правильным шрифтом
   try {
