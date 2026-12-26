@@ -348,7 +348,7 @@ export class Trailer {
     if (silent) this._shutUp();
     else {
       this._fanfare();
-      this._speak(TEXTS.trailer.end.voice || '');
+      this._speak(TEXTS.trailer.end.voice || '', 'trailer-end');
     }
     this._lowerKey = '';
     this._cueKey = '';
@@ -434,10 +434,16 @@ export class Trailer {
     const g = this.game;
     this.time = time;
 
+    // Диктор: следующая реплика из очереди стартует, когда отзвучала пауза после прошлой.
+    // Проверяем и на финальной карточке: последняя реплика сцены может ещё звучать в момент её показа,
+    // и без этого финальная фраза так и осталась бы в очереди
+    if (!this._vBusy && this._vQueue && this._vQueue.length && (this.time || 0) >= (this._vNext || 0)) this._drainVoice();
+
     // Вертикальный телефон: расширяем угол обзора, чтобы в кадр помещалось больше вольера
     const aspect = g.camera.aspect || 1.6;
     this.wide = clamp((0.85 - aspect) / 0.4, 0, 1);
-    const fov = 50 + 12 * this.wide;
+    // Вспышка импакта поддаёт короткий зум-панч, как в динамичном монтаже
+    const fov = 50 + 12 * this.wide + (this.flash || 0) * 9;
     if (Math.abs(g.camera.fov - fov) > 0.01) {
       g.camera.fov = fov;
       g.camera.updateProjectionMatrix();
@@ -505,13 +511,16 @@ export class Trailer {
       const key = `${cue.from}|${cue.line}`;
       if (this._cueKey !== key) {
         this._cueKey = key;
-        this._speak(cue.line);
+        const idx = CUES.indexOf(cue);
+        this._speak(cue.line, idx >= 0 ? `trailer-${idx}` : '');
+        // Смена реплики подталкивает кадр: лёгкий кик камеры и короткая вспышка
+        this._kick(0.16);
+        this.flash = Math.max(this.flash || 0, 0.16);
       }
     } else {
       this._setLower('', '');
       this._cueKey = '';
     }
-
     // Сценарий по сценам
     if (scene === 'card' || scene === 'walk') this._updateCardAndWalk(dt, t);
     else if (scene === 'sand') this._updateSand(dt, t);
@@ -541,8 +550,12 @@ export class Trailer {
 
   _enterScene(scene) {
     const st = this.avatarState;
-    // Короткий щелчок на склейке: монтаж звучит собраннее
-    if (scene !== 'card') this.game.sound.uiClick({ big: true, vol: 0.24 });
+    // Короткий щелчок на склейке: монтаж звучит собраннее. Плюс вспышка и кик камеры на переходе
+    if (scene !== 'card') {
+      this.game.sound.uiClick({ big: true, vol: 0.24 });
+      this.flash = Math.max(this.flash || 0, 0.42);
+      this._kick(0.38);
+    }
     if (scene === 'sand') {
       st.x = WALK_TO.x;
       st.z = WALK_TO.z;
@@ -1013,21 +1026,38 @@ export class Trailer {
 
   // ---------- Диктор ----------
 
-  /** Озвучка реплики штатным синтезатором браузера; субтитры остаются всегда. */
-  _speak(text) {
+  /**
+   * Озвучка реплики диктора. Реплики идут строго по очереди через заранее озвученные
+   * файлы: новая строка не обрывает предыдущую, а встаёт в очередь и звучит после неё.
+   * Если файла нет, работает браузерный синтезатор, тоже без наложения.
+   */
+  _speak(text, key = '') {
     if (!text) return;
     const snd = this.game.sound;
     if (snd && snd.muted) return;
+    if (!this._vQueue) this._vQueue = [];
+    this._vQueue.push({ text, key });
+    // Если после прошлой реплики держится короткая пауза, очередь подхватит update()
+    if ((this.time || 0) >= (this._vNext || 0)) this._drainVoice();
+  }
+
+  /** Реплика браузерным синтезатором: запасной вариант, если готового файла нет. */
+  _speakSynth(item, done) {
     try {
       const synth = window.speechSynthesis;
       const Utter = window.SpeechSynthesisUtterance;
-      if (!synth || !Utter) return;
+      if (!synth || !Utter) {
+        done();
+        return;
+      }
       synth.cancel();
-      const u = new Utter(text);
+      const u = new Utter(item.text);
       u.lang = 'ru-RU';
       u.rate = 1.08;
       u.pitch = 0.82;
       u.volume = 1;
+      u.onend = done;
+      u.onerror = done;
       const voices = synth.getVoices ? synth.getVoices() : [];
       const ru =
         voices.find((v) => /^ru/i.test(v.lang) && /google|yandex|milena|alena|dmitr|pavel/i.test(v.name)) ||
@@ -1036,11 +1066,81 @@ export class Trailer {
       this._voice = u;
       synth.speak(u);
     } catch {
-      /* диктор не повод срывать показ */
+      done();
     }
   }
 
+  _drainVoice() {
+    if (this._vBusy) return;
+    const q = this._vQueue;
+    if (!q || !q.length) return;
+    const snd = this.game.sound;
+    if (snd && snd.muted) {
+      q.length = 0;
+      return;
+    }
+    const item = q.shift();
+    this._vBusy = true;
+    this._vToken = (this._vToken || 0) + 1;
+    const token = this._vToken;
+    const done = () => {
+      if (token !== this._vToken) return;
+      this._vBusy = false;
+      this._voice = null;
+      // Следующая реплика стартует после короткой естественной паузы
+      this._vNext = (this.time || 0) + 0.1;
+    };
+    const tryWebAudio = () => {
+      if (token !== this._vToken) return 0;
+      const s = this.game && this.game.sound;
+      if (!s || s.muted) return -1;
+      if (!item.key || typeof s.playVoice !== 'function') return 0;
+      return s.playVoice(item.key, { vol: 1, rate: 1.03, onended: done });
+    };
+    let played = tryWebAudio();
+    if (played > 0) return;
+    if (played < 0) {
+      done();
+      return;
+    }
+    if (item.key && snd && typeof snd.voiceReady === 'function') {
+      // Файл ещё декодируется: даём ему короткий шанс, чтобы не дублировать реплику синтезатором
+      let settled = false;
+      const fallback = () => {
+        if (settled) return;
+        settled = true;
+        if (token !== this._vToken) return;
+        this._speakSynth(item, done);
+      };
+      const timer = setTimeout(fallback, 450);
+      snd.voiceReady(item.key).then(
+        () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (token !== this._vToken) return;
+          const again = tryWebAudio();
+          if (again > 0) return;
+          if (again < 0) {
+            done();
+            return;
+          }
+          this._speakSynth(item, done);
+        },
+        () => {},
+      );
+      return;
+    }
+    this._speakSynth(item, done);
+  }
+
   _shutUp() {
+    this._vQueue = [];
+    this._vToken = (this._vToken || 0) + 1;
+    this._vBusy = false;
+    this._vNext = 0;
+    const snd = this.game && this.game.sound;
+    if (snd && typeof snd.stopVoice === 'function') snd.stopVoice();
     try {
       if (window.speechSynthesis) window.speechSynthesis.cancel();
     } catch {

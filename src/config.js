@@ -22,6 +22,17 @@ export const isNightShift = (n) => n % 2 === 0;
 export const SHIFT_WEATHER = ['sunset', 'night', 'day', 'storm', 'dawn', 'fogNight', 'overcast', 'night'];
 export const weatherForShift = (n) => SHIFT_WEATHER[(Math.max(1, n) - 1) % SHIFT_WEATHER.length];
 
+// Погода по режимам: в обычных режимах ночь больше не навязывается, днём чередуются закат,
+// полдень, пасмурность и рассвет. Ночь осталась у селфи со спящими и у ночных боссов.
+const DAY_WEATHERS = ['sunset', 'day', 'overcast', 'dawn'];
+export const NIGHT_WEATHERS = new Set(['night', 'storm', 'fogNight']);
+export const isNightWeather = (w) => NIGHT_WEATHERS.has(w);
+export const weatherForMode = (mode, n, bossWeather = '') => {
+  if (mode === 'selfie') return 'night';
+  if (mode === 'boss') return bossWeather || DAY_WEATHERS[(Math.max(1, n) - 1) % DAY_WEATHERS.length];
+  return DAY_WEATHERS[(Math.max(1, n) - 1) % DAY_WEATHERS.length];
+};
+
 export const CROC_NAMES = TEXTS.crocNames;
 
 // Точки на суше: не в бассейне и не на старте игрока. Первые пять, стартовая смена.
@@ -122,27 +133,29 @@ export const POOP = {
 // а игрок только жмёт ЛКМ и смотрит уворот с контратакой. Пока горит окно уворота,
 // включается супер-слоу-мо (superScale). Отдельного рывка нет, уйти можно только через QTE.
 export const SLOWMO = {
-  duration: 1.2,
-  cooldown: 1.1,
-  scale: 0.14,
-  superScale: 0.05,
-  triggerDist: 11,
-  qteDelay: 0.06,
-  qteWindow: 0.66,
+  // Время в замедлении почти останавливается: у игрока есть время разглядеть кадр,
+  // а окна QTE стали шире, чтобы уворот и контратака не срывались из-за спешки
+  duration: 1.55,
+  cooldown: 0.95,
+  scale: 0.085,
+  superScale: 0.022,
+  triggerDist: 11.5,
+  qteDelay: 0.05,
+  qteWindow: 1.0,
   // Две фазы QTE: сначала уворот от пасти, потом контратака лопатой.
   // zone это коридор [от, до] на полосе таймера в долях окна.
-  dodge: { delay: 0.05, window: 0.76, zone: [0.46, 0.9] },
-  counter: { delay: 0.08, window: 0.7, zone: [0.52, 0.9] },
-  earlyLock: 0.2,
-  failHold: 0.34,
-  dodgeHold: 0.34,
-  counterHold: 0.5,
-  dodgeShift: 0.78,
-  dodgeInvuln: 1.35,
+  dodge: { delay: 0.04, window: 1.08, zone: [0.42, 0.92] },
+  counter: { delay: 0.06, window: 1.08, zone: [0.46, 0.92] },
+  earlyLock: 0.18,
+  failHold: 0.42,
+  dodgeHold: 0.4,
+  counterHold: 0.72,
+  dodgeShift: 0.92,
+  dodgeInvuln: 1.6,
   qteBonus: 520,
   counterDamage: 1,
-  counterStun: 1.25,
-  counterKnock: 7.4,
+  counterStun: 1.4,
+  counterKnock: 7.8,
 };
 
 const POPUP_WORDS = TEXTS.popupWords;

@@ -1289,21 +1289,13 @@ export function createAvatar(scene) {
       const phase = st.bobPhase || 0;
       const stride = Math.sin(phase) * 0.68 * moveK;
 
-      // Живое ожидание: когда герой стоит без дела, он дышит, переносит вес и оглядывается
-      const calmIdle =
-        !climbing &&
-        !st.dead &&
-        !hasQteDodge &&
-        !(st.hitT >= 0) &&
-        !(st.swingT >= 0) &&
-        !(st.digT >= 0) &&
-        !(st.throwT >= 0) &&
-        moveK < 0.15 &&
-        crT < 0.2 &&
-        !st.sandLoaded &&
-        !st.poopLoaded;
-      idleCur += ((calmIdle ? 1 : 0) - idleCur) * (1 - Math.exp(-stepDt * 2.6));
-      const idle = idleCur;
+      // Живой герой не замирает статуей: даже с лопатой и на бегу он дышит, переносит вес,
+      // оглядывается по сторонам и переступает ногами. Сильнее всего это видно в покое.
+      const aliveIdle = !climbing && !st.dead && !hasQteDodge && !(st.hitT >= 0);
+      idleCur += ((aliveIdle ? 1 : 0) - idleCur) * (1 - Math.exp(-stepDt * 2.4));
+      const idle = idleCur * (1 - 0.35 * moveK);
+      // Отдельная фаза «нетерпения»: короткие подпрыгивания и оглядывания, чтобы ожидание не было монотонным
+      const fidget = idle * (0.55 + 0.45 * Math.sin(time * 0.37 + 1.3));
 
       // Присед: бёдра вперёд, колени назад, корпус ниже.
       // Перелаз по фазам: хват с поджатыми ногами, левое колено на жердь, перекат, соскок с амортизацией.
@@ -1313,24 +1305,30 @@ export function createAvatar(scene) {
       const kick = climbing ? Math.sin(cu * 38) * 0.16 * (grabK + pullK * 0.6) : 0;
       const hipLClimb = 0.62 * grabK + 1.5 * pullK + 1.15 * rollK + 0.34 * dropK + kick;
       const hipRClimb = 0.5 * grabK + 0.22 * pullK + 1.42 * rollK + 0.42 * dropK - kick;
-      legL.hip.rotation.x = hipBase - stride + hipLClimb + 0.05 * Math.sin(time * 0.9) * idle;
-      legR.hip.rotation.x = hipBase + hipRSwing + hipRClimb - 0.05 * Math.sin(time * 0.9) * idle;
+      // В покое герой переминается с ноги на ногу: бёдра и колени живут в своём ритме
+      const shiftL = 0.075 * Math.sin(time * 1.15 + 0.4) * idle + 0.035 * Math.sin(time * 2.3) * fidget;
+      const shiftR = 0.075 * Math.sin(time * 1.15 + 0.4) * idle - 0.035 * Math.sin(time * 2.3) * fidget;
+      legL.hip.rotation.x = hipBase - stride + hipLClimb + shiftL;
+      legR.hip.rotation.x = hipBase + hipRSwing + hipRClimb + shiftR;
       const kneeClimbL = -1.05 * grabK - 1.85 * pullK - 1.2 * rollK - 0.78 * dropK;
       const kneeClimbR = -1.15 * grabK - 0.4 * pullK - 0.85 * rollK - 0.62 * dropK;
       // На бегу колено подгибается у ноги, которая уходит назад, а не у передней
       const runBendL = -0.58 * Math.max(0, stride / 0.68) * moveK;
       const runBendR = -0.58 * Math.max(0, -hipRSwing / 0.68) * moveK;
-      legL.knee.rotation.x = kneeBase + 0.5 * crEff + kneeClimbL + runBendL;
-      legR.knee.rotation.x = kneeBase + 0.5 * crEff + kneeClimbR + runBendR;
+      // Топает носком и подгибает колени, когда стоит: поза не выглядит замороженной
+      const tapL = 0.12 * Math.max(0, Math.sin(time * 2.6 + 0.5)) * fidget;
+      const tapR = 0.12 * Math.max(0, Math.sin(time * 2.6 + 2.1)) * fidget;
+      legL.knee.rotation.x = kneeBase + 0.5 * crEff + kneeClimbL + runBendL - tapL;
+      legR.knee.rotation.x = kneeBase + 0.5 * crEff + kneeClimbR + runBendR - tapR;
 
-      // Отшатывание от укуса: резкий рывок назад с затухающей дрожью
+      // Отшатывание от укуса: резкий рывок назад, подгиб коленей и долгая дрожь
       let hitK = 0;
       let hitShake = 0;
       if (st.hitT >= 0) {
-        const h = clamp(st.hitT / 0.44, 0, 1);
-        const decay = (1 - h) * (1 - h);
+        const h = clamp(st.hitT / 0.5, 0, 1);
+        const decay = Math.pow(1 - h, 1.35);
         hitK = decay;
-        hitShake = Math.sin(st.hitT * 54) * decay;
+        hitShake = Math.sin(st.hitT * 62) * decay;
       }
 
       // Корпус наклоняется вперёд на бегу, в приседе и на перелазе.
@@ -1386,24 +1384,38 @@ export function createAvatar(scene) {
       }
 
       // Корпус: наклон на бегу и в приседе, перелаз по фазам, уворот, удар, бросок и отшатывание
-      const climbLean = -0.22 * grabK - 0.18 * pullK - 0.88 * rollK + 0.14 * dropK;
+      // Перелаз: хват с прогибом, рывок вверх, кувырок через жердь и пружинистый соскок
+      const climbLean = -0.26 * grabK - 0.22 * pullK - 0.95 * rollK + 0.2 * dropK;
+      const climbSwing = Math.sin(cu * Math.PI * 4) * 0.16 * (pullK + rollK);
       upper.rotation.x =
         -(0.08 * moveK + 0.3 * crEff + 0.34 * ck) +
         swingLean +
         climbLean +
         throwLean +
         0.24 * dodgeK +
-        0.34 * hitK;
-      upper.rotation.y = swingTwist + throwTwist + 0.42 * rollTwist - dodgeDir * 0.3 * dodgeK;
+        0.52 * hitK +
+        0.035 * Math.sin(time * 1.05) * idle;
+      upper.rotation.y =
+        swingTwist + throwTwist + 0.42 * rollTwist + climbSwing - dodgeDir * 0.34 * dodgeK +
+        0.075 * Math.sin(time * 0.48) * idle;
       upper.rotation.z =
         Math.sin(phase) * 0.04 * moveK +
         0.1 * rollTwist +
-        Math.sin(time * 0.9) * 0.032 * idle -
+        Math.sin(time * 0.9) * 0.055 * idle + Math.sin(time * 1.7) * 0.02 * fidget -
         dodgeDir * 0.32 * dodgeK +
-        hitShake * 0.16;
-      head.rotation.x = 0.06 * crEff - 0.04 * moveK - 0.32 * grabK - 0.22 * pullK + 0.14 * rollK + 0.3 * hitK;
-      head.rotation.y = Math.sin(time * 0.9) * 0.12 + Math.sin(time * 0.52) * 0.26 * idle + dodgeDir * 0.34 * dodgeK;
-      head.rotation.z = hitShake * 0.14 + Math.sin(time * 0.6 + 1.1) * 0.04 * idle;
+        hitShake * 0.3;
+      head.rotation.x =
+        0.06 * crEff - 0.04 * moveK - 0.38 * grabK - 0.3 * pullK + 0.18 * rollK -
+        0.36 * hitK + 0.04 * Math.sin(time * 1.3) * idle;
+      // В покое герой оглядывается: медленный обзор по сторонам плюс быстрый любопытный доворот
+      head.rotation.y =
+        Math.sin(time * 0.9) * 0.12 +
+        Math.sin(time * 0.52) * 0.3 * idle +
+        Math.sin(time * 1.37 + 0.6) * 0.16 * fidget +
+        climbSwing * 0.6 +
+        dodgeDir * 0.38 * dodgeK;
+      head.rotation.z =
+        hitShake * 0.28 + Math.sin(time * 0.6 + 1.1) * 0.06 * idle + 0.07 * Math.sin(time * 1.55) * fidget;
 
       // Лопата: покой, груз на штыке, замах, рубящий удар сверху вниз, копание и перелаз
       const carryT = st.sandLoad > 0.05 || st.poopLoaded ? 1 : 0;
@@ -1471,11 +1483,19 @@ export function createAvatar(scene) {
       _avPos.lerpVectors(poseA.pos, poseB.pos, blend);
       _avQuat.slerpQuaternions(poseA.quat, poseB.quat, blend);
       // На перекате лопата уходит вперёд и вниз, на соскоке и в покое чуть покачивается
-      _avPos.y += 0.06 * rollK + Math.sin(time * 2.1) * 0.012 * idle;
-      _avPos.z -= 0.2 * rollK;
-      _avPos.x -= 0.14 * rollK;
+      _avPos.y += 0.09 * rollK + 0.04 * dropK - 0.05 * hitK + Math.sin(time * 2.1) * 0.018 * idle + 0.03 * Math.sin(time * 1.25) * fidget;
+      _avPos.z -= 0.24 * rollK + 0.1 * hitK;
+      _avPos.x -= 0.16 * rollK + 0.09 * hitK + 0.025 * Math.sin(time * 0.7) * idle;
       shovel.position.copy(_avPos);
-      shovel.quaternion.copy(_avQuat);
+      // Лопата тоже живая: слегка покачивается и подрагивает в такт ожиданию и укусу
+      _avEuler.set(
+        0.035 * Math.sin(time * 1.4) * idle + 0.12 * hitShake,
+        0.03 * Math.sin(time * 0.9 + 0.7) * idle,
+        0.05 * Math.sin(time * 1.1 + 0.4) * idle + 0.16 * hitShake,
+        'XYZ'
+      );
+      _avProcS.setFromEuler(_avEuler);
+      shovel.quaternion.copy(_avQuat).multiply(_avProcS);
 
       // Правая рука держится за D-рукоять: локоть сам сгибается, кисть приходит точно в хват
       _avHand.copy(AV_GRIP).multiplyScalar(SHOVEL_K).applyQuaternion(_avQuat).add(_avPos);
@@ -1544,15 +1564,22 @@ export function createAvatar(scene) {
       } else {
         const bob = Math.abs(Math.sin(phase)) * 0.045 * moveK;
         const lift = st.lift || 0;
-        // Отшатывание от укуса: героя чуть отбрасывает назад, он приседает и вздрагивает
-        const px = st.x + Math.sin(st.yaw) * 0.16 * hitK;
-        const pz = st.z + Math.cos(st.yaw) * 0.16 * hitK;
-        const hop = Math.abs(hitShake) * 0.045;
-        root.position.set(px, -0.34 * crEff + bob + lift + hop, pz);
+        // Отшатывание от укуса: героя ощутимо отбрасывает назад, он приседает, вздрагивает и шатается
+        const recoil = 0.42 * hitK;
+        let px = st.x + Math.sin(st.yaw) * recoil;
+        let pz = st.z + Math.cos(st.yaw) * recoil;
+        // Живое ожидание: перенос веса с ноги на ногу и маленькие шаги на месте
+        const sideStep = Math.sin(time * 0.72 + 0.3) * 0.055 * idle + Math.sin(time * 1.9) * 0.018 * fidget;
+        const fwdStep = Math.cos(time * 0.58) * 0.04 * idle;
+        px += Math.cos(st.yaw) * sideStep - Math.sin(st.yaw) * fwdStep;
+        pz += -Math.sin(st.yaw) * sideStep - Math.cos(st.yaw) * fwdStep;
+        const hop = Math.abs(hitShake) * 0.09 + Math.max(0, Math.sin(time * 2.3)) * 0.025 * fidget;
+        const crouchHit = 0.34 * crEff + 0.26 * hitK + 0.05 * Math.max(0, Math.sin(time * 1.15 + 0.4)) * idle;
+        root.position.set(px, -crouchHit + bob + lift + hop, pz);
         root.rotation.set(
-          0,
-          st.yaw + 0.34 * rollTwist + dodgeDir * 0.38 * dodgeK + hitShake * 0.08,
-          tiltZ + 0.2 * rollTwist + 0.12 * ck
+          -0.26 * rollTwist + 0.1 * hitK,
+          st.yaw + 0.34 * rollTwist + 0.12 * Math.sin(cu * Math.PI * 2) * pullK + 0.18 * hitShake + dodgeDir * 0.38 * dodgeK,
+          tiltZ + 0.2 * rollTwist + 0.12 * ck + 0.07 * Math.sin(time * 0.72 + 0.3) * idle + 0.2 * hitShake
         );
       }
     },

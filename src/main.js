@@ -36,9 +36,9 @@ async function boot() {
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  // Тени пересчитываем не каждый кадр, а через кадр: за 16 мс крокодилы и пальмы
-  // почти не сдвигаются, а теневой проход стоит пару миллисекунд (п.17)
-  renderer.shadowMap.autoUpdate = false;
+  // Тени пересчитываются каждый кадр: при обновлении через кадр движущиеся крокодилы
+  // и герой давали заметное мерцание теней на песке
+  renderer.shadowMap.autoUpdate = true;
   renderer.shadowMap.needsUpdate = true;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -181,7 +181,6 @@ async function boot() {
   let frameEma = 1 / 60;
   let slowFor = 0;
   let fastFor = 0;
-  let shadowTick = 0;
   function adaptQuality(rawDt) {
     if (rawDt > 0.25) return; // вкладка была скрыта или кадр подвис, не считаем
     frameEma += (rawDt - frameEma) * 0.08;
@@ -215,7 +214,6 @@ async function boot() {
     elapsed += dt;
     adaptQuality(rawDt);
     game.frame(dt, elapsed);
-    if ((shadowTick++ & 1) === 0) renderer.shadowMap.needsUpdate = true;
     recorder.capture(dt);
     renderer.render(scene, camera);
   }

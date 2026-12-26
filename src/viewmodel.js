@@ -292,14 +292,11 @@ export function createViewmodel(camera) {
     const cuffBand = new THREE.Mesh(new THREE.CylinderGeometry(0.086, 0.092, 0.04, 8), gloveCuff);
     cuffBand.position.y = -0.078;
     g.add(cuffBand);
-    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.098, 0.1, 8), sleeve);
-    cuff.position.y = -0.138;
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.098, 0.075, 8), sleeve);
+    cuff.position.y = -0.12;
     g.add(cuff);
-    // Рукав длинный, до самого плеча у камеры: в замахе и на ударе он уходит за край кадра
-    // или за камеру, а не обрывается культёй посреди экрана.
-    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.105, 0.82, 8), sleeve);
-    forearm.position.y = -0.56;
-    g.add(forearm);
+    // Длинный жёлтый рукав до плеча убран: в замахе и при укусе он вылезал в кадр
+    // жёлтым цилиндром перед глазами. Короткая манжета у кисти остаётся.
     g.userData.cuffCol = cuffCol;
     return g;
   }
@@ -440,7 +437,7 @@ export function createViewmodel(camera) {
     },
 
     onHurt() {
-      hurtT = 0.28;
+      hurtT = 0.62;
     },
 
     getSandOrigin(out) {
@@ -621,13 +618,15 @@ export function createViewmodel(camera) {
         _qa.multiply(_twist);
       }
 
-      // Укус
+      // Укус: лопата резко проседает, выворачивается и долго дрожит в руках
       if (hurtT >= 0) {
-        const k = 1 - hurtT / 0.28;
-        const s = Math.sin(k * Math.PI);
-        _pos.y -= 0.07 * s;
-        _pos.x += Math.sin(hurtT * 90) * 0.018 * s;
-        _euler.set(0.18 * s, 0, -0.16 * s, 'XYZ');
+        const k = 1 - hurtT / 0.62;
+        const s = Math.sin(Math.min(1, k * 1.25) * Math.PI);
+        const shake = Math.sin(hurtT * 78) * Math.exp(-k * 2.2);
+        _pos.y -= 0.16 * s + shake * 0.025;
+        _pos.x += 0.1 * s + shake * 0.05;
+        _pos.z += 0.1 * s;
+        _euler.set((0.42 * s + shake * 0.09) * 1, 0, (-0.38 * s + shake * 0.12), 'XYZ');
         _twist.setFromEuler(_euler);
         _qa.multiply(_twist);
       }

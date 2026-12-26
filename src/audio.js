@@ -1,3 +1,5 @@
+import { VOICE } from './voice.js';
+
 const BASE = `${import.meta.env.BASE_URL}audio/`;
 
 const SFX_DEFS = {
@@ -45,6 +47,9 @@ export class AudioManager {
     this.loops = {};
     this.lastPlayed = {};
     this.capture = null;
+    this.voiceSrc = null;
+    this.voiceGain = null;
+    this._voicePreload = null;
 
     this._makeCtx();
     for (const entries of Object.values(SFX_DEFS)) {
@@ -136,6 +141,111 @@ export class AudioManager {
     for (const loop of Object.values(this.loops)) {
       if (this.buffers[loop.file]) this._startLoop(loop);
       else this._load(loop.file);
+    }
+    this.preloadVoices();
+  }
+
+  /** Фоновая загрузка заранее озвученных реплик: сначала диктор трейлера, потом оператор. */
+  preloadVoices() {
+    if (this._voicePreload) return;
+    const keys = Object.keys(VOICE);
+    const order = keys.filter((k) => VOICE[k].voice !== 'operator').concat(keys.filter((k) => VOICE[k].voice === 'operator'));
+    let i = 0;
+    const step = () => {
+      if (i >= order.length) {
+        this._voicePreload = null;
+        return;
+      }
+      const meta = VOICE[order[i++]];
+      const file = `voice/${meta.file}`;
+      if (this.buffers[file]) {
+        step();
+        return;
+      }
+      const p = this._load(file);
+      if (p && p.then) p.then(step, step);
+      else step();
+    };
+    this._voicePreload = true;
+    step();
+  }
+
+  /**
+   * Проиграть заранее озвученную реплику через шину эффектов: так голос оператора
+   * и диктора слышен в игре и попадает в звуковую дорожку записываемого ролика.
+   * Возвращает длительность в секундах или 0, если файл ещё не загружен.
+   */
+  playVoice(key, opts = {}) {
+    const meta = key ? VOICE[key] : null;
+    if (!meta || this.muted) return 0;
+    const file = `voice/${meta.file}`;
+    let buffer = this.buffers[file];
+    if (!buffer) {
+      this._load(file);
+      return 0;
+    }
+    if (!this.unlocked) this.unlock();
+    const ctx = this._makeCtx();
+    if (!ctx || !this.sfxBus) return 0;
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    const rate = Math.max(0.5, Math.min(2, opts.rate ?? 1));
+    const vol = Math.max(0, Math.min(1.5, opts.vol ?? 1));
+    if (vol <= 0) return 0;
+    this.stopVoice();
+    buffer = this.buffers[file];
+    if (!buffer) return 0;
+    try {
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.playbackRate.value = rate;
+      const gain = ctx.createGain();
+      gain.gain.value = vol;
+      src.connect(gain).connect(this.sfxBus);
+      src.onended = () => {
+        if (this.voiceSrc !== src) return;
+        this.voiceSrc = null;
+        this.voiceGain = null;
+        if (typeof opts.onended === 'function') opts.onended();
+      };
+      this.voiceSrc = src;
+      this.voiceGain = gain;
+      src.start(0);
+      return buffer.duration / rate;
+    } catch {
+      this.voiceSrc = null;
+      this.voiceGain = null;
+      return 0;
+    }
+  }
+
+  /** Догрузить конкретную реплику и сообщить, когда она готова к воспроизведению. */
+  voiceReady(key) {
+    const meta = key ? VOICE[key] : null;
+    if (!meta) return Promise.resolve(false);
+    const file = `voice/${meta.file}`;
+    if (this.buffers[file]) return Promise.resolve(true);
+    if (this.muted) return Promise.resolve(false);
+    const p = this._load(file);
+    if (p && p.then) return p.then((buf) => !!buf, () => false);
+    return Promise.resolve(false);
+  }
+
+  /** Заглушить текущую голосовую реплику (пауза, выход в меню, тишина). */
+  stopVoice() {
+    const src = this.voiceSrc;
+    this.voiceSrc = null;
+    this.voiceGain = null;
+    if (!src) return;
+    try {
+      src.onended = null;
+      src.stop();
+    } catch {
+      /* уже отыграла */
+    }
+    try {
+      src.disconnect();
+    } catch {
+      /* уже отключена */
     }
   }
 
@@ -464,6 +574,7 @@ export class AudioManager {
 
   toggleMute() {
     this.muted = !this.muted;
+    if (this.muted) this.stopVoice();
     this._applyLoopVolumes();
     return this.muted;
   }

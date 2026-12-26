@@ -112,6 +112,11 @@ export class ClipRecorder {
     this.clip = null;
     this.startedAt = 0;
     this.duration = 0;
+    // Пауза игры не должна обрывать запись: рекордер встаёт на паузу, а время паузы
+    // вычитается из длительности ролика, поэтому клип заканчивается там, где игрок реально играл
+    this.paused = false;
+    this._pausedAt = 0;
+    this._pausedTotal = 0;
     // Затемнение кадра 0..1: игра ставит его в конце записи, когда гибнет герой
     this.fade = 0;
     // Единственный рекордер и его поток
@@ -128,6 +133,17 @@ export class ClipRecorder {
     this._lineSeq = 0;
     // Текущий интервал между кадрами ролика: растёт, если рендер кадра стал тяжёлым
     this.capInterval = CAPTURE_STEP;
+    // Монтажные эффекты: импульс от игровых событий (зум, вспышка, тряска) и время для анимаций
+    this._pulse = 0;
+    this._pulseColor = '#ffe600';
+    this._fxT = 0;
+  }
+
+  /** Импульс монтажа на важном событии: удар, бросок в пасть, укус, победа. */
+  pulse(amount = 0.6, color = '#ffe600') {
+    if (!this.recording || this.paused) return;
+    this._pulse = Math.min(1.35, (this._pulse || 0) + amount);
+    this._pulseColor = color || '#ffe600';
   }
 
   /** Старт записи ролика. Возвращает true, если запись пошла. */
@@ -144,10 +160,16 @@ export class ClipRecorder {
     this.clip = null;
     this.startedAt = performance.now();
     this.duration = 0;
+    this.paused = false;
+    this._pausedAt = 0;
+    this._pausedTotal = 0;
     this.fade = 0;
     this._line = null;
     this._lineSeq = 0;
     this.capInterval = CAPTURE_STEP;
+    this._pulse = 0;
+    this._pulseColor = '#ffe600';
+    this._fxT = 0;
 
     let stream = null;
     try {
@@ -204,11 +226,47 @@ export class ClipRecorder {
     return true;
   }
 
+  /** Пауза игры: ставим на паузу и сам рекордер, чтобы в ролике не было мёртвого куска. */
+  pause() {
+    if (!this.recording || this.paused) return;
+    this.paused = true;
+    this._pausedAt = performance.now();
+    try {
+      if (this.recorder && this.recorder.rec && this.recorder.rec.state === 'recording') {
+        this.recorder.rec.pause();
+      }
+    } catch {
+      /* рекордер сам разберётся */
+    }
+  }
+
+  /** Продолжение игры: возвращаем рекордер в запись, время паузы не идёт в длительность. */
+  resume() {
+    if (!this.paused) return;
+    this._pausedTotal += performance.now() - this._pausedAt;
+    this.paused = false;
+    try {
+      if (this.recorder && this.recorder.rec && this.recorder.rec.state === 'paused') {
+        this.recorder.rec.resume();
+      }
+    } catch {
+      /* рекордер сам разберётся */
+    }
+  }
+
+  /** Чистое время записи без пауз, в секундах. */
+  _elapsed(now = performance.now()) {
+    const pausedNow = this.paused ? now - this._pausedAt : 0;
+    return Math.max(0, (now - this.startedAt - this._pausedTotal - pausedNow) / 1000);
+  }
+
   /** Остановить запись и получить ролик: { url, blob, ext, duration, size, meta, ... }. */
   stop() {
     if (!this.recording || !this.recorder) return Promise.resolve(null);
+    // Если игрок остановил запись на паузе, сначала возвращаем рекордер в рабочее состояние
+    if (this.paused) this.resume();
     this.recording = false;
-    this.duration = (performance.now() - this.startedAt) / 1000;
+    this.duration = this._elapsed();
     const entry = this.recorder;
     return new Promise((resolve) => {
       let settled = false;
@@ -249,6 +307,7 @@ export class ClipRecorder {
     }
     this.recorder = null;
     this.recording = false;
+    this.paused = false;
     if (this._stopTimer) {
       clearTimeout(this._stopTimer);
       this._stopTimer = 0;
@@ -415,7 +474,7 @@ export class ClipRecorder {
 
   /** Отрисовать кадр с камеры друга в канвас ролика. Вызывать до основного рендера. */
   capture(dt = CAPTURE_STEP) {
-    if (!this.recording) return;
+    if (!this.recording || this.paused) return;
     // Кадр ролика обновляем не каждый кадр игры, а примерно 20 раз в секунду:
     // второй рендер сцены заметно дешевле, а на видео разницы не видно
     this._capAcc += dt;
@@ -477,11 +536,47 @@ export class ClipRecorder {
 
     const ctx = this.ctx;
     if (!ctx) return;
+
+    // Монтажные акценты: новая реплика и игровой импульс дают короткий зум-панч, тряску и вспышку
+    this._fxT += usedDt;
+    const line = this._line;
+    const entryK = line && line.t < 0.34 ? Math.exp(-line.t * 8.5) : 0;
+    this._pulse = Math.max(0, (this._pulse || 0) * Math.exp(-usedDt * 6.2));
+    const pulse = this._pulse || 0;
+    const zoom = 1 + 0.055 * entryK + 0.075 * pulse;
+    const shakeAmp = 0.006 * entryK + 0.02 * pulse;
+    const shx = Math.sin(this._fxT * 73) * shakeAmp * w;
+    const shy = Math.cos(this._fxT * 61) * shakeAmp * h;
     try {
-      ctx.drawImage(gl, 0, sy, rw, rh, 0, 0, w, h);
+      if (zoom > 1.001) {
+        const dw = w * zoom;
+        const dh = h * zoom;
+        ctx.drawImage(gl, 0, sy, rw, rh, (w - dw) / 2 + shx, (h - dh) / 2 + shy, dw, dh);
+      } else {
+        ctx.drawImage(gl, 0, sy, rw, rh, 0, 0, w, h);
+      }
     } catch {
       return;
     }
+
+    // Цветная засветка от импульса и белая вспышка на входе реплики: кадр звучит как монтаж
+    if (pulse > 0.015 || entryK > 0.015) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      if (pulse > 0.015) {
+        ctx.globalAlpha = Math.min(0.42, pulse * 0.34);
+        ctx.fillStyle = this._pulseColor || '#ffe600';
+        ctx.fillRect(0, 0, w, h);
+      }
+      if (entryK > 0.015) {
+        ctx.globalAlpha = Math.min(0.3, entryK * 0.3);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        this._drawEntryLines(ctx, w, h, line.style.accent, entryK);
+      }
+      ctx.restore();
+    }
+
     // Затемнение в конце записи при гибели героя
     const fade = clamp(this.fade || 0, 0, 1);
     if (fade > 0.004) {
@@ -501,9 +596,38 @@ export class ClipRecorder {
     }
   }
 
+  /** Линии скорости по краям кадра на входе реплики: центр остаётся чистым. */
+  _drawEntryLines(ctx, w, h, color, k) {
+    const n = 18;
+    const cx = w * 0.5;
+    const cy = h * 0.42;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < n; i += 1) {
+      const a = (i / n) * Math.PI * 2 + 0.19;
+      const grow = (1 - k) * 0.12 + ((i * 37) % 11) * 0.006;
+      const rx = w * 0.58 + grow * w;
+      const ry = h * 0.58 + grow * h;
+      const x0 = cx + Math.cos(a) * rx;
+      const y0 = cy + Math.sin(a) * ry;
+      const len = (0.08 + ((i * 13) % 7) * 0.018) * (0.5 + k);
+      const x1 = x0 + Math.cos(a) * w * len;
+      const y1 = y0 + Math.sin(a) * h * len;
+      ctx.globalAlpha = Math.min(0.75, k * 0.8);
+      ctx.lineWidth = Math.max(1.5, (i % 3 === 0 ? 5 : 3) * (w / 540));
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   /**
    * Монтажный субтитр в нижней трети кадра: слова влетают по одному с пружинкой и лёгким наклоном,
-   * ключевое слово выделено цветом и подсветкой-росчерком, у блока нет рамки и подписи.
+   * ключевое слово выделено цветом и подсветкой-росчерком. Сверху у блока появляется наклонный
+   * стикер «оператор», как в отредактированном ролике.
    */
   _drawLine(ctx, w, h, dt = CAPTURE_STEP) {
     const line = this._line;
@@ -592,7 +716,9 @@ export class ClipRecorder {
         const isKey = wd.i === line.keyIdx;
         const alpha = clamp(local * 1.9, 0, 1) * fadeOut;
         if (alpha <= 0.01) continue;
-        const sc = 0.52 + 0.48 * easeOutBack(pop) + (isKey ? 0.14 * pop : 0);
+        // Ключевое слово после влёта ещё раз подпрыгивает, чтобы глаз зацепился за смысл фразы
+        const keyBounce = isKey ? 1 + 0.08 * Math.sin(clamp((t - t0 - 0.12) / 0.42, 0, 1) * Math.PI) : 1;
+        const sc = (0.52 + 0.48 * easeOutBack(pop) + (isKey ? 0.08 * pop : 0)) * keyBounce;
         // Короткий наклон при влёте и лёгкий наклон ключевого слова, как на монтаже
         const tilt = (1 - pop) * (wd.i % 2 ? -0.14 : 0.14) + (isKey ? -0.035 : 0);
         const cx = startX + wd.x + wd.w / 2;
@@ -636,5 +762,48 @@ export class ClipRecorder {
       }
     }
     ctx.restore();
+
+    // Наклонный стикер «ОПЕРАТОР» над субтитром: влетает с пружинкой и держит реплику как часть монтажа
+    if (fadeIn > 0.01) {
+      const sk = easeOutBack(clamp(t / 0.24, 0, 1));
+      const fs = S(16);
+      const label = 'ОПЕРАТОР';
+      ctx.save();
+      ctx.translate(w / 2 - S(4), by - S(18) + (1 - sk) * S(14) + outLift * 0.6);
+      ctx.rotate(-0.055);
+      ctx.scale(0.72 + 0.28 * sk, 0.72 + 0.28 * sk);
+      ctx.globalAlpha = fadeIn * fadeOut;
+      ctx.font = `900 ${fs}px ${family}`;
+      const tw = ctx.measureText(label).width;
+      const pw = tw + fs * 2.2;
+      const ph = fs * 1.85;
+      // Тёмная обводка и цветная плашка в цвет акцента реплики
+      roundRect(ctx, -pw / 2, -ph / 2, pw, ph, ph / 2);
+      ctx.fillStyle = accent;
+      ctx.strokeStyle = 'rgba(8, 6, 12, 0.92)';
+      ctx.lineWidth = S(4);
+      ctx.stroke();
+      ctx.fill();
+      // Маленький микрофон слева от надписи
+      const tcx = fs * 0.36;
+      const mx = tcx - tw / 2 - fs * 0.66;
+      ctx.fillStyle = '#140b07';
+      roundRect(ctx, mx - fs * 0.19, -fs * 0.46, fs * 0.38, fs * 0.62, fs * 0.19);
+      ctx.fill();
+      ctx.strokeStyle = '#140b07';
+      ctx.lineWidth = Math.max(1.2, fs * 0.12);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(mx, -fs * 0.14, fs * 0.33, 0.12 * Math.PI, 0.88 * Math.PI);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(mx, fs * 0.19);
+      ctx.lineTo(mx, fs * 0.38);
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, tcx, fs * 0.04);
+      ctx.restore();
+    }
   }
 }

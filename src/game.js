@@ -7,8 +7,8 @@ import { TEXTS, SHOVEL_ICO } from './texts.js';
 import {
   ARENA,
   SHIFT_NAMES,
-  isNightShift,
-  weatherForShift,
+  isNightWeather,
+  weatherForMode,
   NIGHT,
   POOP,
   SLOWMO,
@@ -45,6 +45,11 @@ const POOL = ARENA.pool;
 // Сколько секунд после старта смены крокодилы не бросаются на игрока: время осмотреться
 const CROC_GRACE = 4.0;
 const BEST_KEY = 'krokopata.best.v1';
+const MODE_KEY = 'krokopata.mode.v1';
+const GAME_MODES = ['normal', 'eggs', 'selfie', 'sand', 'poop', 'boss'];
+// Сколько секунд надо держать спящего крокодила в прицеле, чтобы получилось селфи
+const SELFIE_HOLD = 1.35;
+const SELFIE_RANGE = 3.7;
 // Вступление первого ролика: тиктокер перелазит через южный забор вольера.
 // Точки по оси Z: снаружи, у забора, приземление внутри, старт игрока.
 const CLIMB = {
@@ -164,6 +169,11 @@ export class Game {
       hudRemaining: document.getElementById('hudRemaining'),
       hudTotal: document.getElementById('hudTotal'),
       hudProgressFill: document.getElementById('hudProgressFill'),
+      hudObjectiveLabel: document.getElementById('hudObjectiveLabel'),
+      hudObjectiveWord: document.getElementById('hudObjectiveWord'),
+      hudMode: document.getElementById('hudMode'),
+      modePicker: document.getElementById('modePicker'),
+      modeDesc: document.getElementById('modeDesc'),
       hpPanel: document.getElementById('hpPanel'),
       hpFill: document.getElementById('hpFill'),
       hpValue: document.getElementById('hpValue'),
@@ -251,6 +261,14 @@ export class Game {
 
     this.app = this.dom.app;
     this.mode = 'title';
+    // Режим, выбранный игроком на титуле (не путать с this.mode, это состояние экрана)
+    this.gameMode = this.loadMode();
+    // Серия побед подряд без гибели: каждая следующая смена сложнее
+    this.streak = 0;
+    this.deathStreak = 0;
+    this.bossDef = null;
+    this.eggs = [];
+    this.selfieFlash = 0;
     this.shift = 1;
     this.score = 0;
     this.shiftStartScore = 0;
@@ -425,6 +443,89 @@ export class Game {
   }
 
   // ============================================================
+  //  РЕЖИМЫ ИГРЫ
+  // ============================================================
+
+  loadMode() {
+    try {
+      const m = localStorage.getItem(MODE_KEY);
+      return GAME_MODES.includes(m) ? m : 'normal';
+    } catch {
+      return 'normal';
+    }
+  }
+
+  saveMode() {
+    try {
+      localStorage.setItem(MODE_KEY, this.gameMode);
+    } catch {
+      /* приватный режим, переживём */
+    }
+  }
+
+  setGameMode(id) {
+    if (!GAME_MODES.includes(id) || id === this.gameMode) return;
+    this.gameMode = id;
+    this.saveMode();
+    this.renderModePicker();
+  }
+
+  /** Карточки выбора режима на титульном экране. Строятся один раз, дальше только подсветка. */
+  renderModePicker() {
+    const box = this.dom.modePicker;
+    if (!box) return;
+    const list = TEXTS.modes.list;
+    if (box.children.length !== GAME_MODES.length) {
+      box.replaceChildren();
+      for (const id of GAME_MODES) {
+        const info = list[id];
+        if (!info) continue;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'mode-chip';
+        btn.dataset.mode = id;
+        btn.setAttribute('role', 'radio');
+        btn.textContent = info.chip;
+        btn.title = info.desc;
+        btn.addEventListener('click', () => {
+          this.sound.unlock();
+          this.setGameMode(id);
+        });
+        box.appendChild(btn);
+      }
+    }
+    for (const btn of box.children) {
+      const on = btn.dataset.mode === this.gameMode;
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-checked', on ? 'true' : 'false');
+      btn.tabIndex = on ? 0 : -1;
+    }
+    const desc = this.dom.modeDesc;
+    const info = list[this.gameMode] || list.normal;
+    if (desc && info) {
+      desc.replaceChildren();
+      const b = document.createElement('b');
+      b.textContent = `${info.name}. `;
+      desc.append(b, document.createTextNode(info.desc));
+    }
+    const startLabel = document.getElementById('btnStartLabel');
+    if (startLabel) startLabel.textContent = TEXTS.modes.button || TEXTS.title.start;
+  }
+
+  modeInfo() {
+    return TEXTS.modes.hud[this.gameMode] || TEXTS.modes.hud.normal;
+  }
+
+  /** Какой босс выходит в этой смене: в обычном режиме каждый третий ролик, в режиме босса каждый ролик. */
+  bossForShift(n, gm = this.gameMode) {
+    const list = TEXTS.bosses || [];
+    if (!list.length) return null;
+    if (gm === 'boss') return list[(Math.max(1, n) - 1) % list.length];
+    if (gm === 'normal' && n >= 3 && n % 3 === 0) return list[Math.floor((n - 3) / 3) % list.length];
+    return null;
+  }
+
+  // ============================================================
   //  ЭКРАНЫ И ИНИЦИАЛИЗАЦИЯ
   // ============================================================
 
@@ -513,6 +614,7 @@ export class Game {
     this.fx.reset();
     this.closeGuide();
     this.showScreen('title');
+    this.renderModePicker();
     this.updateBestUI();
     this.camera.fov = ARENA.titleFov;
     this.camera.updateProjectionMatrix();
@@ -553,20 +655,27 @@ export class Game {
   }
 
   spawnPoops() {
-    const count = Math.min(POOP.maxPiles, POOP.countBase + Math.floor(this.shift / 2));
+    // В селфи и песочном режиме кучки не нужны, в режиме «только говно» их заметно больше
+    this.poopEvery = POOP.spawnEvery * (this.gameMode === 'poop' ? 0.55 : 1);
+    if (!this.poopsEnabled) {
+      this.poopTimer = this.poopEvery;
+      return;
+    }
+    const extra = this.gameMode === 'poop' ? 3 : 0;
+    const count = Math.min(POOP.maxPiles, POOP.countBase + Math.floor(this.shift / 2) + extra);
     const pt = { x: 0, z: 0 };
     for (let i = 0; i < count; i++) {
       if (!this.randomPoopPoint(pt)) break;
       this.poops.push(new PoopPile(this.scene, pt.x, pt.z));
     }
-    this.poopTimer = POOP.spawnEvery * 0.75;
+    this.poopTimer = this.poopEvery * 0.75;
   }
 
   updatePoops(dt, time) {
-    if (this.mode === 'playing' && this.landCount() > 0) {
+    if (this.mode === 'playing' && this.poopsEnabled && !this.endPending && this.landCount() > 0) {
       this.poopTimer -= dt;
       if (this.poopTimer <= 0) {
-        this.poopTimer = POOP.spawnEvery;
+        this.poopTimer = this.poopEvery || POOP.spawnEvery;
         if (this.poops.length < POOP.maxPiles) {
           const pt = { x: 0, z: 0 };
           if (this.randomPoopPoint(pt)) this.poops.push(new PoopPile(this.scene, pt.x, pt.z));
@@ -574,6 +683,233 @@ export class Game {
       }
     }
     for (const pile of this.poops) pile.update(dt, time);
+  }
+
+  // ============================================================
+  //  РЕЖИМ «КРАЖА ЯИЦ»: яйца на песке, которые герой собирает сам
+  // ============================================================
+
+  clearEggs() {
+    for (const e of this.eggs || []) {
+      if (e.group && e.group.parent) e.group.parent.remove(e.group);
+      e.egg?.geometry?.dispose();
+      e.egg?.material?.dispose();
+      e.ring?.geometry?.dispose();
+      e.ring?.material?.dispose();
+    }
+    this.eggs = [];
+    this.eggsTotal = 0;
+  }
+
+  randomEggPoint(out) {
+    for (let i = 0; i < 80; i++) {
+      const a = rand(0, Math.PI * 2);
+      const r = rand(3.0, 16.0);
+      const x = Math.sin(a) * r;
+      const z = Math.cos(a) * r;
+      if (Math.hypot(x - POOL.x, z - POOL.z) < POOL.r + 2.6) continue;
+      if (Math.hypot(x - this.player.x, z - this.player.z) < 2.8) continue;
+      let bad = false;
+      for (const c of this.crocs) {
+        if (!c.inPool && Math.hypot(c.x - x, c.z - z) < 2.0) { bad = true; break; }
+      }
+      if (bad) continue;
+      for (const pile of this.poops) {
+        if (pile.alive && Math.hypot(pile.x - x, pile.z - z) < 1.3) { bad = true; break; }
+      }
+      if (bad) continue;
+      for (const e of this.eggs) {
+        if (e.alive && Math.hypot(e.x - x, e.z - z) < 2.4) { bad = true; break; }
+      }
+      if (bad) continue;
+      out.x = x;
+      out.z = z;
+      return true;
+    }
+    return false;
+  }
+
+  spawnEggs() {
+    this.clearEggs();
+    if (this.gameMode !== 'eggs') return;
+    const count = Math.min(3 + this.shift + Math.floor((this.streak || 0) / 2), 8);
+    const pt = { x: 0, z: 0 };
+    for (let i = 0; i < count; i++) {
+      if (!this.randomEggPoint(pt)) break;
+      const x = pt.x;
+      const z = pt.z;
+      const group = new THREE.Group();
+      group.position.set(x, 0, z);
+      const eggMat = new THREE.MeshStandardMaterial({
+        color: 0xfff1d0,
+        roughness: 0.55,
+        metalness: 0.05,
+        emissive: 0xffc24a,
+        emissiveIntensity: 0.28,
+      });
+      const egg = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 10), eggMat);
+      egg.scale.set(0.82, 1.12, 0.82);
+      egg.position.y = 0.27;
+      group.add(egg);
+      // Пятнышки, чтобы яйцо читалось как яйцо, а не как шарик
+      const spotMat = new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 0.8 });
+      for (const [sx, sy, sz, sr] of [[0.13, 0.34, 0.14, 0.055], [-0.12, 0.25, 0.15, 0.045], [0.02, 0.4, -0.15, 0.04], [-0.14, 0.36, -0.1, 0.035]]) {
+        const spot = new THREE.Mesh(new THREE.SphereGeometry(sr, 6, 5), spotMat);
+        spot.position.set(sx, sy, sz);
+        group.add(spot);
+      }
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.36, 0.48, 24),
+        new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.75, side: THREE.DoubleSide })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.04;
+      group.add(ring);
+      this.scene.add(group);
+      this.eggs.push({ x, z, group, egg, ring, alive: true, t: rand(0, 6), ph: rand(0, Math.PI * 2) });
+    }
+    this.eggsTotal = this.eggs.length;
+  }
+
+  eggsLeft() {
+    let n = 0;
+    for (const e of this.eggs) if (e.alive) n += 1;
+    return n;
+  }
+
+  updateEggs(dt, time) {
+    if (!this.eggs.length) return;
+    const p = this.player;
+    for (const e of this.eggs) {
+      if (!e.alive) continue;
+      e.t += dt;
+      e.group.position.y = 0;
+      e.egg.position.y = 0.27 + Math.sin(e.t * 2.6 + e.ph) * 0.055;
+      e.egg.rotation.y += dt * 1.3;
+      const pulse = 1 + Math.sin(e.t * 4.2 + e.ph) * 0.12;
+      e.ring.scale.set(pulse, pulse, 1);
+      e.ring.material.opacity = 0.55 + 0.25 * Math.sin(e.t * 4.2 + e.ph);
+      if (this.mode === 'playing' && this.gameMode === 'eggs' && !this.endPending) {
+        if (Math.hypot(p.x - e.x, p.z - e.z) < 1.2) this.collectEgg(e);
+      }
+    }
+  }
+
+  collectEgg(e) {
+    if (!e || !e.alive) return;
+    e.alive = false;
+    const pos = new THREE.Vector3(e.x, 0.55, e.z);
+    e.group.parent?.remove(e.group);
+    e.egg.geometry.dispose();
+    e.egg.material.dispose();
+    e.ring.geometry.dispose();
+    e.ring.material.dispose();
+    const pts = (150 + this.shift * 20) * Math.max(1, this.registerCombo());
+    this.score += pts;
+    this.stats.eggs = (this.stats.eggs || 0) + 1;
+    this.punchScore();
+    const P = TEXTS.modes.popups;
+    this.popup(pos, P.egg, 'crit', P.eggSub(pts));
+    this.fx.ring(pos, 0xffe066, 1.3, 0.3);
+    this.fx.sandBurst(pos, { count: 8, power: 2.4 });
+    this.sound.play('dodge', { vol: 0.6, rate: 1.65, minGap: 0 });
+    this.trauma = Math.min(1, this.trauma + 0.12);
+    this.clipPulse(0.45, '#ffe066');
+    this.pushChat(P.egg, false);
+  }
+
+  // ============================================================
+  //  РЕЖИМ «СЕЛФИ С КРОКОДИЛОМ»: держи спящего в прицеле и не шуми
+  // ============================================================
+
+  updateSelfie(dt) {
+    if (this.gameMode !== 'selfie') return;
+    const p = this.player;
+    let active = null;
+    for (const c of this.crocs) {
+      if (c.selfieDone) continue;
+      let ok =
+        c.isSleeping() &&
+        !c.inPool &&
+        !this.qte &&
+        !this.attackHeld &&
+        this.swingT < 0 &&
+        !(p.digT >= 0) &&
+        !(p.poopDigT >= 0) &&
+        (p.speedFactor || 0) < 0.24 &&
+        Math.hypot(c.x - p.x, c.z - p.z) <= SELFIE_RANGE;
+      if (ok) {
+        const yawTo = Math.atan2(-(c.x - p.x), -(c.z - p.z));
+        if (Math.abs(wrapAngle(yawTo - p.yaw)) > 0.45) ok = false;
+      }
+      if (ok) {
+        active = c;
+        break;
+      }
+    }
+    this.selfieActive = active;
+    for (const c of this.crocs) {
+      if (c.selfieDone) continue;
+      if (c === active) {
+        c.selfieT = Math.min(SELFIE_HOLD, (c.selfieT || 0) + dt);
+        if (c.selfieT >= SELFIE_HOLD) this.completeSelfie(c);
+      } else if (c.selfieT > 0) {
+        c.selfieT = Math.max(0, c.selfieT - dt * 2.4);
+      }
+    }
+  }
+
+  completeSelfie(c) {
+    if (!c || c.selfieDone) return;
+    c.selfieDone = true;
+    const face = c.getFaceWorld(new THREE.Vector3());
+    const pts = 300 + this.shift * 30;
+    this.score += pts;
+    this.stats.selfies = (this.stats.selfies || 0) + 1;
+    this.punchScore();
+    const P = TEXTS.modes.popups;
+    this.popup(new THREE.Vector3(c.x, 2.25 * c.worldScale + 0.5, c.z), P.selfie, 'crit', P.selfieSub(pts));
+    this.fx.ring(face, 0xffffff, 1.25, 0.26);
+    this.fx.critBurst(face, this.camera.position);
+    this.sound.play('dodge', { vol: 0.7, rate: 1.75, minGap: 0 });
+    this.trauma = Math.min(1, this.trauma + 0.08);
+    this.selfieFlash = 1;
+    this.clipPulse(0.55, '#ffffff');
+    this.pushChat(P.selfie, true);
+  }
+
+  /** Общее состояние цели для HUD и условия победы. */
+  objectiveState() {
+    if (this.gameMode === 'eggs') {
+      const total = this.eggsTotal || 0;
+      const rem = this.eggsLeft();
+      return { remaining: rem, total, progress: total ? Math.round(((total - rem) / total) * 100) : 0 };
+    }
+    if (this.gameMode === 'selfie') {
+      const total = this.crocs.length;
+      let done = 0;
+      for (const c of this.crocs) if (c.selfieDone) done += 1;
+      return { remaining: total - done, total, progress: total ? Math.round((done / total) * 100) : 0 };
+    }
+    const remaining = this.landCount();
+    const total = this.crocs.length;
+    if (this.gameMode === 'boss') return { remaining: Math.min(1, remaining), total: total ? 1 : 0, progress: remaining === 0 ? 100 : 0 };
+    return { remaining, total, progress: total ? Math.round(((total - remaining) / total) * 100) : 0 };
+  }
+
+  objectiveDone() {
+    if (this.gameMode === 'eggs') return !!this.eggsTotal && this.eggsLeft() === 0;
+    if (this.gameMode === 'selfie') return this.crocs.length > 0 && this.crocs.every((c) => c.selfieDone);
+    return this.landCount() === 0;
+  }
+
+  /** Короткий отказ, когда в выбранном режиме это действие не работает. */
+  modeBlocked(which, pos = null) {
+    const P = TEXTS.modes.popups;
+    const word = which === 'onlySand' ? P.onlySand : which === 'onlyPoop' ? P.onlyPoop : P.onlySelfie;
+    const sub = which === 'onlySand' ? P.onlySandSub : which === 'onlyPoop' ? P.onlyPoopSub : P.onlySelfieSub;
+    this.popup(pos || this.frontPopupPos(1.9), word, 'miss', sub);
+    this.sound.play('swing', { vol: 0.32, rate: 1.42, minGap: 160 });
   }
 
   getAimedPoop() {
@@ -612,7 +948,13 @@ export class Game {
   populateShift(n, demo = false) {
     this.clearCrocs();
 
-    const count = Math.min(4 + n, 9);
+    const gm = demo ? 'normal' : this.gameMode;
+    // Серия побед без гибели поднимает уровень сложности: больше крокодилов, быстрее и злее
+    const streak = demo ? 0 : this.streak || 0;
+    const lvl = n + streak;
+    const bossDef = demo ? null : this.bossForShift(n, gm);
+    this.bossDef = bossDef;
+    const count = bossDef && gm === 'boss' ? 1 : Math.min(4 + n + Math.floor(streak / 2), 11);
     let points;
     if (demo || n === 1) {
       points = SPAWN_POINTS.slice(0, count);
@@ -621,8 +963,8 @@ export class Game {
     }
 
     const names = shuffled(CROC_NAMES);
-    const baseHp = 3 + Math.floor((n - 1) / 2);
-    const bossIndex = !demo && n >= 3 ? 0 : -1;
+    const baseHp = 3 + Math.floor((lvl - 1) / 2);
+    const bossIndex = bossDef ? 0 : -1;
 
     const hooks = {
       onBite: (c, dmg) => this.handleBite(c, dmg),
@@ -644,9 +986,13 @@ export class Game {
     for (let i = 0; i < count; i++) {
       const p = points[i];
       const isBoss = i === bossIndex;
-      const hp = isBoss ? baseHp + 3 : baseHp;
-      const name = isBoss ? TEXTS.bossName : names[i % names.length];
+      const def = isBoss ? bossDef : null;
+      const hp = isBoss
+        ? baseHp + 2 + Math.ceil(((def && def.hpBonus) || 3) / 2) + Math.min(4, Math.floor(streak / 2))
+        : baseHp;
+      const name = isBoss && def ? def.name : names[i % names.length];
       const yaw = Math.atan2(ARENA.playerStart.x - p.x, ARENA.playerStart.z - p.z) + rand(-0.25, 0.25);
+      const fast = !!(def && def.chase > 1.1);
 
       const croc = new Crocodile(this.scene, {
         id: i,
@@ -656,21 +1002,21 @@ export class Game {
         x: p.x,
         z: p.z,
         yaw,
-        color: isBoss ? 0x4b652f : CROC_PALETTE[i % CROC_PALETTE.length],
-        sizeScale: isBoss ? 1.2 : rand(0.85, 1.15),
-        hasHorns: Math.random() < 0.4,
-        scuteRows: Math.random() < 0.5 ? 1 : 2,
-        hueShift: rand(-0.08, 0.08),
-        chaseSpeed: 2.0 + n * 0.08,
+        color: isBoss ? (def && def.color) || 0x4b652f : CROC_PALETTE[i % CROC_PALETTE.length],
+        sizeScale: isBoss ? (def && def.size) || 1.2 : rand(0.85, 1.15),
+        hasHorns: isBoss ? (def && def.horns) ?? true : Math.random() < 0.4,
+        scuteRows: isBoss ? (def && def.scutes) || 2 : Math.random() < 0.5 ? 1 : 2,
+        hueShift: isBoss ? 0 : rand(-0.08, 0.08),
+        chaseSpeed: (2.0 + lvl * 0.08) * (def ? def.chase || 1 : 1),
         // Убегает чуть медленнее игрока (4.6), чтобы его можно было догнать и хлопнуть ещё раз
-        fleeSpeed: 3.85 + n * 0.05,
-        turnSpeed: 1.2 + n * 0.03,
-        windupTime: Math.max(0.72, 1.08 - (n - 1) * 0.035),
-        recoverTime: Math.max(0.78, 1.08 - (n - 1) * 0.03),
+        fleeSpeed: Math.min(4.3, 3.85 + lvl * 0.05),
+        turnSpeed: (1.2 + lvl * 0.03) * (fast ? 1.15 : 1),
+        windupTime: Math.max(0.56, (1.08 - (lvl - 1) * 0.035) * (def ? def.windup || 1 : 1)),
+        recoverTime: Math.max(0.62, 1.08 - (lvl - 1) * 0.03),
         lungeDur: 0.28,
-        lungeSpeed: 12.6 + n * 0.16,
-        biteDamage: Math.min(46, 30 + (n - 1) * 1.6),
-        aggroRadius: Math.min(10.5, 8.2 + (n - 1) * 0.25),
+        lungeSpeed: (12.6 + lvl * 0.16) * (def ? def.lunge || 1 : 1),
+        biteDamage: Math.min(62, (30 + (lvl - 1) * 1.6) * (def ? def.bite || 1 : 1)),
+        aggroRadius: Math.min(11.5, 8.2 + (lvl - 1) * 0.25),
         night: this.night,
         openMouth: this.night ? false : i === 1 || isBoss ? false : i === 0 ? true : undefined,
         hooks,
@@ -777,7 +1123,10 @@ export class Game {
 
   toggleMute() {
     const muted = this.sound.toggleMute();
-    if (muted) this.operatorShutUp();
+    if (muted) {
+      this.operatorShutUp();
+      if (this.trailer && this.trailer.active) this.trailer._shutUp();
+    }
     this.dom.muteBtn.textContent = muted ? '🔇' : '🔊';
     this.dom.muteBtn.setAttribute('aria-label', muted ? TEXTS.a11y.muteOn : TEXTS.a11y.muteOff);
     this.dom.muteBtn.classList.toggle('is-muted', muted);
@@ -1192,8 +1541,11 @@ export class Game {
     this.run = { bonks: 0, crits: 0, sandHits: 0, sent: 0, hitsTaken: 0, bestCombo: 0, time: 0, shifts: 0, poops: 0 };
     this.score = 0;
     this.runBest = false;
+    this.streak = 0;
+    this.deathStreak = 0;
     this._bossCutsceneSeen = false;
     this._nightCutsceneSeen = false;
+    this.clearEggs();
     // Первый запуск начинается не со слайдов, а с живой сцены: герой лезет через забор
     this.startShift(1, opts.intro ? { climb: true } : {});
   }
@@ -1208,9 +1560,13 @@ export class Game {
 
   startShift(n, opts = {}) {
     this.shift = n;
-    this.night = isNightShift(n);
-    // Погода и время суток чередуются от смены к смене: закат, ночь, полдень, гроза, рассвет, туман, пасмурность
-    this.weather = weatherForShift(n);
+    const gm = this.gameMode;
+    const bossDef = this.bossForShift(n, gm);
+    // Ночь больше не включается по чётным сменам: она только в селфи со спящими и у ночных боссов.
+    // Остальные режимы идут днём с разной погодой: закат, полдень, пасмурность, рассвет.
+    this.weather = weatherForMode(gm, n, bossDef && bossDef.weather);
+    this.night = isNightWeather(this.weather);
+    this.poopsEnabled = gm !== 'selfie' && gm !== 'sand';
     if (this.world.setWeather) this.world.setWeather(this.weather);
     else if (this.world.setNight) this.world.setNight(this.night);
     this.mode = 'playing';
@@ -1267,13 +1623,17 @@ export class Game {
     this.pooped = false;
     this.viewmodel.setPoopLoaded(false);
     this.clearPoops();
+    this.clearEggs();
+    this.selfieActive = null;
+    this.selfieFlash = 0;
     this.resetTikTok();
     this.dom.btnSneak?.classList.remove('is-active');
 
     // Первые секунды смены крокодилы только принюхиваются и не бросаются в атаку
-    this.crocGrace = CROC_GRACE;
+    this.crocGrace = gm === 'boss' ? 2.4 : CROC_GRACE;
     this.populateShift(n, false);
     this.spawnPoops();
+    if (gm === 'eggs') this.spawnEggs();
 
     this.fx.reset();
     this.viewmodel.reset();
@@ -1288,9 +1648,10 @@ export class Game {
     this.showScreen(null);
     this.setHudVisible(true);
     this.setTutorialContent(this.night);
-    // Плашка-подсказка висит на первых двух сменах и сама убирается после первого крита или броска
-    this.tutorialWanted = n <= 2;
-    this.dom.tutorial?.classList.toggle('hidden', !this.tutorialWanted || !!opts.cutscene);
+    // Плашка-подсказка в HUD убрана: она дублировала прицел и панель лопаты.
+    // Обучение осталось отдельным роликом «ОБУЧЕНИЕ» в меню.
+    this.tutorialWanted = false;
+    this.dom.tutorial?.classList.add('hidden');
     this.sound.setDuck(1);
 
     this.camera.fov = ARENA.baseFov;
@@ -1316,11 +1677,16 @@ export class Game {
   nextShift() {
     this.sound.unlock();
     const n = this.shift + 1;
+    const gm = this.gameMode;
+    const bossDef = this.bossForShift(n, gm);
     let cut = null;
-    if (n === 3 && !this._bossCutsceneSeen) {
+    if (gm === 'boss') {
+      // В режиме «1 на 1 с боссом» каждый новый ролик начинается с представления нового босса
+      cut = 'boss';
+    } else if (bossDef && !this._bossCutsceneSeen) {
       cut = 'boss';
       this._bossCutsceneSeen = true;
-    } else if (isNightShift(n) && !this._nightCutsceneSeen) {
+    } else if (gm === 'selfie' && !this._nightCutsceneSeen) {
       cut = 'night';
       this._nightCutsceneSeen = true;
     }
@@ -1351,6 +1717,8 @@ export class Game {
   pause() {
     if (this.mode !== 'playing') return;
     this.operatorShutUp();
+    // Рекордер тоже уходит на паузу: иначе после возврата в игру клип обрывался на моменте паузы
+    if (this.recorder && typeof this.recorder.pause === 'function') this.recorder.pause();
     this.mode = 'paused';
     this.attackHeld = false;
     clearKeys(this.keys);
@@ -1374,6 +1742,7 @@ export class Game {
     if (this.mode !== 'paused') return;
     this.sound.unlock();
     this.mode = 'playing';
+    if (this.recorder && typeof this.recorder.resume === 'function') this.recorder.resume();
     this.showScreen(null);
     this.sound.setDuck(1);
     this.lockPointer();
@@ -1407,6 +1776,9 @@ export class Game {
     this.throwT = -1;
     this.qteDodgeT = -1;
     this.ending = null;
+    this.streak = 0;
+    this.clearEggs();
+    this.selfieActive = null;
     if (this.world.setWeather) this.world.setWeather('sunset');
     else if (this.world.setNight) this.world.setNight(false);
     this.clearPoops();
@@ -1414,6 +1786,7 @@ export class Game {
     this.viewmodel.setPoopLoaded(false);
     this.dom.stealthHud.classList.add('hidden');
     this.showScreen('title');
+    this.renderModePicker();
     this.setHudVisible(false);
     this.hideLabels();
     this.dom.crocLabels.classList.add('hidden');
@@ -1447,6 +1820,11 @@ export class Game {
 
   finishShift() {
     if (this.mode !== 'playing') return;
+    // Победа без гибели продлевает серию: следующая смена станет сложнее
+    this.streak = (this.streak || 0) + 1;
+    this.clearEggs();
+    this.selfieActive = null;
+    this.clipPulse(0.95, '#50fa7b');
     // Если в момент победы другая пасть была в прыжке, QTE снимаем: иначе полоса и слоу-мо остались бы поверх финала
     this.clearQte();
     this.qteCamK = 0;
@@ -1475,7 +1853,9 @@ export class Game {
     this.setHudVisible(false);
     this.hideTutorial();
 
-    const bonus = Math.round(this.player.hp) * 10;
+    // Бонус за здоровье плюс награда за серию побед подряд
+    const streakBonus = this.streak > 1 ? (this.streak - 1) * 40 : 0;
+    const bonus = Math.round(this.player.hp) * 10 + streakBonus;
     this.score += bonus;
     this.stats.bonus = bonus;
     this.stats.score = this.score - this.shiftStartScore;
@@ -1511,6 +1891,9 @@ export class Game {
     }
     if (this.stats.hitsTaken === 1) lead += ` ${res.leads.oneBite}`;
     if (this.stats.poops > 0) lead += ` Говно-бонков: ${this.stats.poops}.`;
+    if (this.gameMode === 'eggs') lead += ` Яиц собрано: ${this.stats.eggs || 0}.`;
+    if (this.gameMode === 'selfie') lead += ` Селфи сделано: ${this.stats.selfies || 0}.`;
+    if (this.streak >= 2) lead += ` ${TEXTS.modes.streakLead(this.streak)}`;
     d.resLead.textContent = lead;
 
     d.resBadge.classList.toggle('hidden', this.shift < 5);
@@ -1549,6 +1932,12 @@ export class Game {
 
   startDeath() {
     if (this.mode !== 'playing') return;
+    // Гибель обнуляет серию побед: в следующий заход сложность снова начнётся с базовой
+    this.deathStreak = this.streak || 0;
+    this.streak = 0;
+    this.clearEggs();
+    this.selfieActive = null;
+    this.clipPulse(1.0, '#ff4d6d');
     this.operatorShutUp();
     this.mode = 'dying';
     this.player.dead = true;
@@ -1573,10 +1962,25 @@ export class Game {
     this.ending = null;
     this.deathT = 0;
     this.deathRollSign = Math.random() < 0.5 ? 1 : -1;
+    this.deathOrbitSide = Math.random() < 0.5 ? 1 : -1;
     this.pendingGameoverSound = 0.42;
+    // Ближайший крокодил в момент гибели: от него камера отъезжает по дуге, чтобы не лезть в текстуры
+    let nearCroc = null;
+    let nearD = Infinity;
+    for (const c of this.crocs) {
+      if (c.inPool) continue;
+      const d = Math.hypot(c.x - this.player.x, c.z - this.player.z);
+      if (d < nearD) {
+        nearD = d;
+        nearCroc = c;
+      }
+    }
+    this.deathCamCroc = nearCroc;
 
     this.exitPointerLock();
     this.viewmodel.setVisible(false);
+    // В момент гибели камера переходит в вид со стороны: модель героя снова видна
+    if (this.avatar) this.avatar.group.visible = true;
     this.setHudVisible(false);
     this.dom.crocLabels.classList.add('hidden');
     this.dom.deathShade.classList.remove('hidden');
@@ -1696,7 +2100,9 @@ export class Game {
     this.endClip('gameover');
 
     const d = this.dom;
-    d.goSub.textContent = TEXTS.death.gameoverLead(this.shift, SHIFT_NAMES[(this.shift - 1) % SHIFT_NAMES.length], this.run.poops);
+    let goLead = TEXTS.death.gameoverLead(this.shift, SHIFT_NAMES[(this.shift - 1) % SHIFT_NAMES.length], this.run.poops);
+    if (this.deathStreak > 0) goLead += ` Серия побед: ${this.deathStreak}.`;
+    d.goSub.textContent = goLead;
     d.goShift.textContent = String(this.shift);
     d.goScore.textContent = formatScore(this.score);
     d.goBonks.textContent = formatScore(this.run.bonks);
@@ -1709,6 +2115,13 @@ export class Game {
   // ============================================================
   //  ДРУГ-ОПЕРАТОР И РОЛИК ДЛЯ TIKTOK
   // ============================================================
+
+  /** Передать в монтаж ролика импульс: зум-панч, вспышку и тряску на важном событии. */
+  clipPulse(amount = 0.6, color = '#ffe600') {
+    if (this.recorder && this.recorder.recording && typeof this.recorder.pulse === 'function') {
+      this.recorder.pulse(amount, color);
+    }
+  }
 
   /** Сбросить запись и готовый ролик (выход в меню, новый дубль). */
   resetClip() {
@@ -2072,8 +2485,9 @@ export class Game {
     let ty = 1.35;
     let tz = z - 0.5;
     if (t < tA) {
+      // Разбег снимаем справа: слева героя закрывает столб арки, а из центра проёма видны и он, и площадь
       const k = easeInOut(clamp(t / tA, 0, 1));
-      cx = -5.0 + 0.3 * k;
+      cx = 0.8 - 5.5 * k;
       cy = 2.85 + 0.05 * k;
       cz = 15.7 + 0.4 * k;
       tx = CLIMB.laneX + 0.35 + 0.2 * k;
@@ -2492,6 +2906,14 @@ export class Game {
     if (this.mode !== 'playing') return false;
     const p = this.player;
     if (p.sandLoaded || this.pooped || p.sandCooldown > 0) return false;
+    if (this.gameMode === 'poop') {
+      this.modeBlocked('onlyPoop');
+      return false;
+    }
+    if (this.gameMode === 'selfie') {
+      this.modeBlocked('onlySelfie');
+      return false;
+    }
     p.digT = -1;
     p.digProgress = 0;
     p.poopDigT = -1;
@@ -2578,6 +3000,10 @@ export class Game {
     if (this.mode !== 'playing') return false;
     const p = this.player;
     if (this.pooped || p.sandLoaded || p.sandCooldown > 0) return false;
+    if (this.gameMode === 'sand' || this.gameMode === 'selfie') {
+      this.modeBlocked(this.gameMode === 'sand' ? 'onlySand' : 'onlySelfie');
+      return false;
+    }
     const pile = this.getAimedPoop();
     if (!pile) return false;
     p.poopDigT = -1;
@@ -2714,13 +3140,24 @@ export class Game {
     const p = this.player;
 
     // Сначала лопата поддевает кучку на песке (быстрый вариант, если штык свободен)
-    const pile = this.getAimedPoop();
+    const pile = this.poopsEnabled ? this.getAimedPoop() : null;
     if (pile && !p.sandLoaded && p.sandCooldown <= 0) {
       if (this.finishPoopScoop(pile)) return;
     }
 
     const target = this.getAimedCroc('shovel');
     if (!target) return;
+
+    // В режимах «только песок», «только говно» и «селфи» лопата не наносит урона:
+    // вместо бонка показываем, чем именно нужно работать
+    if (this.gameMode === 'sand' || this.gameMode === 'poop' || this.gameMode === 'selfie') {
+      const impact = target.getImpactWorld(new THREE.Vector3());
+      const which = this.gameMode === 'sand' ? 'onlySand' : this.gameMode === 'poop' ? 'onlyPoop' : 'onlySelfie';
+      this.modeBlocked(which, impact);
+      this.viewmodel.onHit(false);
+      this.trauma = Math.min(1, this.trauma + 0.16);
+      return;
+    }
 
     let dirX = target.x - p.x;
     let dirZ = target.z - p.z;
@@ -2799,6 +3236,7 @@ export class Game {
       type = 'bonk';
     }
     this.popup(impact, word, type, sub);
+    this.clipPulse(result.fled ? 1.0 : isCrit || stink || result.chased ? 0.85 : 0.55, stink ? '#d9a25c' : '#ffe600');
 
     // Догнал убегающего или попал в крит: удар звучит и трясёт экран как самый тяжёлый
     const heavy = isCrit || stink || result.chased;
@@ -2841,9 +3279,32 @@ export class Game {
   throwSand() {
     if (this.mode !== 'playing') return;
     const p = this.player;
-    if (p.sandCooldown > 0) return;
     const isPoop = this.pooped && !p.sandLoaded;
     if (!p.sandLoaded && !isPoop) return;
+    if (!isPoop && this.gameMode === 'poop') {
+      p.sandLoaded = false;
+      p.digT = -1;
+      p.digProgress = 0;
+      this.viewmodel.setPoopLoaded(false);
+      this.modeBlocked('onlyPoop');
+      return;
+    }
+    if (this.gameMode === 'selfie') {
+      p.sandLoaded = false;
+      this.pooped = false;
+      p.digT = -1;
+      p.digProgress = 0;
+      this.viewmodel.setPoopLoaded(false);
+      this.modeBlocked('onlySelfie');
+      return;
+    }
+    if (isPoop && this.gameMode === 'sand') {
+      this.pooped = false;
+      this.viewmodel.setPoopLoaded(false);
+      this.modeBlocked('onlySand');
+      return;
+    }
+    if (p.sandCooldown > 0) return;
 
     p.sandCooldown = isPoop ? POOP.cooldown : SAND.cooldown;
     p.sandLoaded = false;
@@ -2968,6 +3429,7 @@ export class Game {
     if (isPoop) sub += TEXTS.popups.poopFaceTag;
     if (c.isBoss) sub += TEXTS.popups.bossDownTag;
     this.popup(mouth, isPoop ? pick(POOP_WORDS) : pick(SAND_WORDS), isPoop ? 'poop' : 'sand', sub);
+    this.clipPulse(isPoop ? 0.9 : 0.72, isPoop ? '#d9a25c' : '#00f2ea');
 
     this.sound.play(isPoop ? 'sandHit' : 'sandHit', { vol: 1.0, minGap: 0, rate: isPoop ? 0.7 : 1 });
     this.trauma = Math.min(1, this.trauma + (isPoop ? 0.42 : 0.3));
@@ -3003,6 +3465,7 @@ export class Game {
       let sub = `+${formatScore(pts)}${mult > 1 ? `  ×${mult}` : ''}${pt.faceTag}`;
       if (res.fled) sub += pt.stinkTag;
       this.popup(face, pick(POOP_WORDS), 'poop', sub);
+      this.clipPulse(0.6, '#d9a25c');
       this.trauma = Math.min(1, this.trauma + 0.26);
       this.fovPunch += 3.2;
       this.hitStop = Math.max(this.hitStop, 0.055);
@@ -3143,6 +3606,7 @@ export class Game {
     // Камера QTE всегда слева от героя: друг с телефоном снимает справа и не перекрывает кадр
     this.qteCamSide = -1;
     this.qteCamPhaseK = 0;
+    this.qteOrbitT = 0;
     // На время QTE переходим в вид от третьего лица: герой и атака видны со стороны
     if (this.avatar) this.avatar.group.visible = true;
     this.viewmodel.setVisible(false);
@@ -3162,6 +3626,7 @@ export class Game {
     this.qteShowPhase();
     this.sound.play('swing', { vol: 0.5, rate: 0.42, minGap: 0 });
     this.sound.synthSlowIn({ vol: 0.8 });
+    this.clipPulse(0.8, '#00f2ea');
   }
 
   clearQte() {
@@ -3275,9 +3740,11 @@ export class Game {
     this.sound.play('dodge', { vol: 0.72, rate: 1.2, minGap: 0 });
     this.trauma = Math.min(1, this.trauma + 0.2);
     this.fovPunch += 5;
-    this.slowmoT = Math.max(this.slowmoT, 1.0);
+    this.clipPulse(0.7, '#00f2ea');
+    this.slowmoT = Math.max(this.slowmoT, 1.45);
     q.phase = 2;
     this.qteCamPhaseK = 0;
+    this.qteOrbitT = Math.min(this.qteOrbitT || 0, 0.9);
     this.qteShowPhase();
     return true;
   }
@@ -3377,6 +3844,7 @@ export class Game {
     p.hp = Math.max(0, p.hp - damage);
     p.invuln = 0.95;
     p.bites = (p.bites || 0) + 1;
+    this.clipPulse(1.0, '#ff4d6d');
     p.hitT = 0;
     this.hurtFlash = 1;
     this.combo = 0;
@@ -3645,11 +4113,56 @@ export class Game {
     let pitch = p.pitch + crouchK * 0.03;
 
     if (dying) {
-      const k = easeInOut(clamp(this.deathT / 0.85, 0, 1));
-      eye = lerp(EYE, 0.36, k);
-      roll += k * 1.12 * this.deathRollSign;
-      pitch = lerp(p.pitch, -0.22, k);
-      yaw += Math.sin(k * 3.0) * 0.05 * (1 - k);
+      // Гибель: камера сразу переходит в вид со стороны (чуть выше и позади героя, со стороны,
+      // противоположной крокодилу) и плавно отъезжает по дуге краном. Стартовая точка вынесена
+      // за пределы модели героя, чтобы в первые кадры камера не проходила сквозь него.
+      const k = easeInOut(clamp(this.deathT / 1.15, 0, 1));
+      if (this.qteCamK > 0) {
+        this.qteCamK += (0 - this.qteCamK) * (1 - Math.exp(-realDt * 13));
+        if (this.qteCamK < 0.002) this.qteCamK = 0;
+      }
+
+      const cr = this.deathCamCroc;
+      let awayA;
+      if (cr) awayA = Math.atan2(p.x - cr.x, p.z - cr.z);
+      else awayA = p.yaw + Math.PI;
+      const side = this.deathOrbitSide || 1;
+      const orbitA = awayA + side * (0.42 + k * 0.85);
+      const radius = 3.9 + Math.sin(k * Math.PI * 0.5) * 1.0;
+      const orbitY = 2.55 + 0.55 * k + Math.sin(time * 0.8) * 0.08;
+      _qteCamPos.set(
+        p.x + Math.sin(orbitA) * radius,
+        Math.max(2.35, orbitY),
+        p.z + Math.cos(orbitA) * radius
+      );
+      // Смотрим на героя и чуть-чуть в сторону крокодила, чтобы в кадре были оба
+      const lookX = cr ? lerp(p.x, cr.x, 0.24) : p.x;
+      const lookZ = cr ? lerp(p.z, cr.z, 0.24) : p.z;
+      _qteCamLook.set(lookX, 0.72, lookZ);
+      // Стартовая точка: за спиной героя и над головой
+      _qteCamPos2.set(p.x + Math.sin(awayA) * 1.15, 2.02, p.z + Math.cos(awayA) * 1.15);
+      _qteObjA.position.copy(_qteCamPos2);
+      _qteObjA.up.set(0, 1, 0);
+      _qteObjA.lookAt(
+        _qteCamPos2.x * 2 - _qteCamLook.x,
+        _qteCamPos2.y * 2 - _qteCamLook.y,
+        _qteCamPos2.z * 2 - _qteCamLook.z
+      );
+      _qteObjB.position.copy(_qteCamPos);
+      _qteObjB.up.set(0, 1, 0);
+      _qteObjB.lookAt(
+        _qteCamPos.x * 2 - _qteCamLook.x,
+        _qteCamPos.y * 2 - _qteCamLook.y,
+        _qteCamPos.z * 2 - _qteCamLook.z
+      );
+      cam.position.copy(_qteCamPos2).lerp(_qteCamPos, k);
+      cam.quaternion.copy(_qteObjA.quaternion).slerp(_qteObjB.quaternion, k);
+      const wantFov = lerp(64, 52, k);
+      if (Math.abs(cam.fov - wantFov) > 0.01) {
+        cam.fov = wantFov;
+        cam.updateProjectionMatrix();
+      }
+      return;
     }
 
     const s = this.trauma * this.trauma;
@@ -3674,35 +4187,51 @@ export class Game {
     if (this.qteCamPhaseK < 0.002) this.qteCamPhaseK = 0;
     let rollTarget = 0;
     if (qOn) {
+      // Камера QTE медленно облетает пару «герой и крокодил» по дуге: в первой фазе
+      // широкий боковой ракурс, во второй - ближе из-за плеча, с доворотом на удар
+      this.qteOrbitT = (this.qteOrbitT || 0) + realDt;
+      const ot = this.qteOrbitT;
       const croc = q.croc;
-      let dx = croc.x - p.x;
-      let dz = croc.z - p.z;
-      const dist = Math.hypot(dx, dz) || 1;
-      dx /= dist;
-      dz /= dist;
-      // Первая фаза: постоянная сторона слева от героя, камера сбоку от линии атаки
-      const side = this.qteCamSide || -1;
-      const px = -dz * side;
-      const pz = dx * side;
+      // Единичный вектор от героя к крокодилу: без нормировки точка взгляда улетала далеко за крокодила
+      // и герой выпадал из кадра
+      const dist = Math.hypot(croc.x - p.x, croc.z - p.z) || 1;
+      const dx = (croc.x - p.x) / dist;
+      const dz = (croc.z - p.z) / dist;
       const midX = (p.x + croc.x) * 0.5;
       const midZ = (p.z + croc.z) * 0.5;
-      const back = clamp(dist * 0.7 + 1.4, 2.8, 5.8);
-      _qteCamPos.set(midX + px * back - dx * 0.9, 1.72 + clamp(dist * 0.05, 0, 0.35), midZ + pz * back - dz * 0.9);
+      // Базовый угол: от крокодила к герою (то есть «за спиной» героя)
+      const baseA = Math.atan2(p.x - croc.x, p.z - croc.z);
+      const side = q.side || this.qteCamSide || -1;
+      const orbit1 = baseA + side * (Math.PI * 0.5 - 0.22) + Math.sin(ot * 1.35) * 0.3 + ot * 0.1 * side;
+      const r1 = clamp(dist * 0.72 + 2.0, 3.3, 6.6);
+      _qteCamPos.set(
+        midX + Math.sin(orbit1) * r1,
+        1.82 + 0.22 * Math.sin(ot * 1.1) + clamp(dist * 0.04, 0, 0.25),
+        midZ + Math.cos(orbit1) * r1
+      );
       // Смотрим в точку между героем и крокодилом, чуть ближе к крокодилу: в кадре оба
       const ahead = dist * 0.56;
-      _qteCamLook.set(p.x + dx * ahead, 0.95, p.z + dz * ahead);
-      rollTarget = 0.035 * side;
+      _qteCamLook.set(p.x + dx * ahead, 0.95 + 0.05 * Math.sin(ot * 1.7), p.z + dz * ahead);
+      rollTarget = 0.045 * side + Math.sin(ot * 1.6) * 0.02;
       if (qPhase2) {
-        // Вторая фаза: из-за плеча с противоположной стороны, ниже и ближе к удару лопатой
-        const side2 = -side;
-        const px2 = -dz * side2;
-        const pz2 = dx * side2;
-        _qteCamPos2.set(p.x - dx * 1.65 + px2 * 2.25, 1.3, p.z - dz * 1.65 + pz2 * 2.25);
-        _qteCamLook2.set(p.x + dx * Math.min(dist * 0.62, 3.1), 0.9, p.z + dz * Math.min(dist * 0.62, 3.1));
+        // Вторая фаза: камера перелетает на противоположную сторону, встаёт за плечом героя
+        // и доворачивает на удар; радиус чуть больше, чтобы в кадр попали и герой, и пасть
+        const orbit2 = baseA - side * (0.76 + Math.sin(ot * 1.9) * 0.24);
+        const r2 = 4.15 + Math.sin(ot * 1.5) * 0.24;
+        _qteCamPos2.set(
+          midX + Math.sin(orbit2) * r2,
+          1.56 + 0.1 * Math.sin(ot * 2.2),
+          midZ + Math.cos(orbit2) * r2
+        );
+        _qteCamLook2.set(
+          p.x + dx * Math.min(dist * 0.42, 1.95),
+          1.0 + 0.05 * Math.sin(ot * 2.5),
+          p.z + dz * Math.min(dist * 0.42, 1.95)
+        );
         const kp = easeInOut(clamp(this.qteCamPhaseK, 0, 1));
         _qteCamPos.lerp(_qteCamPos2, kp);
         _qteCamLook.lerp(_qteCamLook2, kp);
-        rollTarget = lerp(rollTarget, 0.075, kp);
+        rollTarget = lerp(rollTarget, side * 0.07 + Math.sin(ot * 2.1) * 0.025, kp);
       }
     }
     if (this.qteCamK > 0 && !dying) {
@@ -3723,7 +4252,7 @@ export class Game {
       // Голландский наклон меняет знак во второй фазе, поле зрения чуть уже на ударе
       const kp = easeInOut(clamp(this.qteCamPhaseK, 0, 1));
       cam.rotateZ(rollTarget * k);
-      const wantFov = lerp(cam.fov, lerp(55, 49, kp), k);
+      const wantFov = lerp(cam.fov, lerp(55, 52, kp), k);
       if (Math.abs(cam.fov - wantFov) > 0.01) {
         cam.fov = wantFov;
         cam.updateProjectionMatrix();
@@ -3950,12 +4479,20 @@ export class Game {
     this._opLast = now;
     this._opKindAt[kind] = now;
     this.pushChat(line, false, TEXTS.tiktok.operatorName);
-    this._operatorSpeak(line, kind);
+    this._operatorSpeak(line, kind, idx);
     return true;
   }
 
-  _operatorSpeak(text, kind = '') {
+  _operatorSpeak(text, kind = '', lineIndex = -1) {
     if (!text || this.sound.muted) return;
+    // Сначала пробуем заранее озвученный файл: он идёт через WebAudio и попадает в клип.
+    // Если файла ещё нет под рукой, остаётся браузерный синтезатор как запасной вариант.
+    this.operatorShutUp();
+    if (lineIndex >= 0 && typeof this.sound.playVoice === 'function') {
+      const file = kind ? `op-${kind}-${lineIndex}` : '';
+      const dur = this.sound.playVoice(file, { vol: 0.95, rate: 1 });
+      if (dur > 0) return;
+    }
     try {
       const synth = window.speechSynthesis;
       const Utter = window.SpeechSynthesisUtterance;
@@ -3989,6 +4526,7 @@ export class Game {
   }
 
   operatorShutUp() {
+    if (this.sound && typeof this.sound.stopVoice === 'function') this.sound.stopVoice();
     try {
       if (window.speechSynthesis && this._opVoice) window.speechSynthesis.cancel();
     } catch {
@@ -4003,7 +4541,7 @@ export class Game {
     // Копия строки для оверлея ролика: DOM к моменту записи может уже очиститься
     this.chatLines.push({ nick, color, text, big: !!big });
     while (this.chatLines.length > 8) this.chatLines.shift();
-    // Реплики оператора попадают в запись субтитром: голос speechSynthesis в видео не пишется
+    // Реплики оператора дублируются монтажным субтитром; голос при этом пишется в дорожку ролика
     if (overrideNick && this.recorder && this.recorder.recording) this.recorder.showLine(text, overrideNick);
     const chat = this.dom.tiktokChat;
     if (!chat) return;
@@ -4033,9 +4571,19 @@ export class Game {
       }
     };
 
-    set('shift', `${this.shift}|${this.night ? 1 : 0}`, () => {
+    const gm = this.gameMode;
+    const info = this.modeInfo();
+    set('shift', `${this.shift}|${this.night ? 1 : 0}|${gm}|${this.bossDef ? this.bossDef.id : ''}`, () => {
       const num = TEXTS.announce.shift(this.shift);
-      d.hudShift.textContent = this.night ? `${num} · ${TEXTS.announce.nightTag}` : num;
+      let t = this.night ? `${num} · ${TEXTS.announce.nightTag}` : num;
+      if (gm === 'boss' && this.bossDef) t += ` · ${this.bossDef.trait.toUpperCase()}`;
+      d.hudShift.textContent = t;
+    });
+    set('objLabel', info.label, (v) => {
+      if (d.hudObjectiveLabel) d.hudObjectiveLabel.textContent = v;
+    });
+    set('objWord', info.word, (v) => {
+      if (d.hudObjectiveWord) d.hudObjectiveWord.textContent = v;
     });
     set('score', this.score, (v) => {
       d.hudScore.textContent = formatScore(v);
@@ -4052,17 +4600,36 @@ export class Game {
       }
     });
 
-    const remaining = this.landCount();
-    const total = this.crocs.length;
-    const prog = total ? Math.round(((total - remaining) / total) * 100) : 0;
-    set('remaining', remaining, (v) => {
+    const obj = this.objectiveState();
+    set('remaining', obj.remaining, (v) => {
       d.hudRemaining.textContent = String(v);
     });
-    set('total', total, (v) => {
+    set('total', obj.total, (v) => {
       d.hudTotal.textContent = `/ ${v}`;
     });
-    set('prog', prog, (v) => {
+    set('prog', obj.progress, (v) => {
       d.hudProgressFill.style.width = `${v}%`;
+    });
+
+    // Строка режима: подсказка по механике, имя босса, прогресс селфи или серия побед
+    const P = TEXTS.modes.popups;
+    let modeText = info.rule || '';
+    if (gm === 'selfie') {
+      const c = this.selfieActive;
+      if (c) {
+        const n = clamp(Math.round(((c.selfieT || 0) / SELFIE_HOLD) * 8), 0, 8);
+        modeText = `🤳 ${P.selfieAim} ${'▰'.repeat(n)}${'▱'.repeat(8 - n)}`;
+      }
+    } else if (gm === 'boss' && this.bossDef) {
+      modeText = `👑 ${this.bossDef.name}: ${this.bossDef.trait}`;
+    }
+    const streakOn = this.streak > 0;
+    if (streakOn) modeText = modeText ? `${TEXTS.modes.streak(this.streak)} · ${modeText}` : TEXTS.modes.streak(this.streak);
+    set('modeText', modeText, (v) => {
+      if (!d.hudMode) return;
+      d.hudMode.textContent = v;
+      d.hudMode.classList.toggle('hidden', !v);
+      d.hudMode.classList.toggle('is-streak', !!v && streakOn && !info.rule && gm !== 'selfie' && gm !== 'eggs');
     });
 
     set('hp', Math.ceil(p.hp), (v) => {
@@ -4198,8 +4765,23 @@ export class Game {
   //  СЮЖЕТНЫЕ КАТСЦЕНЫ
   // ============================================================
 
-  getCutsceneSlides(type) {
-    // Тексты заставок живут в TEXTS.cutscenes: intro, boss, night
+  getCutsceneSlides(type, n = this.shift) {
+    // Тексты заставок живут в TEXTS.cutscenes: intro, boss, night.
+    // Заставка босса собирается по тому, какой именно босс вышел в этой смене.
+    if (type === 'boss') {
+      const b = this.bossForShift(n, this.gameMode) || (TEXTS.bosses && TEXTS.bosses[0]);
+      if (b) {
+        return [
+          {
+            shot: 'boss1',
+            kicker: `ТОП-КРОКОДИЛ${b.trait ? ' · ' + b.trait.toUpperCase() : ''}`,
+            chapter: TEXTS.announce.shift(n),
+            title: b.name.toUpperCase(),
+            text: b.text,
+          },
+        ];
+      }
+    }
     return TEXTS.cutscenes[type] || TEXTS.cutscenes.night;
   }
 
@@ -4235,7 +4817,7 @@ export class Game {
   }
 
   beginCutscene(type, n) {
-    const slides = this.getCutsceneSlides(type);
+    const slides = this.getCutsceneSlides(type, n);
     this.cutscene = { type, slides, index: 0, t: 0, n };
     this.mode = 'cutscene';
     this.attackHeld = false;
@@ -4540,9 +5122,12 @@ export class Game {
       this.separateCrocs();
       this.updateProjectiles(simDt);
       this.updatePoops(simDt, time);
+      this.updateEggs(simDt, time);
+      this.updateSelfie(simDt);
       if (this.mode !== 'playing') return;
 
-      if (!this.endPending && this.landCount() === 0) {
+      // Условие победы зависит от режима: бассейн, все яйца или все селфи
+      if (!this.endPending && this.objectiveDone()) {
         this.endPending = true;
         this.endDelay = 0.85;
       }

@@ -1137,9 +1137,17 @@ function createGrass(scene) {
   const dry = new THREE.Color(0xa39055);
   for (let i = 0; i < count; i++) {
     const inside = i % 6 === 0;
-    const a = rand(0, TAU);
-    const R = inside ? rand(18.9, 20.2) : rand(21.2, 32);
-    const p = polar(a, R);
+    let p = { x: 0, z: 0 };
+    for (let tries = 0; tries < 12; tries++) {
+      const a = rand(0, TAU);
+      const R = inside ? rand(18.9, 20.2) : rand(21.2, 32);
+      p = polar(a, R);
+      if (inside) break;
+      // На площади перед аркой (эллипс вокруг 1.8; 25.3) травы нет, там плитка
+      const ex = (p.x - 1.8) / 6.7;
+      const ez = (p.z - 25.3) / 3.8;
+      if (ex * ex + ez * ez > 1) break;
+    }
     dummy.position.set(p.x, 0, p.z);
     dummy.rotation.set(0, rand(0, TAU), 0);
     const s = rand(0.7, 1.55);
@@ -1507,6 +1515,225 @@ function createShack() {
   return g;
 }
 
+// ============================================================
+//  ПЛОЩАДЬ ПЕРЕД АРКОЙ: ПЛИТКА, ОГРАЖДЕНИЕ ОЧЕРЕДИ, ЛАВОЧКА,
+//  УРНА, ФОНАРЬ, АФИША И СКАМЕЙКА. Видна в стартовом перелазе.
+// ============================================================
+
+function makePlazaTexture() {
+  const W = 512;
+  const H = 320;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#8a7359';
+  ctx.fillRect(0, 0, W, H);
+  const rows = 8;
+  const cols = 6;
+  const th = H / rows;
+  const tw = W / cols;
+  for (let r = 0; r < rows; r++) {
+    for (let k = -1; k <= cols; k++) {
+      const x = k * tw + (r % 2 ? tw / 2 : 0);
+      const y = r * th;
+      const tone = 194 + Math.round(rand(-18, 14));
+      ctx.fillStyle = `rgb(${tone + 18}, ${tone - 2}, ${tone - 34})`;
+      roundedRect(ctx, x + 3, y + 3, tw - 6, th - 6, 8);
+      ctx.fill();
+      if (Math.random() < 0.32) {
+        ctx.fillStyle = `rgba(96, 66, 38, ${rand(0.06, 0.16)})`;
+        roundedRect(ctx, x + 3, y + 3, tw - 6, th - 6, 8);
+        ctx.fill();
+      }
+    }
+  }
+  // Песчинки и потёртости, чтобы плитка не выглядела стерильной
+  for (let i = 0; i < 700; i++) {
+    ctx.fillStyle = Math.random() < 0.5 ? 'rgba(70, 48, 28, 0.16)' : 'rgba(255, 240, 210, 0.14)';
+    const s = rand(1, 3);
+    ctx.fillRect(rand(0, W), rand(0, H), s, s);
+  }
+  const texture = new THREE.CanvasTexture(c);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  return texture;
+}
+
+function makeProgramTexture() {
+  return makeSignTexture({
+    width: 1120,
+    height: 500,
+    bg: '#2f4b43',
+    border: '#3b2417',
+    planks: true,
+    lines: [
+      { text: 'СЕГОДНЯ В КРОКОПАРКЕ', size: 86, y: 92, color: '#ffd166' },
+      { text: '12:00 КОРМЛЕНИЕ КРОКОДИЛОВ', size: 50, y: 200, color: '#ffeccf', family: '"Rubik", sans-serif', weight: 800 },
+      { text: '15:00 ПЛАНОВОЕ КУПАНИЕ', size: 50, y: 282, color: '#ffeccf', family: '"Rubik", sans-serif', weight: 800 },
+      { text: '18:00 ПОБЕГ СМОТРИТЕЛЯ (ЕСЛИ ПОЛУЧИТСЯ)', size: 44, y: 372, color: '#ffb347', family: '"Rubik", sans-serif', weight: 800 },
+      { text: 'БИЛЕТЫ НЕ ВОЗВРАЩАЮТСЯ. КРОКОДИЛЫ ТОЖЕ.', size: 34, y: 446, color: '#cfe3d6', family: '"Rubik", sans-serif', weight: 700, shadow: false },
+    ],
+  });
+}
+
+/** Доска объявлений на двух стойках, повёрнутая лицом в заданную сторону (ry, как rotation.y). */
+function createStandBoard({ x, z, ry, width, height, y = 2.15, texture }) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  g.rotation.y = ry;
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x4a2c19, roughness: 0.92, flatShading: true });
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(width + 0.28, height + 0.24, 0.14), frameMat);
+  frame.position.y = y;
+  frame.castShadow = true;
+  g.add(frame);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(width, height), new THREE.MeshStandardMaterial({ map: texture, roughness: 0.82 }));
+  face.position.set(0, y, 0.075);
+  g.add(face);
+  // Крыша-козырёк, чтобы щит читался как уличный стенд
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(width + 0.7, 0.09, 0.5), frameMat);
+  roof.position.set(0, y + height / 2 + 0.24, 0.06);
+  roof.rotation.x = 0.16;
+  roof.castShadow = true;
+  g.add(roof);
+  const postGeo = new THREE.BoxGeometry(0.18, y + height / 2 + 0.2, 0.18);
+  for (const side of [-1, 1]) {
+    const post = new THREE.Mesh(postGeo, frameMat);
+    post.position.set(side * (width / 2 - 0.35), (y + height / 2 + 0.2) / 2, -0.1);
+    post.castShadow = true;
+    g.add(post);
+  }
+  return g;
+}
+
+function createBench(x, z, ry) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  g.rotation.y = ry;
+  const wood = new THREE.MeshStandardMaterial({ color: 0x8a552e, roughness: 0.9, flatShading: true });
+  const iron = new THREE.MeshStandardMaterial({ color: 0x2e2a28, roughness: 0.6, metalness: 0.45, flatShading: true });
+  for (let i = 0; i < 3; i++) {
+    const slat = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.07, 0.16), wood);
+    slat.position.set(0, 0.5, -0.2 + i * 0.2);
+    slat.castShadow = true;
+    g.add(slat);
+  }
+  for (let i = 0; i < 2; i++) {
+    const back = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.17, 0.06), wood);
+    back.position.set(0, 0.84 + i * 0.22, -0.36 - i * 0.045);
+    back.castShadow = true;
+    g.add(back);
+  }
+  for (const sx of [-0.8, 0.8]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.5, 0.52), iron);
+    leg.position.set(sx, 0.25, 0.0);
+    leg.castShadow = true;
+    g.add(leg);
+    const brace = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.72, 0.07), iron);
+    brace.position.set(sx, 0.72, -0.44);
+    brace.rotation.x = -0.16;
+    g.add(brace);
+  }
+  return g;
+}
+
+function createLitterBin(x, z) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x3d6a62, roughness: 0.8, flatShading: true });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x2c2724, roughness: 0.6, metalness: 0.4, flatShading: true });
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.26, 0.82, 10), bodyMat);
+  body.position.y = 0.45;
+  body.castShadow = true;
+  g.add(body);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.31, 0.045, 5, 12), trimMat);
+  rim.rotation.x = Math.PI / 2;
+  rim.position.y = 0.86;
+  g.add(rim);
+  const lid = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.2, 10), trimMat);
+  lid.position.y = 0.98;
+  g.add(lid);
+  const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.36, 0.1, 10), trimMat);
+  foot.position.y = 0.05;
+  g.add(foot);
+  return g;
+}
+
+/** Фонарь на столбе: светится в сумерках и ночью через world.zooGlow / world.zooLights. */
+function createLampPost(x, z) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  const iron = new THREE.MeshStandardMaterial({ color: 0x2b2624, roughness: 0.62, metalness: 0.45, flatShading: true });
+  const glowMat = new THREE.MeshStandardMaterial({ color: 0xffe0a0, emissive: 0xffa63e, emissiveIntensity: 1.05, roughness: 0.4, flatShading: true });
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.32, 0.42, 8), iron);
+  base.position.y = 0.21;
+  base.castShadow = true;
+  g.add(base);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.11, 3.7, 7), iron);
+  pole.position.y = 2.25;
+  pole.castShadow = true;
+  g.add(pole);
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.1, 0.16, 8), iron);
+  collar.position.y = 4.08;
+  g.add(collar);
+  const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.15, 0.42, 8), glowMat);
+  glass.position.y = 4.36;
+  g.add(glass);
+  const cap = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.26, 8), iron);
+  cap.position.y = 4.7;
+  cap.castShadow = true;
+  g.add(cap);
+  const light = new THREE.PointLight(0xffb45c, 9, 11, 2);
+  light.position.set(0, 4.3, 0);
+  g.add(light);
+  g.userData.glowMats = [glowMat];
+  g.userData.light = light;
+  return g;
+}
+
+/** Верёвочное ограждение очереди: столбики с провисающими канатами между ними. */
+function createRopeLine(points) {
+  const g = new THREE.Group();
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x5c3620, roughness: 0.92, flatShading: true });
+  const brassMat = new THREE.MeshStandardMaterial({ color: 0xd9a441, roughness: 0.42, metalness: 0.55, flatShading: true });
+  const ropeMat = new THREE.MeshStandardMaterial({ color: 0xb5483a, roughness: 0.9, flatShading: true });
+  const postGeo = new THREE.CylinderGeometry(0.075, 0.095, 0.92, 7);
+  const capGeo = new THREE.SphereGeometry(0.11, 8, 6);
+  for (const [x, z] of points) {
+    const post = new THREE.Mesh(postGeo, woodMat);
+    post.position.set(x, 0.46, z);
+    post.castShadow = true;
+    g.add(post);
+    const cap = new THREE.Mesh(capGeo, brassMat);
+    cap.position.set(x, 0.98, z);
+    g.add(cap);
+  }
+  // Канат между соседними столбиками: три коротких отрезка с провисанием посередине
+  for (let i = 0; i < points.length - 1; i++) {
+    const [ax, az] = points[i];
+    const [bx, bz] = points[i + 1];
+    const segs = 4;
+    for (let s = 0; s < segs; s++) {
+      const u0 = s / segs;
+      const u1 = (s + 1) / segs;
+      const y0 = 0.86 - Math.sin(Math.PI * u0) * 0.2;
+      const y1 = 0.86 - Math.sin(Math.PI * u1) * 0.2;
+      const p0 = new THREE.Vector3(lerpNum(ax, bx, u0), y0, lerpNum(az, bz, u0));
+      const p1 = new THREE.Vector3(lerpNum(ax, bx, u1), y1, lerpNum(az, bz, u1));
+      const len = p0.distanceTo(p1);
+      const seg = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, len, 5), ropeMat);
+      seg.position.copy(p0).add(p1).multiplyScalar(0.5);
+      seg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), p1.clone().sub(p0).normalize());
+      g.add(seg);
+    }
+  }
+  return g;
+}
+
+function lerpNum(a, b, t) {
+  return a + (b - a) * t;
+}
+
 export function buildWorld(scene, renderer) {
   const world = {
     torches: [],
@@ -1834,6 +2061,97 @@ export function buildWorld(scene, renderer) {
     flowerBeds.push(bed);
   }
 
+  // ============================================================
+  //  ПЛОЩАДЬ ПЕРЕД АРКОЙ И СЛУЖЕБНЫЙ ПРОХОД У МЕСТА ПЕРЕЛАЗА
+  //  Герой в стартовом ролике бежит по этой площади к закрытым воротам
+  //  под аркой и лезет через забор рядом с плакатом. Камера из вольера
+  //  смотрит наружу, поэтому площадь должна выглядеть обжитой.
+  // ============================================================
+  const PLAZA = { x: 1.8, z: 25.3, rx: 6.3, rz: 3.4 };
+  const plazaRim = new THREE.Mesh(
+    new THREE.CircleGeometry(1, 48),
+    new THREE.MeshStandardMaterial({ color: 0x7b6650, roughness: 1 }),
+  );
+  plazaRim.rotation.x = -Math.PI / 2;
+  plazaRim.scale.set(PLAZA.rx + 0.32, PLAZA.rz + 0.32, 1);
+  plazaRim.position.set(PLAZA.x, -0.056, PLAZA.z);
+  plazaRim.receiveShadow = true;
+  scene.add(plazaRim);
+  const plaza = new THREE.Mesh(
+    new THREE.CircleGeometry(1, 48),
+    new THREE.MeshStandardMaterial({ map: makePlazaTexture(), roughness: 0.95 }),
+  );
+  plaza.rotation.x = -Math.PI / 2;
+  plaza.scale.set(PLAZA.rx, PLAZA.rz, 1);
+  plaza.position.set(PLAZA.x, -0.045, PLAZA.z);
+  plaza.receiveShadow = true;
+  scene.add(plaza);
+
+  // Афиша «Сегодня в крокопарке» на заднем краю площади, лицом к воротам и к камере
+  const boardX = 5.1;
+  const boardZ = 28.7;
+  const boardRy = Math.atan2(-5.0 - boardX, 15.7 - boardZ);
+  const programBoard = createStandBoard({ x: boardX, z: boardZ, ry: boardRy, width: 4.0, height: 1.8, texture: makeProgramTexture() });
+  scene.add(programBoard);
+
+  // Лавочка, урна и фонарь справа на площади
+  const bench = createBench(7.5, 27.4, Math.atan2(PLAZA.x - 7.5, PLAZA.z - 27.4));
+  scene.add(bench);
+  scene.add(createLitterBin(9.1, 26.7));
+  const forecourtLamp = createLampPost(9.2, 28.9);
+  scene.add(forecourtLamp);
+
+  // Очередь к кассе: столбики с красным канатом вдоль правого края площади
+  scene.add(
+    createRopeLine([
+      [3.9, 22.9],
+      [5.3, 23.3],
+      [6.6, 23.9],
+      [7.7, 24.8],
+      [8.4, 25.9],
+    ]),
+  );
+
+  // Клумбы по краям площади
+  for (const [fx, fz] of [[-3.4, 27.5], [8.8, 24.2]]) {
+    scene.add(createFlowerBed(fx, fz, 7));
+  }
+
+  // Плакат на заборе справа от пролёта, через который лезет герой: виден в стартовом ролике
+  const serviceSign = createFenceSign({
+    angle: 0.055,
+    y: 1.98,
+    width: 2.2,
+    height: 0.9,
+    texture: makeFenceSignTexture({
+      title: 'СЛУЖЕБНЫЙ ВХОД',
+      sub: 'ПОСТОРОННИМ НЕЛЬЗЯ. ЛАЗИТЬ ТЕМ БОЛЕЕ.',
+      bandColor: '#a33122',
+    }),
+  });
+  scene.add(serviceSign);
+
+  // Свои пальмы и деревья обрамляют площадь справа и сзади, кусты сюда не сажаем
+  if (!world.trees) world.trees = [];
+  for (const d of [
+    { x: 12.3, z: 29.3, h: 9.8, lean: 0.09 },
+    { x: 9.4, z: 32.4, h: 10.6, lean: 0.08 },
+    { x: 3.4, z: 33.2, h: 9.2, lean: 0.1 },
+  ]) {
+    const palm = createPalm({ x: d.x, z: d.z, height: d.h, lean: d.lean, phase: d.x * 0.7 });
+    scene.add(palm.group);
+    world.palms.push(palm);
+  }
+  for (const d of [
+    { x: 11.2, z: 26.2, h: 7.4, c: 2 },
+    { x: 7.0, z: 32.6, h: 8.4, c: 4 },
+    { x: -7.8, z: 30.8, h: 7.6, c: 1 },
+  ]) {
+    const tree = createRoundTree({ x: d.x, z: d.z, height: d.h, phase: d.x, color: d.c });
+    scene.add(tree.group);
+    world.trees.push(tree);
+  }
+
   // Гирлянды флажков на свободных пролетах забора, подальше от табличек
   // Материалы и геометрия флажков общие на все гирлянды, чтобы они слились в один меш (п.17)
   const buntingColors = [0xff6b5e, 0xffd166, 0x2f8f8a, 0xf4e6c8, 0xb78cff, 0xff9a4a];
@@ -1852,10 +2170,10 @@ export function buildWorld(scene, renderer) {
   buntingFlags += createBunting(scene, { fromPost: 38, toPost: 40, ...buntingOpts });
   buntingFlags += createBunting(scene, { fromPost: 5, toPost: 3, ...buntingOpts });
 
-  world.zooGlow = [...arch.userData.glowMats, ...kiosk.userData.glowMats];
-  world.zooLights = [arch.userData.light, kiosk.userData.light];
+  world.zooGlow = [...arch.userData.glowMats, ...kiosk.userData.glowMats, ...forecourtLamp.userData.glowMats];
+  world.zooLights = [arch.userData.light, kiosk.userData.light, forecourtLamp.userData.light];
   for (const l of world.zooLights) l.userData.dayIntensity = l.intensity;
-  world.zoo = { arch, kiosk, signpost, infoSign, feedSign, swimSign, flowerBeds, buntingFlags };
+  world.zoo = { arch, kiosk, signpost, infoSign, feedSign, swimSign, serviceSign, flowerBeds, buntingFlags, programBoard };
 
   // Будка инвентаря
   const shack = createShack();
@@ -1900,8 +2218,8 @@ export function buildWorld(scene, renderer) {
   ];
   for (let i = 0; i < 34; i++) {
     const a = (i / 34) * TAU + rand(-0.08, 0.08);
-    // Не сажаем кусты перед аркой, кассой и указателем
-    if (angleNear(a, 0, 0.28) || angleNear(a, -0.48, 0.16) || angleNear(a, 0.78, 0.09)) continue;
+    // Не сажаем кусты перед аркой, кассой, указателем и на площади со служебным проходом
+    if (angleNear(a, 0, 0.28) || angleNear(a, 0.09, 0.38) || angleNear(a, -0.48, 0.16) || angleNear(a, 0.78, 0.09)) continue;
     const R = rand(23.2, 26.2);
     const p = polar(a, R);
     const s = rand(0.65, 1.5);
@@ -1914,7 +2232,7 @@ export function buildWorld(scene, renderer) {
   // Второй, более высокий ярус кустов, закрывает пустую полосу за забором
   for (let i = 0; i < 28; i++) {
     const a = (i / 28) * TAU + rand(-0.1, 0.1);
-    if (angleNear(a, 0, 0.3) || angleNear(a, -0.48, 0.18)) continue;
+    if (angleNear(a, 0, 0.3) || angleNear(a, 0.09, 0.4) || angleNear(a, -0.48, 0.18)) continue;
     const R = rand(27.5, 33.5);
     const p = polar(a, R);
     const s = rand(1.4, 2.7);
@@ -1925,12 +2243,12 @@ export function buildWorld(scene, renderer) {
     scene.add(bush);
   }
 
-  // Лиственные деревья джунглей
-  world.trees = [];
+  // Лиственные деревья джунглей (свои деревья площади уже могли добавиться в world.trees раньше)
+  if (!world.trees) world.trees = [];
   for (let i = 0; i < 22; i++) {
     const a = (i / 22) * TAU + rand(-0.1, 0.1);
     if (a > 2.25 && a < 2.65) continue; // не загораживаем будку
-    if (angleNear(a, 0, 0.24) || angleNear(a, -0.48, 0.17)) continue; // и вход с кассой
+    if (angleNear(a, 0, 0.24) || angleNear(a, 0.09, 0.42) || angleNear(a, -0.48, 0.17)) continue; // вход с кассой и площадь
     const R = rand(26.5, 45);
     const p = polar(a, R);
     const tree = createRoundTree({

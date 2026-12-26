@@ -34,13 +34,14 @@
       <!-- HUD -->
       <div id="hud" class="hud hidden">
         <div class="objective">
-          <div class="objective__label"><span id="hudShift" class="objective__shift"></span><span data-text="hud.objectiveLabel"></span></div>
+          <div class="objective__label"><span id="hudShift" class="objective__shift"></span><span id="hudObjectiveLabel" data-text="hud.objectiveLabel"></span></div>
           <div class="objective__count">
-            <span class="objective__word" data-text="hud.onLand"></span>
+            <span id="hudObjectiveWord" class="objective__word" data-text="hud.onLand"></span>
             <span id="hudRemaining" class="objective__left">5</span>
             <span id="hudTotal" class="objective__total">/ 5</span>
           </div>
           <div class="objective__bar"><i id="hudProgressFill"></i></div>
+          <div id="hudMode" class="objective__mode hidden"></div>
           <div class="objective__score">
             <span class="objective__score-label" data-text="hud.views"></span>
             <span id="hudScore" class="objective__score-value">0</span>
@@ -115,9 +116,14 @@
 
           <p class="title-lead" data-html="title.leadHtml"></p>
 
+          <div class="mode-picker-wrap">
+            <div id="modePicker" class="mode-picker" role="radiogroup" aria-label="Режим игры"></div>
+            <div id="modeDesc" class="mode-desc"></div>
+          </div>
+
           <div class="title-actions">
             <button id="btnStart" class="btn btn--primary btn--xl" type="button">
-              <span data-text="title.start"></span>
+              <span id="btnStartLabel" data-text="title.start"></span>
               <span class="btn__sub" data-text="title.startKey"></span>
             </button>
             <button id="btnHelp" class="btn btn--ghost title-help-btn" type="button" aria-expanded="false" aria-controls="controlsPanel" data-text="title.help"></button>

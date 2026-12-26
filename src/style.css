@@ -495,6 +495,21 @@ button {
   transition: width 0.35s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 
+.objective__mode {
+  max-width: 260px;
+  margin-top: 4px;
+  font-size: 10.5px;
+  line-height: 1.3;
+  font-weight: 700;
+  color: rgba(247, 227, 193, 0.86);
+  text-wrap: balance;
+}
+
+.objective__mode.is-streak {
+  color: #ffd166;
+  letter-spacing: 0.04em;
+}
+
 .objective__score {
   display: flex;
   align-items: baseline;
@@ -1392,6 +1407,71 @@ button {
   font-weight: 800;
 }
 
+/* Выбор режима на титуле: ряд компактных карточек, выбранная подсвечена */
+.mode-picker-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: min(640px, 100%);
+  max-width: 100%;
+}
+
+.mode-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mode-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 11px 6px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 222, 164, 0.22);
+  background: rgba(20, 11, 7, 0.6);
+  color: rgba(247, 227, 193, 0.82);
+  font-family: var(--body);
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 1.1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.mode-chip:hover {
+  border-color: rgba(255, 209, 102, 0.6);
+  color: #fff3d6;
+}
+
+.mode-chip.is-active {
+  background: linear-gradient(180deg, #ffe066, #ffb347);
+  border-color: #fff3c4;
+  color: #2a120a;
+  box-shadow: 0 4px 0 rgba(0, 0, 0, 0.35), 0 0 18px rgba(255, 209, 102, 0.32);
+  transform: translateY(-1px) rotate(-0.6deg);
+}
+
+.mode-chip:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+
+.mode-desc {
+  min-height: 1.35em;
+  font-size: 12px;
+  line-height: 1.35;
+  font-weight: 600;
+  color: rgba(247, 227, 193, 0.78);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+}
+
+.mode-desc b {
+  color: var(--sand);
+}
+
 .title-actions {
   display: flex;
   align-items: center;
@@ -1407,7 +1487,10 @@ button {
 }
 
 .controls-panel {
-  width: min(640px, 100%);
+  /* В панели всего две карточки, поэтому она сжимается по содержимому, а не тянется под три */
+  width: fit-content;
+  max-width: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1421,7 +1504,7 @@ button {
 
 .controls-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   width: 100%;
   max-width: none;
@@ -2818,7 +2901,7 @@ a.title-kicker:hover {
 }
 
 .controls-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 9px;
 }
 
@@ -3855,6 +3938,29 @@ a.title-kicker:hover {
     line-height: 1.3;
   }
 
+  /* Альбомный телефон: режимы идут одной компактной строкой, описание режима скрыто ради высоты */
+  #app.is-mobile .screen--title .mode-picker-wrap {
+    width: 100%;
+    gap: 0;
+  }
+
+  #app.is-mobile .screen--title .mode-picker {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  #app.is-mobile .screen--title .mode-chip {
+    padding: 5px 8px 4px;
+    border-radius: 8px;
+    font-size: 10px;
+    letter-spacing: 0.03em;
+    gap: 3px;
+  }
+
+  #app.is-mobile .screen--title .mode-desc {
+    display: none;
+  }
+
   #app.is-mobile .screen--title .title-actions {
     flex-direction: row;
     flex-wrap: wrap;
@@ -3900,6 +4006,7 @@ a.title-kicker:hover {
   .screen--title.is-controls-open .title-kicker,
   .screen--title.is-controls-open .logo,
   .screen--title.is-controls-open .title-lead,
+  .screen--title.is-controls-open .mode-picker-wrap,
   .screen--title.is-controls-open .title-foot {
     display: none;
   }
@@ -3910,7 +4017,7 @@ a.title-kicker:hover {
   }
 
   .screen--title.is-controls-open .controls-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .screen--title.is-controls-open .control-card {
@@ -4077,11 +4184,21 @@ a.title-kicker:hover {
       'player kicker'
       'player title'
       'player meta'
-      'player actions';
+      'player actions'
+      'player link';
     column-gap: 22px;
     align-items: center;
     padding: 16px 24px 16px 22px;
     text-align: left;
+  }
+
+  /* Ссылка на репост живёт в правой колонке под кнопками, иначе уезжает третьей колонкой за край окна */
+  .modal--clip .clip-tt-link {
+    grid-area: link;
+    margin: 8px 0 0;
+    text-align: left;
+    font-size: 11.5px;
+    align-self: start;
   }
 
   .modal--clip .modal__kicker {
@@ -4310,10 +4427,14 @@ a.title-kicker:hover {
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
 }
 
-.guide-card:nth-child(1) { border-color: rgba(255, 138, 61, 0.45); }
-.guide-card:nth-child(2) { border-color: rgba(0, 242, 234, 0.45); }
-.guide-card:nth-child(3) { border-color: rgba(189, 147, 249, 0.45); }
-.guide-card:nth-child(4) { border-color: rgba(255, 77, 109, 0.5); }
+.guide-card:nth-child(1) { border-color: rgba(47, 163, 184, 0.5); }
+.guide-card:nth-child(2) { border-color: rgba(255, 209, 102, 0.5); }
+.guide-card:nth-child(3) { border-color: rgba(255, 138, 61, 0.45); }
+.guide-card:nth-child(4) { border-color: rgba(0, 242, 234, 0.45); }
+.guide-card:nth-child(5) { border-color: rgba(189, 147, 249, 0.45); }
+.guide-card:nth-child(6) { border-color: rgba(255, 77, 109, 0.5); }
+.guide-card:nth-child(7) { border-color: rgba(80, 250, 123, 0.45); }
+.guide-card:nth-child(7) { grid-column: 1 / -1; }
 
 .guide-card__art {
   min-height: 96px;
@@ -4344,16 +4465,23 @@ a.title-kicker:hover {
 .guide-card__era {
   padding: 2px 6px 1px;
   border-radius: 6px;
-  background: #00f2ea;
-  color: #081016;
+  background: #2fa3b8;
+  color: #04131a;
   font-family: var(--display);
   font-size: 10px;
   letter-spacing: 0.06em;
 }
 
 .guide-card:nth-child(2) .guide-card__era { background: #ffd166; }
-.guide-card:nth-child(3) .guide-card__era { background: #bd93f9; }
-.guide-card:nth-child(4) .guide-card__era { background: #ff4d6d; color: #fff; }
+.guide-card:nth-child(3) .guide-card__era { background: #ff8a3d; }
+.guide-card:nth-child(4) .guide-card__era { background: #00f2ea; }
+.guide-card:nth-child(5) .guide-card__era { background: #bd93f9; }
+.guide-card:nth-child(6) .guide-card__era { background: #ff4d6d; color: #fff; }
+.guide-card:nth-child(7) .guide-card__era { background: #50fa7b; }
+
+@media (max-width: 680px) {
+  .guide-card:nth-child(7) { grid-column: auto; }
+}
 
 .guide-card__when {
   font-size: 9.5px;
