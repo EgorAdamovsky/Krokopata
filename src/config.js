@@ -17,6 +17,11 @@ export const SHIFT_NAMES = TEXTS.shifts;
 /** Чётные ролики, ночные: темно, крокодилы спят, работает стелс. */
 export const isNightShift = (n) => n % 2 === 0;
 
+// Погода и время суток по сменам: чередуем закат, ночь, полдень, грозу, рассвет, туман и пасмурность.
+// Ночные погоды (night, storm, fogNight) стоят только на чётных сменах и совпадают с isNightShift.
+export const SHIFT_WEATHER = ['sunset', 'night', 'day', 'storm', 'dawn', 'fogNight', 'overcast', 'night'];
+export const weatherForShift = (n) => SHIFT_WEATHER[(Math.max(1, n) - 1) % SHIFT_WEATHER.length];
+
 export const CROC_NAMES = TEXTS.crocNames;
 
 // Точки на суше: не в бассейне и не на старте игрока. Первые пять, стартовая смена.
@@ -117,13 +122,23 @@ export const POOP = {
 // а игрок только жмёт ЛКМ и смотрит уворот с контратакой. Пока горит окно уворота,
 // включается супер-слоу-мо (superScale). Отдельного рывка нет, уйти можно только через QTE.
 export const SLOWMO = {
-  duration: 1.08,
+  duration: 1.2,
   cooldown: 1.1,
   scale: 0.14,
   superScale: 0.05,
   triggerDist: 11,
   qteDelay: 0.06,
   qteWindow: 0.66,
+  // Две фазы QTE: сначала уворот от пасти, потом контратака лопатой.
+  // zone это коридор [от, до] на полосе таймера в долях окна.
+  dodge: { delay: 0.05, window: 0.76, zone: [0.46, 0.9] },
+  counter: { delay: 0.08, window: 0.7, zone: [0.52, 0.9] },
+  earlyLock: 0.2,
+  failHold: 0.34,
+  dodgeHold: 0.34,
+  counterHold: 0.5,
+  dodgeShift: 0.78,
+  dodgeInvuln: 1.35,
   qteBonus: 520,
   counterDamage: 1,
   counterStun: 1.25,

@@ -885,8 +885,20 @@ export class Crocodile {
         // Проворный выпад: резкий старт, потом торможение
         const burst = 1 + 0.8 * Math.exp(-k * 8);
         const speed = this.lungeSpeed * burst * (1 - 0.34 * k);
-        this.x += Math.sin(this.yaw) * speed * dt;
-        this.z += Math.cos(this.yaw) * speed * dt;
+        let step = speed * dt;
+        // Не проваливаемся сквозь игрока: выпад тормозит у его тела на дистанции контакта
+        const fx = Math.sin(this.yaw);
+        const fz = Math.cos(this.yaw);
+        if (playerActive) {
+          const ddx = px - this.x;
+          const ddz = pz - this.z;
+          const d0 = Math.hypot(ddx, ddz) || 1;
+          const facing = (ddx * fx + ddz * fz) / d0;
+          const contact = 1.92 * this.worldScale;
+          if (facing > 0.05) step = clamp((d0 - contact) / facing, 0, step);
+        }
+        this.x += fx * step;
+        this.z += fz * step;
         this.mouthTarget = 0.008;
         this.mouthOpen *= Math.exp(-dt * 26);
 
@@ -1042,6 +1054,23 @@ export class Crocodile {
       this.knockZ *= kd;
       if (Math.abs(this.knockX) < 0.01) this.knockX = 0;
       if (Math.abs(this.knockZ) < 0.01) this.knockZ = 0;
+      // Страховка от наложения на игрока: крокодил отходит сам, а не залезает в него
+      if (playerActive) {
+        const standoff = 0.95 * (this.worldScale / 0.8) + 0.16;
+        let ox = this.x - px;
+        let oz = this.z - pz;
+        let od = Math.hypot(ox, oz);
+        if (od < standoff) {
+          if (od < 0.001) {
+            ox = -Math.sin(this.yaw);
+            oz = -Math.cos(this.yaw);
+            od = 1;
+          }
+          const push = standoff - od;
+          this.x += (ox / od) * push;
+          this.z += (oz / od) * push;
+        }
+      }
       this.clampLand(this.state === 'flee');
       this.y = 0;
     }

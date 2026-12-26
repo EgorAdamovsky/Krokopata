@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { Crocodile } from './crocodile.js';
 import { PoopPile } from './poop.js';
-import { CLIMB_SPOT, DEATH } from './friend.js';
+import { DEATH } from './friend.js';
 import { Trailer } from './trailer.js';
 import { TEXTS, SHOVEL_ICO } from './texts.js';
 import {
   ARENA,
   SHIFT_NAMES,
   isNightShift,
+  weatherForShift,
   NIGHT,
   POOP,
   SLOWMO,
@@ -87,8 +88,12 @@ const _csLookTo = new THREE.Vector3();
 // Камера QTE от третьего лица: позиция, цель и вспомогательные объекты для смешивания поворотов
 const _qteCamPos = new THREE.Vector3();
 const _qteCamLook = new THREE.Vector3();
+const _qteCamPos2 = new THREE.Vector3();
+const _qteCamLook2 = new THREE.Vector3();
 const _qteObjA = new THREE.Object3D();
 const _qteObjB = new THREE.Object3D();
+// Точка на крокодиле, на которую наводится камера оператора
+const _opAim = new THREE.Vector3();
 
 function clearKeys(keys) {
   keys.w = false;
@@ -172,6 +177,9 @@ export class Game {
       qteKey: document.getElementById('qteKey'),
       qteLabel: document.getElementById('qteLabel'),
       qteSub: document.getElementById('qteSub'),
+      qteBar: document.getElementById('qteBar'),
+      qteZone: document.getElementById('qteZone'),
+      qteMark: document.getElementById('qteMark'),
       lockHint: document.getElementById('lockHint'),
       crocLabels: document.getElementById('crocLabels'),
       popups: document.getElementById('popups'),
@@ -270,11 +278,14 @@ export class Game {
     this.superZoom = 0;
     // Вид от третьего лица включается только на время QTE: камера сбоку показывает героя и бросок крокодила
     this.qteCamK = 0;
+    this.qteCamPhaseK = 0;
     this.qteCamSide = 1;
     this.qteSlideT = -1;
     this.qteSlideX = 0;
     this.qteSlideZ = 0;
     this.qteSwingT = -1;
+    this.qteDodgeT = -1;
+    this.qteDodgeDir = 1;
     this.noiseT = 0;
     this.qte = null;
     this.counterT = 0;
@@ -284,6 +295,8 @@ export class Game {
     this.attackHeld = false;
     this.swingT = -1;
     this.swingHitDone = true;
+    // Анимация броска груза в кадре со стороны: живёт по реальному времени
+    this.throwT = -1;
     this.swayX = 0;
     this.swayY = 0;
     this.trauma = 0;
@@ -292,6 +305,8 @@ export class Game {
     this.hurtFlash = 0;
     this.endPending = false;
     this.endDelay = 0;
+    // Финальный забег героя и оператора к забору после победы в смене
+    this.ending = null;
     this.crocGrace = 0;
     this.deathT = 0;
     this.deathRollSign = 1;
@@ -350,6 +365,9 @@ export class Game {
       leanT: 0,
       leanDirX: 0,
       leanDirZ: 0,
+      // Укусы: число попаданий для видимых повреждений и таймер отшатывания
+      bites: 0,
+      hitT: -1,
       sandCooldown: 0,
       sandLoaded: false,
       digT: -1,
@@ -1191,7 +1209,10 @@ export class Game {
   startShift(n, opts = {}) {
     this.shift = n;
     this.night = isNightShift(n);
-    if (this.world.setNight) this.world.setNight(this.night);
+    // Погода и время суток чередуются от смены к смене: закат, ночь, полдень, гроза, рассвет, туман, пасмурность
+    this.weather = weatherForShift(n);
+    if (this.world.setWeather) this.world.setWeather(this.weather);
+    else if (this.world.setNight) this.world.setNight(this.night);
     this.mode = 'playing';
     this.cutscene = null;
     this.dom.screenCutscene.classList.add('hidden');
@@ -1206,13 +1227,16 @@ export class Game {
     this.noiseT = 0;
     this.counterT = 0;
     this.qteCamK = 0;
+    this.qteCamPhaseK = 0;
     this.qteSlideT = -1;
     this.qteSwingT = -1;
+    this.qteDodgeT = -1;
     this.clearQte();
     this.attackHeld = false;
     clearKeys(this.keys);
     this.swingT = -1;
     this.swingHitDone = true;
+    this.throwT = -1;
     this.swayX = 0;
     this.swayY = 0;
     this.trauma = 0;
@@ -1225,6 +1249,7 @@ export class Game {
     this.projectiles = [];
     this.endPending = false;
     this.endDelay = 0;
+    this.ending = null;
     this.deathT = 0;
     this.pendingGameoverSound = -1;
     this.deathFriendEaten = false;
@@ -1378,7 +1403,12 @@ export class Game {
     this.exitPointerLock();
     this.sound.setDuck(1);
     this.night = false;
-    if (this.world.setNight) this.world.setNight(false);
+    this.weather = 'sunset';
+    this.throwT = -1;
+    this.qteDodgeT = -1;
+    this.ending = null;
+    if (this.world.setWeather) this.world.setWeather('sunset');
+    else if (this.world.setNight) this.world.setNight(false);
     this.clearPoops();
     this.pooped = false;
     this.viewmodel.setPoopLoaded(false);
@@ -1417,6 +1447,10 @@ export class Game {
 
   finishShift() {
     if (this.mode !== 'playing') return;
+    // Если в момент победы другая пасть была в прыжке, QTE снимаем: иначе полоса и слоу-мо остались бы поверх финала
+    this.clearQte();
+    this.qteCamK = 0;
+    this.qteCamPhaseK = 0;
     this.operatorSay('win');
     this.mode = 'result';
     this.attackHeld = false;
@@ -1482,8 +1516,35 @@ export class Game {
     d.resBadge.classList.toggle('hidden', this.shift < 5);
     d.btnNext.innerHTML = res.next(this.shift + 1);
 
-    this.showScreen('result');
-    this.endClip('result');
+    // Финал смены: герой и оператор убегают к пролёту в южном заборе. Отчёт и остановку
+    // записи показываем только после забега, чтобы в ролик попал живой финал, а не статичный кадр.
+    const hx = CLIMB.laneX - 0.55;
+    const hz = ARENA.fenceRadius - 1.15;
+    const dist = Math.hypot(hx - this.player.x, hz - this.player.z);
+    const fx = this.friend ? this.friend.x : this.player.x + 2;
+    const fz = this.friend ? this.friend.z : this.player.z + 3;
+    this.ending = {
+      t: 0,
+      dur: clamp(dist / 6.2, 1.5, 2.8),
+      hero: {
+        sx: this.player.x, sz: this.player.z, x: this.player.x, z: this.player.z,
+        yaw: this.player.yaw, speed: 0, bob: this.player.bobPhase || 0,
+      },
+      op: { sx: fx, sz: fz, x: fx, z: fz, yaw: 0, vx: 0, vz: 0, bx: 0, bz: 0 },
+      cam: {
+        x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z,
+        qx: this.camera.quaternion.x, qy: this.camera.quaternion.y,
+        qz: this.camera.quaternion.z, qw: this.camera.quaternion.w,
+      },
+    };
+    // Модель героя снова в кадре: со стороны видно, как оба удирают, лопата от первого лица спрятана
+    if (this.avatar) {
+      this.avatar.reset();
+      this.avatar.group.visible = true;
+    }
+    this.viewmodel.setVisible(false);
+    this.camera.fov = ARENA.baseFov;
+    this.camera.updateProjectionMatrix();
   }
 
   startDeath() {
@@ -1509,6 +1570,7 @@ export class Game {
     this.dom.stealthHud.classList.add('hidden');
     this.clearQte();
     this.qteCamK = 0;
+    this.ending = null;
     this.deathT = 0;
     this.deathRollSign = Math.random() < 0.5 ? 1 : -1;
     this.pendingGameoverSound = 0.42;
@@ -1518,6 +1580,9 @@ export class Game {
     this.setHudVisible(false);
     this.dom.crocLabels.classList.add('hidden');
     this.dom.deathShade.classList.remove('hidden');
+    // Финальный импакт: тёмные капли и облачко песка на месте укуса, без расчленёнки
+    this.fx.bloodBurst(new THREE.Vector3(this.player.x, 1.0, this.player.z), new THREE.Vector3(0, 0.8, 0), 20);
+    this.fx.sandPuff(new THREE.Vector3(this.player.x, 0.07, this.player.z), 8);
 
     this.hideTutorial();
     this.commitShiftStats(false);
@@ -1721,6 +1786,7 @@ export class Game {
 
   openClip(from) {
     if (!this.clip && !this.clipPending) return;
+    this.ending = null;
     this.clipFrom = from === 'gameover' ? 'gameover' : 'result';
     this.clipOpen = true;
     this.mode = 'clip';
@@ -1802,7 +1868,13 @@ export class Game {
     const d = this.dom;
     this.mode = 'climb';
     this.cutscene = null;
-    this.climb = { t: 0, lift: 0, climb: -1, footAcc: 0, climbSnd: 0, landed: false };
+    // Оператор стартует снаружи за спиной героя: сначала снимает разбег, потом лезет следом
+    const opStart = { x: CLIMB.laneX + 1.12, z: CLIMB.outZ + 1.05 };
+    this.climb = {
+      t: 0, lift: 0, climb: -1, footAcc: 0, climbSnd: 0, landed: false,
+      opX: opStart.x, opZ: opStart.z, opLift: 0, opClimb: -1, opYaw: 0, opVx: 0, opVz: 0,
+      opClimbSnd: 0, opLanded: 0,
+    };
     this.attackHeld = false;
     clearKeys(this.keys);
     this.exitPointerLock();
@@ -1834,6 +1906,9 @@ export class Game {
     p.hp = p.maxHp;
     p.invuln = 0;
     p.dead = false;
+    p.bites = 0;
+    p.hitT = -1;
+    this.throwT = -1;
     this.viewmodel.setVisible(false);
     this.setHudVisible(false);
     d.crocLabels.classList.add('hidden');
@@ -1843,9 +1918,9 @@ export class Game {
     this.showScreen(null);
     this.camera.fov = 54;
     this.camera.updateProjectionMatrix();
-    // Друг уже внутри вольера на своей точке у входа и снимает перелаз со стороны
+    // Друг стоит снаружи за спиной героя: бежит следом, лезет через тот же пролёт и снимает всё на ходу
     if (this.friend) {
-      this.friend.snapTo(p.x, p.z, p.yaw, 0, undefined, CLIMB_SPOT);
+      this.friend.snapTo(p.x, p.z, p.yaw, 0, undefined, opStart);
       this.friend.group.visible = true;
     }
     if (this.avatar) {
@@ -1929,40 +2004,105 @@ export class Game {
     c.lift = lift;
     c.climb = climb;
 
-    // Скриптовая камера внутри вольера: видно и героя у забора, и друга с телефоном.
+    // Оператор лезет следом с небольшой задержкой: бег до забора, перелаз тем же пролётом, догон героя.
+    // В конце забега встаёт справа-сзади от героя, где и продолжает смену.
+    const oT = t - 0.34;
+    const oA = tA * 0.86;
+    const oC = CLIMB.climbT * 0.96;
+    const oStartX = CLIMB.laneX + 1.12;
+    const oStartZ = CLIMB.outZ + 1.05;
+    const oLandX = CLIMB.laneX + 0.72;
+    const oLandZ = CLIMB.landZ - 0.2;
+    const oEndX = ARENA.playerStart.x + 1.7;
+    const oEndZ = ARENA.playerStart.z + 2.6;
+    let oX = oStartX;
+    let oZ = oStartZ;
+    let oLift = 0;
+    let oClimb = -1;
+    let oYaw = Math.atan2(-(p.x - oStartX), -(p.z - oStartZ));
+    if (oT >= 0) {
+      if (oT < oA) {
+        const u = clamp(oT / oA, 0, 1);
+        oZ = lerp(oStartZ, CLIMB.wallZ + 0.52, easeInOut(u) * 0.35 + u * 0.65);
+        oYaw = Math.atan2(-(CLIMB.laneX - oX), -(CLIMB.wallZ - oZ));
+      } else if (oT < oA + oC) {
+        const u = clamp((oT - oA) / oC, 0, 1);
+        const k = easeInOut(u);
+        oX = lerp(oStartX, oLandX, k);
+        oZ = lerp(CLIMB.wallZ + 0.52, oLandZ, k);
+        oLift = CLIMB.lift * 0.96 * Math.sin(Math.PI * u);
+        oClimb = u;
+        // До переката смотрит на забор, потом разворачивается на героя
+        oYaw = u < 0.55
+          ? Math.atan2(-(CLIMB.laneX - oX), -(ARENA.fenceRadius - oZ))
+          : Math.atan2(-(p.x - oX), -(p.z - oZ));
+        if (!c.opClimbSnd && u >= 0.14) {
+          c.opClimbSnd = 1;
+          this.sound.synthClimb({ vol: 0.6 });
+        }
+        if (!c.opLanded && u >= 0.9) {
+          c.opLanded = 1;
+          this.sound.synthStep({ vol: 0.6, rate: 0.95 });
+        }
+      } else {
+        const u = clamp((oT - oA - oC) / Math.max(0.2, tC - 0.34 - oA - oC), 0, 1);
+        const k = easeInOut(u) * 0.3 + u * 0.7;
+        oX = lerp(oLandX, oEndX, k);
+        oZ = lerp(oLandZ, oEndZ, k);
+        oYaw = Math.atan2(-(oEndX - oLandX), -(oEndZ - oLandZ));
+      }
+    }
+    const oIdt = stepDt > 0.0001 ? 1 / stepDt : 0;
+    const oVk = 1 - Math.exp(-Math.max(stepDt, 0.016) * 12);
+    c.opVx += (clamp((oX - c.opX) * oIdt, -8, 8) - c.opVx) * oVk;
+    c.opVz += (clamp((oZ - c.opZ) * oIdt, -8, 8) - c.opVz) * oVk;
+    c.opX = oX;
+    c.opZ = oZ;
+    c.opLift = oLift;
+    c.opClimb = oClimb;
+    c.opYaw = oYaw;
+
+    // Скриптовая камера внутри вольера: видно и героя у забора, и оператора, который лезет следом.
     // В конце плавно въезжает в глаза игрока, чтобы переход в игру был без рывка.
     const cam = this.camera;
-    let cx = -4.4;
-    let cy = 2.5;
-    let cz = 15.8;
+    let cx = -4.9;
+    let cy = 2.8;
+    let cz = 16.0;
     let tx = 0.55;
     let ty = 1.35;
     let tz = z - 0.5;
     if (t < tA) {
       const k = easeInOut(clamp(t / tA, 0, 1));
-      cx = -4.6 + 0.2 * k;
-      cy = 2.55 + 0.05 * k;
-      cz = 15.4 + 0.4 * k;
+      cx = -5.0 + 0.3 * k;
+      cy = 2.85 + 0.05 * k;
+      cz = 15.7 + 0.4 * k;
       tx = CLIMB.laneX + 0.35 + 0.2 * k;
       ty = 1.3;
       tz = z - 0.6;
     } else if (t < tB) {
       const k = easeInOut(clamp((t - tA) / CLIMB.climbT, 0, 1));
-      cx = lerp(-4.4, -3.0, k);
-      cy = lerp(2.6, 2.35, k);
-      cz = lerp(15.8, 16.6, k);
+      cx = lerp(-4.7, -3.3, k);
+      cy = lerp(2.9, 2.55, k);
+      cz = lerp(16.1, 16.9, k);
       tx = CLIMB.laneX + 0.55 + 0.15 * k;
       ty = 1.25 + 1.05 * k + lift * 0.22;
       tz = lerp(z, ARENA.fenceRadius, 0.35 * Math.sin(Math.PI * k));
     } else {
       const u = clamp((t - tB) / CLIMB.runT, 0, 1);
       const k = easeInOut(u);
-      cx = lerp(-3.0, -2.3, k);
-      cy = lerp(2.35, 2.0, k);
-      cz = lerp(16.6, 13.6, k);
+      cx = lerp(-3.3, -2.6, k);
+      cy = lerp(2.55, 2.15, k);
+      cz = lerp(16.9, 14.2, k);
       tx = CLIMB.laneX + 0.55 - 0.25 * k;
       ty = lerp(1.5, 1.2, k);
       tz = z - 0.35;
+    }
+    // Взгляд смещается к оператору, чтобы в кадре были оба: и герой, и тот, кто лезет за ним
+    const opMix = 0.34 * clamp((oT + 0.25) / 0.6, 0, 1);
+    if (opMix > 0) {
+      tx = lerp(tx, oX, opMix);
+      ty = lerp(ty, 1.0 + oLift * 0.95, opMix);
+      tz = lerp(tz, oZ, opMix);
     }
     // Финальные полсекунды: камера становится видом от первого лица
     const fpK = clamp((t - (tC - 0.55)) / 0.55, 0, 1);
@@ -2019,9 +2159,109 @@ export class Game {
     this.lockPointer();
   }
 
+  /**
+   * Финальный забег после победы в смене: герой удирает к пролёту в южном заборе,
+   * оператор пятится туда же лицом к герою и снимает его бег. Идёт по реальному времени.
+   */
+  updateEnding(realDt, time) {
+    const e = this.ending;
+    if (!e) return;
+    const step = clamp(realDt, 0, 0.1);
+    e.t += step;
+    const u = clamp(e.t / e.dur, 0, 1);
+    const h = e.hero;
+    const o = e.op;
+
+    // Герой: к пролёту, по лёгкой дуге; в конце сбавляет и разворачивается лицом к вольеру
+    const hx1 = CLIMB.laneX - 0.55;
+    const hz1 = ARENA.fenceRadius - 1.15;
+    const hdx = hx1 - h.sx;
+    const hdz = hz1 - h.sz;
+    const hd = Math.hypot(hdx, hdz) || 1;
+    const perpX = -hdz / hd;
+    const perpZ = hdx / hd;
+    const hu = clamp(e.t / (e.dur * 0.86), 0, 1);
+    const hk = 1 - Math.pow(1 - hu, 1.7);
+    const arc = Math.sin(Math.PI * hu) * 0.7;
+    const hx0 = h.x;
+    const hz0 = h.z;
+    h.x = h.sx + hdx * hk + perpX * arc;
+    h.z = h.sz + hdz * hk + perpZ * arc;
+    const hvx = h.x - hx0;
+    const hvz = h.z - hz0;
+    const hmv = Math.hypot(hvx, hvz);
+    if (hmv > 0.0004) {
+      const hy = Math.atan2(-hvx, -hvz);
+      h.yaw += wrapAngle(hy - h.yaw) * (1 - Math.exp(-step * 12));
+    }
+    const hturn = clamp((hu - 0.84) / 0.16, 0, 1);
+    if (hturn > 0) h.yaw += wrapAngle(0 - h.yaw) * hturn * (1 - Math.exp(-step * 10));
+    h.speed = hu < 1 ? clamp((1 - hu) * 5, 0, 1) : 0;
+    h.bob += hmv * 2.15;
+
+    // Оператор: обгоняет героя сбоку и пятится к забору, держа его в кадре
+    const ox1 = CLIMB.laneX + 0.6;
+    const oz1 = ARENA.fenceRadius - 0.62;
+    const ou = clamp(e.t / (e.dur * 0.8), 0, 1);
+    const ok = 1 - Math.pow(1 - ou, 2);
+    const oSide = Math.sign((o.sx - h.sx) * perpX + (o.sz - h.sz) * perpZ) || 1;
+    const oArc = Math.sin(Math.PI * ou) * 1.3 * oSide;
+    const ox0 = o.x;
+    const oz0 = o.z;
+    o.x = lerp(o.sx, ox1, ok) + perpX * oArc;
+    o.z = lerp(o.sz, oz1, ok) + perpZ * oArc;
+    const oid = step > 0.0001 ? 1 / step : 0;
+    const ovk = 1 - Math.exp(-Math.max(step, 0.016) * 12);
+    o.vx += (clamp((o.x - ox0) * oid, -9, 9) - o.vx) * ovk;
+    o.vz += (clamp((o.z - oz0) * oid, -9, 9) - o.vz) * ovk;
+    const face = Math.atan2(-(h.x - o.x), -(h.z - o.z));
+    o.yaw += wrapAngle(face - o.yaw) * (1 - Math.exp(-step * 12));
+    o.bx += Math.hypot(o.vx, o.vz) * step * 2.1;
+
+    // Камера: со стороны вольера, сбоку от линии бега; в начале плавно отъезжает из первого лица.
+    // Из двух сторон выбираем ту, что ближе к центру вольера, чтобы камера не ушла за забор.
+    const mx = lerp(o.x, h.x, 0.58);
+    const mz = lerp(o.z, h.z, 0.58);
+    const mr = Math.hypot(mx, mz) || 1;
+    const backX = -(mx / mr) * 3.8;
+    const backZ = -(mz / mr) * 3.8;
+    const caX = mx + perpX * 2.6 + backX;
+    const caZ = mz + perpZ * 2.6 + backZ;
+    const cbX = mx - perpX * 2.6 + backX;
+    const cbZ = mz - perpZ * 2.6 + backZ;
+    const useA = Math.hypot(caX, caZ) <= Math.hypot(cbX, cbZ);
+    _qteCamPos.set(useA ? caX : cbX, 2.35, useA ? caZ : cbZ);
+    _qteCamLook.set(mx, 1.0, mz);
+    const k = easeInOut(clamp(e.t / 0.5, 0, 1));
+    const cam = this.camera;
+    cam.position.set(
+      lerp(e.cam.x, _qteCamPos.x, k),
+      lerp(e.cam.y, _qteCamPos.y, k),
+      lerp(e.cam.z, _qteCamPos.z, k),
+    );
+    _qteObjA.quaternion.set(e.cam.qx, e.cam.qy, e.cam.qz, e.cam.qw);
+    _qteObjB.position.copy(_qteCamPos);
+    _qteObjB.up.set(0, 1, 0);
+    _qteObjB.lookAt(
+      _qteCamPos.x * 2 - _qteCamLook.x,
+      _qteCamPos.y * 2 - _qteCamLook.y,
+      _qteCamPos.z * 2 - _qteCamLook.z,
+    );
+    cam.quaternion.copy(_qteObjA.quaternion).slerp(_qteObjB.quaternion, k);
+    cam.rotateZ(Math.sin(time * 2.1) * 0.018 + 0.025 * Math.sin(time * 1.3) * k);
+    const wantFov = lerp(ARENA.baseFov, 60, k);
+    if (Math.abs(cam.fov - wantFov) > 0.01) {
+      cam.fov = wantFov;
+      cam.updateProjectionMatrix();
+    }
+    cam.updateMatrixWorld(true);
+  }
+
   updateFriend(dt, time) {
     const mode = this.mode;
     const p = this.player;
+    const ending = mode === 'result' && this.ending ? this.ending : null;
+    const climb = mode === 'climb' ? this.climb : null;
     if (this.friend) {
       // В покое, когда рядом нет бодрствующих крокодилов, оператор выбегает вперёд снимать лицо.
       // Угол выбирается по ширине экрана, чтобы он помещался в кадр и на телефоне.
@@ -2051,25 +2291,85 @@ export class Game {
           }
         }
       }
+      // Живой оператор: от опасного крокодила рядом отбегает, камеру наводит на самую горячую цель
+      // (бросок, замах, погоня), а в спокойной паузе время от времени переключается на селфи.
+      let danger = null;
+      let aim = null;
+      let selfie = false;
+      if (mode === 'playing') {
+        let dMin = 7.4;
+        let bestScore = 0;
+        let bestCroc = null;
+        for (const c of this.crocs) {
+          if (c.inPool || (c.isSleeping && c.isSleeping())) continue;
+          if (c.state === 'flee' || c.state === 'dive') continue;
+          const dp = Math.hypot(c.x - p.x, c.z - p.z);
+          const df = this.friend ? Math.hypot(c.x - this.friend.x, c.z - this.friend.z) : 99;
+          const near = Math.min(dp, df);
+          if (near < dMin) {
+            dMin = near;
+            danger = { x: c.x, z: c.z };
+          }
+          const base = c.state === 'lunge' ? 30 : c.state === 'windup' ? 26 : c.state === 'chase' ? 16 : 6;
+          const score = base - dp * 1.25;
+          if (dp < 13 && score > bestScore) {
+            bestScore = score;
+            bestCroc = c;
+          }
+        }
+        if (bestCroc) {
+          const st = bestCroc.state;
+          const hotCroc = st === 'lunge' || st === 'windup';
+          const pt = hotCroc ? bestCroc.getMouthWorld(_opAim) : bestCroc.getCoreWorld(_opAim);
+          aim = {
+            x: pt.x,
+            y: lerp(1.05, pt.y, 0.6),
+            z: pt.z,
+            k: hotCroc ? 1 : st === 'chase' ? 0.72 : 0.42,
+          };
+          // Если крокодил уже летит на героя, камера считает это опасностью, даже если он не рядом с оператором
+          if (hotCroc && dMin > 5) {
+            danger = { x: bestCroc.x, z: bestCroc.z };
+          }
+        }
+        selfie = front && time % 11 < 2.8;
+      }
       const cam = this.camera;
       const aspect = cam && cam.aspect ? cam.aspect : 1.6;
       const halfH = Math.atan(Math.tan((ARENA.baseFov * Math.PI) / 360) * aspect);
       const frontAngle = clamp(halfH * 0.66, 0.16, 0.64);
+      // Перелаз следом за героем и финальное убегание: оператор идёт по пути, который задаёт игра
+      let follow = null;
+      if (climb) {
+        follow = {
+          x: climb.opX, z: climb.opZ, yaw: climb.opYaw, vx: climb.opVx, vz: climb.opVz,
+          climb: climb.opClimb, lift: climb.opLift,
+        };
+      } else if (ending) {
+        follow = {
+          x: ending.op.x, z: ending.op.z, yaw: ending.op.yaw, vx: ending.op.vx, vz: ending.op.vz,
+          climb: -1, lift: 0,
+        };
+      }
       this.friend.update(dt, time, {
         mode,
-        frozen: mode === 'paused' || mode === 'result' || mode === 'gameover' || mode === 'clip',
+        frozen: mode === 'paused' || (mode === 'result' && !ending) || mode === 'gameover' || mode === 'clip',
         x: p.x,
         z: p.z,
         yaw: p.yaw,
         crouch: p.crouch || 0,
-        recording: (mode === 'playing' || mode === 'climb') && !!this.recorder && this.recorder.recording,
+        recording: (mode === 'playing' || mode === 'climb' || !!ending) && !!this.recorder && this.recorder.recording,
         dead: mode === 'dying' || mode === 'gameover' || mode === 'clip',
         deathT: this.deathT,
         deathSide: this.deathRollSign,
         front,
         frontAngle,
-        lift: mode === 'climb' && this.climb ? this.climb.lift : 0,
-        climb: mode === 'climb' && this.climb ? this.climb.climb : -1,
+        danger,
+        aim,
+        selfie,
+        lift: climb ? climb.lift : 0,
+        climb: climb ? climb.climb : -1,
+        follow,
         eaten: mode === 'dying' && this.deathFriendEaten,
         biteT: mode === 'dying' ? this.deathBiteT : -1,
         threat:
@@ -2088,7 +2388,7 @@ export class Game {
         avX += this.qteSlideX * slide;
         avZ += this.qteSlideZ * slide;
       }
-      this.avatar.update(dt, time, {
+      const av = {
         x: avX,
         z: avZ,
         yaw: p.yaw,
@@ -2099,14 +2399,40 @@ export class Game {
         sandLoaded: !!p.sandLoaded,
         poopLoaded: !!this.pooped,
         digT: p.digT,
+        throwT: mode === 'playing' ? this.throwT : -1,
         dodgeT: p.leanT,
         dodgeSide: rightDot >= 0 ? 1 : -1,
-        lift: mode === 'climb' && this.climb ? this.climb.lift : 0,
-        climb: mode === 'climb' && this.climb ? this.climb.climb : -1,
+        qteDodgeT: this.qteDodgeT,
+        qteDodgeDir: this.qteDodgeDir,
+        damage: p.bites || 0,
+        hitT: p.hitT >= 0 ? p.hitT : -1,
+        lift: climb ? climb.lift : 0,
+        climb: climb ? climb.climb : -1,
         dead: mode === 'dying' || mode === 'gameover' || mode === 'clip',
         deathT: this.deathT,
         deathSide: this.deathRollSign,
-      });
+      };
+      if (ending) {
+        // Финал смены: модель героя бежит к забору по своему пути, пока оператор снимает его отходя
+        const h = ending.hero;
+        av.x = h.x;
+        av.z = h.z;
+        av.yaw = h.yaw;
+        av.crouch = 0;
+        av.speedFactor = h.speed;
+        av.bobPhase = h.bob;
+        av.swingT = -1;
+        av.sandLoaded = false;
+        av.poopLoaded = false;
+        av.digT = -1;
+        av.dodgeT = 0;
+        av.qteDodgeT = -1;
+        av.hitT = -1;
+        av.lift = 0;
+        av.climb = -1;
+        av.dead = false;
+      }
+      this.avatar.update(dt, time, av);
     }
   }
 
@@ -2530,6 +2856,7 @@ export class Game {
       this.viewmodel.setPoopLoaded(false);
     }
     this.viewmodel.startSand();
+    this.throwT = 0;
     this.sound.play('sandThrow', { vol: isPoop ? 0.9 : 0.85, minGap: 0, rate: isPoop ? 0.62 : 1 });
     if (this.night) this.emitNoise(p.x, p.z, isPoop ? POOP.throwNoise : SAND.throwNoise);
 
@@ -2575,9 +2902,9 @@ export class Game {
     }
 
     if (isPoop) {
-      this.fx.poopStream(origin, end, SAND.travel, 30);
+      this.fx.poopStream(origin, end, SAND.travel, 20);
     } else {
-      this.fx.sandStream(origin, end, SAND.travel, 46);
+      this.fx.sandStream(origin, end, SAND.travel, 30);
     }
     this.projectiles.push({ t: SAND.travel, croc, point: end.clone(), aimedAtMouth, poop: isPoop });
     this.fovPunch += isPoop ? 2.6 : 1.2;
@@ -2630,10 +2957,10 @@ export class Game {
 
     if (isPoop) {
       this.fx.poopBurst(mouth, this.camera.position);
-      this.fx.stinkPuff(mouth, 14);
+      this.fx.stinkPuff(mouth, 8);
       this.fx.ring(mouth, 0x8a6b2f, 1.6, 0.32);
     } else {
-      this.fx.sandBurst(mouth, { count: 30, power: 4.4 });
+      this.fx.sandBurst(mouth, { count: 18, power: 4.4 });
       this.fx.ring(mouth, 0xffd166, 1.35, 0.28);
     }
 
@@ -2670,7 +2997,7 @@ export class Game {
       this.stats.poops += 1;
       this.punchScore();
       this.fx.poopBurst(face, this.camera.position);
-      this.fx.stinkPuff(face, 14);
+      this.fx.stinkPuff(face, 8);
       this.fx.ring(face, 0x8a6b2f, 1.3, 0.26);
       const pt = TEXTS.popups;
       let sub = `+${formatScore(pts)}${mult > 1 ? `  ×${mult}` : ''}${pt.faceTag}`;
@@ -2691,7 +3018,7 @@ export class Game {
     }
 
     const stunned = c.sandFace(dirX, dirZ);
-    this.fx.sandBurst(face, { count: 16, power: 3.1 });
+    this.fx.sandBurst(face, { count: 10, power: 3.1 });
     this.fx.ring(face, 0xffffff, 0.75, 0.18);
     this.popup(face, pick(MISS_WORDS), 'miss', stunned && stunned.hit ? TEXTS.popups.needOpenMouth : '');
     this.trauma = Math.min(1, this.trauma + 0.07);
@@ -2703,7 +3030,7 @@ export class Game {
     if (this.mode !== 'playing') return;
     if (this.night) this.emitNoise(croc.x, croc.z, NIGHT.noiseDive, croc);
     const landing = new THREE.Vector3(croc.x, 0.08, croc.z);
-    this.fx.splash(landing, 80);
+    this.fx.splash(landing, 36);
     const ringPos = new THREE.Vector3(croc.x, 0.4, croc.z);
     this.fx.ring(ringPos, 0xbffcf4, 2.2, 0.42);
     this.sound.play('splash', { vol: 0.9, minGap: 60 });
@@ -2750,12 +3077,10 @@ export class Game {
     // Импульс камеры, дрожь и вспышка фокуса
     this.fovPunch += 11;
     this.trauma = Math.min(1, this.trauma + 0.34);
-    // Кольца и брызги прямо у морды: взгляд сам цепляется за крокодила
+    // Одно кольцо и немного брызг у морды: взгляд цепляется за крокодила без перегруза эффектами
     const face = croc.getFaceWorld(new THREE.Vector3());
-    this.fx.ring(face, 0xfff3b0, 2.1, 0.55);
-    this.fx.ring(face, 0x9cecff, 1.35, 0.38);
-    this.fx.ring(face, 0xff5d47, 0.85, 0.5);
-    this.fx.sandBurst(face, { count: 16, power: 2.2 });
+    this.fx.ring(face, 0xfff3b0, 2.1, 0.5);
+    this.fx.sandBurst(face, { count: 8, power: 1.8 });
     this.sound.play('hiss', { vol: 0.78, rate: 0.58, minGap: 0 });
     this.sound.play('swing', { vol: 0.4, rate: 0.5, minGap: 0 });
     this.startQte(croc);
@@ -2768,20 +3093,56 @@ export class Game {
       : `<span class="qte__kbd">${TEXTS.qte.mouseKey}</span>`;
   }
 
-  /** QTE в супер-слоу-мо: компактное кольцо внизу экрана сжимается, надо успеть нажать ЛКМ, кнопку лопаты или тап по кольцу. */
+  /** Показать фазу QTE: 1 это уворот, 2 это контратака. */
+  qteShowPhase() {
+    const q = this.qte;
+    const d = this.dom;
+    if (!q || !d.qteOverlay) return;
+    const cfg = q.phase === 2 ? SLOWMO.counter : SLOWMO.dodge;
+    q.delay = cfg.delay;
+    q.window = cfg.window;
+    q.z0 = cfg.zone[0];
+    q.z1 = cfg.zone[1];
+    // Каждая фаза начинается с чистого таймера: иначе вторая полоса стартует уже за серединой
+    q.t = 0;
+    q.lock = 0;
+    q.earlyT = 0;
+    const el = d.qteOverlay;
+    const phase2 = q.phase === 2;
+    el.classList.remove('is-success', 'is-fail', 'is-urgent', 'is-early', 'is-locked', 'is-live');
+    el.classList.toggle('is-phase2', phase2);
+    el.style.setProperty('--p', '0');
+    el.style.setProperty('--z0', String(q.z0));
+    el.style.setProperty('--z1', String(q.z1));
+    d.qteLabel.textContent = phase2 ? TEXTS.qte.counter : TEXTS.qte.dodge;
+    d.qteKey.innerHTML = this.qteKeyHtml();
+    d.qteSub.textContent = phase2
+      ? this.mobile ? TEXTS.qte.pressCounterMobile : TEXTS.qte.pressCounterDesktop
+      : this.mobile ? TEXTS.qte.pressMobile : TEXTS.qte.pressDesktop;
+    void el.offsetWidth;
+    el.classList.add('is-live');
+  }
+
+  /** QTE в супер-слоу-мо: две фазы подряд. Сначала полоса уворота, потом полоса контратаки. */
   startQte(croc) {
     const d = this.dom;
     if (!d.qteOverlay) return;
     this.qte = {
       croc,
+      phase: 1,
       t: 0,
-      delay: SLOWMO.qteDelay,
-      window: SLOWMO.qteWindow,
+      delay: SLOWMO.dodge.delay,
+      window: SLOWMO.dodge.window,
+      z0: SLOWMO.dodge.zone[0],
+      z1: SLOWMO.dodge.zone[1],
       side: Math.random() < 0.5 ? -1 : 1,
       finishing: 0,
+      lock: 0,
+      earlyT: 0,
     };
     // Камера QTE всегда слева от героя: друг с телефоном снимает справа и не перекрывает кадр
     this.qteCamSide = -1;
+    this.qteCamPhaseK = 0;
     // На время QTE переходим в вид от третьего лица: герой и атака видны со стороны
     if (this.avatar) this.avatar.group.visible = true;
     this.viewmodel.setVisible(false);
@@ -2796,22 +3157,20 @@ export class Game {
     p.digProgress = 0;
     p.poopDigT = -1;
     p.poopProgress = 0;
-    d.qteLabel.textContent = TEXTS.qte.dodge;
-    d.qteKey.innerHTML = this.qteKeyHtml();
-    d.qteSub.textContent = this.mobile ? TEXTS.qte.pressMobile : TEXTS.qte.pressDesktop;
-    d.qteOverlay.classList.remove('hidden', 'is-live', 'is-success', 'is-fail', 'is-urgent');
-    d.qteOverlay.style.setProperty('--p', '0');
+    d.qteOverlay.classList.remove('hidden');
     if (this.app) this.app.classList.add('is-qte');
+    this.qteShowPhase();
     this.sound.play('swing', { vol: 0.5, rate: 0.42, minGap: 0 });
     this.sound.synthSlowIn({ vol: 0.8 });
-    void d.qteOverlay.offsetWidth;
-    d.qteOverlay.classList.add('is-live');
   }
 
   clearQte() {
     this.qte = null;
     this.qteSlideT = -1;
     this.qteSwingT = -1;
+    this.qteDodgeT = -1;
+    // После QTE обычное слоу-мо быстро отпускает, чтобы не затягивать паузу
+    if (this.slowmoT > 0.2) this.slowmoT = 0.2;
     if (this.app) this.app.classList.remove('is-qte');
     // QTE закончилось: герой снова смотрит от первого лица, модель для кадра со стороны прячется
     if (this.avatar) this.avatar.group.visible = false;
@@ -2819,40 +3178,111 @@ export class Game {
     const o = this.dom.qteOverlay;
     if (!o) return;
     o.classList.add('hidden');
-    o.classList.remove('is-live', 'is-success', 'is-fail', 'is-urgent');
+    o.classList.remove('is-live', 'is-success', 'is-fail', 'is-urgent', 'is-phase2', 'is-early', 'is-locked');
   }
 
   updateQte(realDt) {
     const q = this.qte;
     if (!q) return;
     const d = this.dom;
+    const el = d.qteOverlay;
     if (q.finishing > 0) {
       q.finishing -= realDt;
       if (q.finishing <= 0) this.clearQte();
       return;
     }
-    if (!q.croc || q.croc.state !== 'lunge') {
+    if (!q.croc || q.croc.state !== 'lunge' || q.croc.inPool) {
       this.clearQte();
       return;
     }
+    // Пока игрок думает над полосой, слоу-мо не должно истечь раньше времени
+    this.slowmoT = Math.max(this.slowmoT, 0.3);
+    if (q.lock > 0) q.lock = Math.max(0, q.lock - realDt);
+    if (q.earlyT > 0) {
+      q.earlyT -= realDt;
+      if (q.earlyT <= 0) {
+        el.classList.remove('is-early');
+        d.qteLabel.textContent = q.phase === 2 ? TEXTS.qte.counter : TEXTS.qte.dodge;
+      }
+    }
+    el.classList.toggle('is-locked', q.lock > 0);
     q.t += realDt;
-    const k = clamp((q.t - q.delay) / q.window, 0, 1);
-    d.qteOverlay.style.setProperty('--p', k.toFixed(3));
-    d.qteOverlay.classList.toggle('is-urgent', k > 0.62);
+    const p = clamp((q.t - q.delay) / q.window, 0, 1);
+    el.style.setProperty('--p', p.toFixed(3));
+    const urgent = p > q.z1 - 0.12;
+    if (q.earlyT <= 0) el.classList.toggle('is-urgent', urgent);
     if (q.t >= q.delay + q.window) {
-      // Не успел: слоу-мо отпускает, крокодил доводит бросок
-      q.finishing = 0.34;
-      d.qteOverlay.classList.add('is-fail');
-      d.qteOverlay.classList.remove('is-live');
-      d.qteLabel.textContent = TEXTS.qte.late;
-      d.qteKey.innerHTML = '<span class="qte__boom">💥</span>';
-      d.qteSub.textContent = TEXTS.qte.failed;
-      this.popup(this.frontPopupPos(2.2), TEXTS.qte.late, 'miss', '');
-      this.sound.play('dodge', { vol: 0.3, rate: 0.7, minGap: 0 });
+      // Не успел: в первой фазе крокодил доводит бросок, во второй просто уходим без контратаки
+      this.qteMiss('timeout');
     }
   }
 
-  /** Успел на QTE: уход с линии укуса и контратака лопатой с бонусом и комбо. */
+  /** Промах по полосе QTE: поздно, рано на всю полосу или окно закрылось. */
+  qteMiss() {
+    const q = this.qte;
+    if (!q || q.finishing > 0) return;
+    const d = this.dom;
+    const el = d.qteOverlay;
+    const isDodge = q.phase === 1;
+    q.lock = 0;
+    q.earlyT = 0;
+    q.finishing = isDodge ? SLOWMO.failHold : SLOWMO.dodgeHold;
+    el.classList.remove('is-live', 'is-urgent', 'is-early', 'is-locked', 'is-success', 'is-phase2');
+    el.classList.add('is-fail');
+    d.qteLabel.textContent = isDodge ? TEXTS.qte.late : TEXTS.qte.noCounter;
+    d.qteKey.innerHTML = isDodge ? '<span class="qte__boom">💥</span>' : this.qteKeyHtml();
+    d.qteSub.textContent = isDodge ? TEXTS.qte.failed : '';
+    this.popup(this.frontPopupPos(2.2), d.qteLabel.textContent, 'miss', '');
+    this.sound.play('dodge', { vol: 0.3, rate: 0.7, minGap: 0 });
+  }
+
+  /** Первая фаза пройдена: герой уходит с линии укуса, полоса переключается на контратаку. */
+  qteDodgeSuccess() {
+    const q = this.qte;
+    if (!q || q.finishing > 0 || q.phase !== 1) return false;
+    const croc = q.croc;
+    if (!croc || croc.state !== 'lunge' || croc.inPool) {
+      this.clearQte();
+      return false;
+    }
+    // Укус уже не засчитается: крокодил проскакивает мимо, а герой готовит лопату
+    croc.biteResolved = true;
+    const p = this.player;
+    const rx = Math.cos(p.yaw);
+    const rz = -Math.sin(p.yaw);
+    const step = SLOWMO.dodgeShift * q.side;
+    p.x += rx * step;
+    p.z += rz * step;
+    this.clampPlayer();
+    this.qteSlideX = -rx * step;
+    this.qteSlideZ = -rz * step;
+    this.qteSlideT = 0;
+    this.qteDodgeT = 0;
+    this.qteDodgeDir = q.side;
+    p.invuln = Math.max(p.invuln, SLOWMO.dodgeInvuln);
+    p.leanT = 0.24;
+    p.leanDirX = rx * q.side;
+    p.leanDirZ = rz * q.side;
+    p.vx = 0;
+    p.vz = 0;
+    p.digT = -1;
+    p.digProgress = 0;
+    p.poopDigT = -1;
+    p.poopProgress = 0;
+    this.fx.sandPuff(new THREE.Vector3(p.x, 0.07, p.z), 6);
+    this.fx.ring(new THREE.Vector3(p.x, 0.95, p.z), 0x9cecff, 1.25, 0.3);
+    this.popup(this.frontPopupPos(2.0), TEXTS.qte.dodge, 'dodge', '');
+    this.sound.play('dodge', { vol: 0.72, rate: 1.2, minGap: 0 });
+    this.trauma = Math.min(1, this.trauma + 0.2);
+    this.fovPunch += 5;
+    this.slowmoT = Math.max(this.slowmoT, 1.0);
+    q.phase = 2;
+    this.qteCamPhaseK = 0;
+    this.qteShowPhase();
+    return true;
+  }
+
+  /** Вторая фаза QTE пройдена: контратака лопатой с бонусом и комбо. */
   qteSuccess() {
     const q = this.qte;
     if (!q || q.finishing > 0) return false;
@@ -2862,37 +3292,26 @@ export class Game {
       return false;
     }
     const d = this.dom;
-    // Чуть дольше держим вид со стороны, чтобы успела проиграться анимация уворота и контратаки
-    q.finishing = 0.46;
+    // Чуть дольше держим вид со стороны, чтобы успела проиграться анимация контратаки
+    q.finishing = SLOWMO.counterHold;
     d.qteOverlay.classList.add('is-success');
-    d.qteOverlay.classList.remove('is-live', 'is-urgent');
+    d.qteOverlay.classList.remove('is-live', 'is-urgent', 'is-locked', 'is-early', 'is-fail');
     d.qteLabel.textContent = TEXTS.qte.counter;
     d.qteKey.innerHTML = this.qteKeyHtml();
     d.qteSub.textContent = TEXTS.qte.clean;
 
     const p = this.player;
-    // Шаг в сторону от пасти и короткая неуязвимость. Наклон героя живёт в leanT
-    const rx = Math.cos(p.yaw);
-    const rz = -Math.sin(p.yaw);
-    p.x += rx * 0.6 * q.side;
-    p.z += rz * 0.6 * q.side;
-    this.clampPlayer();
-    // Модель героя плавно догоняет новую точку, а лопата в кадре со стороны делает замах и удар
-    this.qteSlideX = -rx * 0.6 * q.side;
-    this.qteSlideZ = -rz * 0.6 * q.side;
-    this.qteSlideT = 0;
+    // Герой уже шагнул в сторону в первой фазе; теперь короткая неуязвимость и замах лопатой
     this.qteSwingT = 0;
+    this.qteDodgeT = -1;
     p.invuln = Math.max(p.invuln, 1.05);
-    p.leanT = 0.22;
-    p.leanDirX = rx * q.side;
-    p.leanDirZ = rz * q.side;
     p.vx = 0;
     p.vz = 0;
     p.digT = -1;
     p.digProgress = 0;
     p.poopDigT = -1;
     p.poopProgress = 0;
-    this.fx.sandPuff(new THREE.Vector3(p.x, 0.07, p.z), 10);
+    this.fx.sandPuff(new THREE.Vector3(p.x, 0.07, p.z), 6);
 
     let dirX = croc.x - p.x;
     let dirZ = croc.z - p.z;
@@ -2915,8 +3334,7 @@ export class Game {
 
     this.fx.critBurst(impact, this.camera.position);
     this.fx.ring(impact, 0xfff3b0, 2.45, 0.44);
-    this.fx.ring(impact, 0x9cecff, 1.65, 0.36);
-    this.fx.sandPuff(new THREE.Vector3(croc.x, 0.07, croc.z), 14);
+    this.fx.sandPuff(new THREE.Vector3(croc.x, 0.07, croc.z), 8);
     const sub = `+${formatScore(pts)}${mult > 1 ? `  ×${mult}` : ''}  ${TEXTS.qte.counterBonus}`;
     if (result.fled) this.popup(impact, pick(FLEE_WORDS), 'fear', sub);
     else this.popup(impact, pick(COUNTER_WORDS), 'crit', sub);
@@ -2958,6 +3376,8 @@ export class Game {
 
     p.hp = Math.max(0, p.hp - damage);
     p.invuln = 0.95;
+    p.bites = (p.bites || 0) + 1;
+    p.hitT = 0;
     this.hurtFlash = 1;
     this.combo = 0;
     this.comboTimer = 0;
@@ -2972,16 +3392,17 @@ export class Game {
     this.fovPunch += 7;
     this.hitStop = Math.max(this.hitStop, 0.095);
 
-    this.fx.ring(mouth, 0xff4b3b, 1.2, 0.26);
-    this.fx.sandBurst(mouth, { count: 12, power: 3.6 });
-    this.popup(this.frontPopupPos(2.2), TEXTS.popups.bite, 'hurt', TEXTS.popups.damage(damage));
-    this.sound.play('hurt', { vol: 1, minGap: 0 });
-
     let dx = p.x - croc.x;
     let dz = p.z - croc.z;
     const dl = Math.hypot(dx, dz) || 1;
     dx /= dl;
     dz /= dl;
+    // Сочный, но без жести импакт: кровь летит из пасти в сторону героя, песок и кольцо поменьше
+    this.fx.ring(mouth, 0xff4b3b, 1.2, 0.26);
+    this.fx.sandBurst(mouth, { count: 8, power: 3.0 });
+    this.fx.bloodBurst(mouth, new THREE.Vector3(dx, 0.65, dz), p.bites >= 3 ? 16 : 13);
+    this.popup(this.frontPopupPos(2.2), TEXTS.popups.bite, 'hurt', TEXTS.popups.damage(damage));
+    this.sound.play('hurt', { vol: 1, minGap: 0 });
     p.x += dx * 1.25;
     p.z += dz * 1.25;
     p.vx = dx * 3;
@@ -3026,6 +3447,25 @@ export class Game {
     if (this.mode !== 'playing') return false;
     const q = this.qte;
     if (!q || q.finishing > 0) return false;
+    if (q.lock > 0) return false;
+    const p = (q.t - q.delay) / q.window;
+    // Рано: бегунок ещё не дошёл до зоны. Короткий лок ввода, фаза не провалена
+    if (p < q.z0) {
+      q.lock = SLOWMO.earlyLock;
+      q.earlyT = 0.16;
+      const el = this.dom.qteOverlay;
+      el.classList.add('is-early', 'is-locked');
+      el.classList.remove('is-urgent');
+      this.dom.qteLabel.textContent = TEXTS.qte.early;
+      this.sound.play('dodge', { vol: 0.22, rate: 0.62, minGap: 70 });
+      return false;
+    }
+    // Поздно: бегунок уже вышел из зоны
+    if (p > q.z1) {
+      this.qteMiss('late');
+      return false;
+    }
+    if (q.phase === 1) return this.qteDodgeSuccess();
     return this.qteSuccess();
   }
 
@@ -3034,6 +3474,10 @@ export class Game {
 
     if (p.invuln > 0) p.invuln = Math.max(0, p.invuln - dt);
     if (p.leanT > 0) p.leanT = Math.max(0, p.leanT - dt);
+    if (p.hitT >= 0) {
+      p.hitT += dt;
+      if (p.hitT > 0.5) p.hitT = -1;
+    }
     if (p.sandCooldown > 0) p.sandCooldown = Math.max(0, p.sandCooldown - dt);
     if (this.comboTimer > 0) {
       this.comboTimer -= dt;
@@ -3124,18 +3568,31 @@ export class Game {
     const p = this.player;
     for (const c of this.crocs) {
       if (c.inPool || c.state === 'dive') continue;
-      let dx = p.x - c.x;
-      let dz = p.z - c.z;
+      // Центр отталкивания у морды: в выпаде голова впереди корпуса
+      const fx = Math.sin(c.yaw);
+      const fz = Math.cos(c.yaw);
+      const fwd = c.state === 'lunge' ? 0.55 * c.worldScale : c.state === 'windup' || c.state === 'recover' ? 0.28 * c.worldScale : 0;
+      const cx = c.x + fx * fwd;
+      const cz = c.z + fz * fwd;
+      let dx = p.x - cx;
+      let dz = p.z - cz;
       let d = Math.hypot(dx, dz);
-      const minD = 0.95 * (c.worldScale / 0.8) + 0.16;
+      const minD = (c.state === 'lunge' ? 1.12 : 0.98) * (c.worldScale / 0.8) + 0.18;
       if (d < minD) {
         if (d < 0.001) {
           dx = 1;
           dz = 0;
           d = 1;
         }
-        p.x = c.x + (dx / d) * minD;
-        p.z = c.z + (dz / d) * minD;
+        dx /= d;
+        dz /= d;
+        const overlap = minD - d;
+        // В выпаде и когда герой не двигается отталкиваем в основном крокодила, иначе делим сдвиг
+        const crocShare = c.state === 'lunge' ? 0.85 : c.state === 'flee' ? 0 : 0.5;
+        p.x += dx * overlap * (1 - crocShare);
+        p.z += dz * overlap * (1 - crocShare);
+        c.x -= dx * overlap * crocShare;
+        c.z -= dz * overlap * crocShare;
       }
     }
     this.clampPlayer();
@@ -3209,8 +3666,13 @@ export class Game {
     // чтобы было видно героя, замах лопаты и то, откуда летит пасть. Потом плавно возвращается.
     const q = !dying ? this.qte : null;
     const qOn = !!(q && q.croc);
+    const qPhase2 = !!(qOn && q.phase === 2);
     this.qteCamK += ((qOn ? 1 : 0) - this.qteCamK) * (1 - Math.exp(-realDt * 13));
     if (this.qteCamK < 0.002) this.qteCamK = 0;
+    // Вторая фаза QTE переставляет камеру на другой ракурс: переход плавный, но быстрый
+    this.qteCamPhaseK += ((qPhase2 ? 1 : 0) - this.qteCamPhaseK) * (1 - Math.exp(-realDt * 7.5));
+    if (this.qteCamPhaseK < 0.002) this.qteCamPhaseK = 0;
+    let rollTarget = 0;
     if (qOn) {
       const croc = q.croc;
       let dx = croc.x - p.x;
@@ -3218,9 +3680,8 @@ export class Game {
       const dist = Math.hypot(dx, dz) || 1;
       dx /= dist;
       dz /= dist;
-      // Постоянная сторона (слева от героя): друг с телефоном остаётся по другую сторону и не лезет в кадр
+      // Первая фаза: постоянная сторона слева от героя, камера сбоку от линии атаки
       const side = this.qteCamSide || -1;
-      // Перпендикуляр к линии «герой-крокодил»
       const px = -dz * side;
       const pz = dx * side;
       const midX = (p.x + croc.x) * 0.5;
@@ -3230,6 +3691,19 @@ export class Game {
       // Смотрим в точку между героем и крокодилом, чуть ближе к крокодилу: в кадре оба
       const ahead = dist * 0.56;
       _qteCamLook.set(p.x + dx * ahead, 0.95, p.z + dz * ahead);
+      rollTarget = 0.035 * side;
+      if (qPhase2) {
+        // Вторая фаза: из-за плеча с противоположной стороны, ниже и ближе к удару лопатой
+        const side2 = -side;
+        const px2 = -dz * side2;
+        const pz2 = dx * side2;
+        _qteCamPos2.set(p.x - dx * 1.65 + px2 * 2.25, 1.3, p.z - dz * 1.65 + pz2 * 2.25);
+        _qteCamLook2.set(p.x + dx * Math.min(dist * 0.62, 3.1), 0.9, p.z + dz * Math.min(dist * 0.62, 3.1));
+        const kp = easeInOut(clamp(this.qteCamPhaseK, 0, 1));
+        _qteCamPos.lerp(_qteCamPos2, kp);
+        _qteCamLook.lerp(_qteCamLook2, kp);
+        rollTarget = lerp(rollTarget, 0.075, kp);
+      }
     }
     if (this.qteCamK > 0 && !dying) {
       const k = easeInOut(clamp(this.qteCamK, 0, 1));
@@ -3246,9 +3720,10 @@ export class Game {
         _qteCamPos.z * 2 - _qteCamLook.z
       );
       cam.quaternion.copy(_qteObjA.quaternion).slerp(_qteObjB.quaternion, k);
-      // Лёгкий голландский наклон и более киношное поле зрения
-      cam.rotateZ(0.035 * k * (this.qteCamSide || 1));
-      const wantFov = lerp(cam.fov, 55, k);
+      // Голландский наклон меняет знак во второй фазе, поле зрения чуть уже на ударе
+      const kp = easeInOut(clamp(this.qteCamPhaseK, 0, 1));
+      cam.rotateZ(rollTarget * k);
+      const wantFov = lerp(cam.fov, lerp(55, 49, kp), k);
       if (Math.abs(cam.fov - wantFov) > 0.01) {
         cam.fov = wantFov;
         cam.updateProjectionMatrix();
@@ -3454,9 +3929,20 @@ export class Game {
     if (!lines || !lines.length) return false;
     if (this.mode === 'title' || this.mode === 'trailer' || this.mode === 'paused' || this.mode === 'cutscene') return false;
     const now = performance.now();
-    const cd = (OPERATOR.cooldown || 3) * 1000;
-    if (!opts.force && now - this._opLast < cd) return false;
-    if (!opts.force && now - (this._opKindAt[kind] ?? -1e9) < cd * 2.2) return false;
+    // Оператор тараторит бодрее: пауза между репликами короче, а боевые реплики
+    // (крит, контратака, укус, комбо, победа) проскакивают вперёд бытовых
+    const base = (OPERATOR.cooldown || 3) * 1000;
+    const combat = kind === 'crit' || kind === 'counter' || kind === 'hurt' || kind === 'combo' || kind === 'win';
+    const cd = base * (combat ? 0.5 : 0.62);
+    if (!opts.force) {
+      const since = now - this._opLast;
+      const sinceKind = now - (this._opKindAt[kind] ?? -1e9);
+      if (combat) {
+        if (since < cd * 0.45 || sinceKind < cd * 1.2) return false;
+      } else if (since < cd || sinceKind < cd * 1.4) {
+        return false;
+      }
+    }
     let idx = Math.floor(Math.random() * lines.length);
     if (lines.length > 1 && this._opPick[kind] === idx) idx = (idx + 1) % lines.length;
     this._opPick[kind] = idx;
@@ -3464,11 +3950,11 @@ export class Game {
     this._opLast = now;
     this._opKindAt[kind] = now;
     this.pushChat(line, false, TEXTS.tiktok.operatorName);
-    this._operatorSpeak(line);
+    this._operatorSpeak(line, kind);
     return true;
   }
 
-  _operatorSpeak(text) {
+  _operatorSpeak(text, kind = '') {
     if (!text || this.sound.muted) return;
     try {
       const synth = window.speechSynthesis;
@@ -3477,8 +3963,18 @@ export class Game {
       synth.cancel();
       const u = new Utter(text);
       u.lang = 'ru-RU';
-      u.rate = OPERATOR.rate;
-      u.pitch = OPERATOR.pitch;
+      // Живая эмоциональная подача: громкость на максимуме, темп и тон гуляют от реплики к реплике,
+      // а горячие моменты (бросок, укус, контратака, победа) звучат выше и быстрее
+      const hot =
+        kind === 'crit' || kind === 'hurt' || kind === 'lowHp' || kind === 'counter' ||
+        kind === 'combo' || kind === 'win' || kind === 'start' || kind === 'climb';
+      const ex = (text.match(/!/g) || []).length;
+      u.rate = clamp(
+        (OPERATOR.rate || 1.15) * (hot ? 1.09 : 1) + rand(-0.05, 0.07) + Math.min(ex, 3) * 0.02,
+        0.85,
+        1.5,
+      );
+      u.pitch = clamp((OPERATOR.pitch || 1.05) + (hot ? 0.1 : 0.02) + rand(-0.05, 0.08), 0.6, 1.6);
       u.volume = 1;
       const voices = synth.getVoices ? synth.getVoices() : [];
       const ru =
@@ -3907,6 +4403,21 @@ export class Game {
       return;
     }
 
+    if (this.mode === 'result' && this.ending) {
+      // Победа в смене: сначала короткий финальный забег героя и оператора к забору, потом отчёт
+      this.updateEnding(realDt, time);
+      this.world.update(realDt, time);
+      this.fx.update(realDt);
+      this.updateFriend(realDt, time);
+      if (this.ending && this.ending.t >= this.ending.dur) {
+        this.ending = null;
+        if (this.avatar) this.avatar.group.visible = false;
+        this.showScreen('result');
+        this.endClip('result');
+      }
+      return;
+    }
+
     if (this.mode === 'result' || this.mode === 'gameover' || this.mode === 'clip') {
       this.world.update(realDt, time);
       this.fx.update(realDt);
@@ -3993,9 +4504,17 @@ export class Game {
       this.qteSlideT += realDt;
       if (this.qteSlideT >= 0.24) this.qteSlideT = -1;
     }
+    if (this.qteDodgeT >= 0) {
+      this.qteDodgeT += realDt;
+      if (this.qteDodgeT >= 0.42) this.qteDodgeT = -1;
+    }
     if (this.qteSwingT >= 0) {
       this.qteSwingT += realDt;
       if (this.qteSwingT >= SHOVEL.duration) this.qteSwingT = -1;
+    }
+    if (this.throwT >= 0) {
+      this.throwT += realDt;
+      if (this.throwT >= 0.5) this.throwT = -1;
     }
     this.updateQte(realDt);
     // Супер-слоу-мо: пока открыто окно уворота, мир почти замирает, камера подъезжает ближе

@@ -25,7 +25,7 @@ export class FX {
     this.popupLayer = popupLayer;
 
     // --- Пул частиц на InstancedMesh ---
-    this.maxParticles = 600;
+    this.maxParticles = 360;
     this.cursor = 0;
     this.particles = [];
     this.colorDirty = false;
@@ -67,7 +67,7 @@ export class FX {
     // --- Пул ударных волн (колец) ---
     this.rings = [];
     const ringGeo = new THREE.RingGeometry(0.7, 1.0, 30);
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 6; i++) {
       const material = new THREE.MeshBasicMaterial({
         color: 0xffffff,
         transparent: true,
@@ -155,17 +155,36 @@ export class FX {
     const dir = _v.copy(towardCam).sub(pos).normalize();
     dir.y = Math.abs(dir.y) * 0.4 + 0.35;
     dir.normalize();
-    this.burst(PARTICLE_COLORS.sand, pos, { count: 20, speed: 6.2, speedMin: 1.6, up: 3.4, upVar: 2.8, size: [0.05, 0.12], life: [0.55, 1.0], dir, bounce: true });
-    this.burst(PARTICLE_COLORS.gold, pos, { count: 15, speed: 8.4, speedMin: 3.2, up: 4.0, upVar: 3.0, size: [0.035, 0.08], life: [0.3, 0.65], gravity: 7.5, dir, bounce: false, drag: 0.9 });
+    this.burst(PARTICLE_COLORS.sand, pos, { count: 14, speed: 6.2, speedMin: 1.6, up: 3.4, upVar: 2.8, size: [0.05, 0.12], life: [0.55, 1.0], dir, bounce: true });
+    this.burst(PARTICLE_COLORS.gold, pos, { count: 9, speed: 8.4, speedMin: 3.2, up: 4.0, upVar: 3.0, size: [0.035, 0.08], life: [0.3, 0.65], gravity: 7.5, dir, bounce: false, drag: 0.9 });
   }
 
   critBurst(pos, towardCam) {
     const dir = _v.copy(towardCam).sub(pos).normalize();
     dir.y = Math.abs(dir.y) * 0.4 + 0.35;
     dir.normalize();
-    this.burst(PARTICLE_COLORS.sand, pos, { count: 28, speed: 7.6, speedMin: 2.0, up: 3.8, upVar: 3.0, size: [0.055, 0.14], life: [0.6, 1.1], dir, bounce: true });
-    this.burst(PARTICLE_COLORS.gold, pos, { count: 26, speed: 9.8, speedMin: 3.5, up: 4.8, upVar: 3.2, size: [0.04, 0.095], life: [0.35, 0.7], gravity: 7.5, dir, bounce: false, drag: 0.9 });
-    this.burst([0xffffff, 0xfff3d6, 0xffd166], pos, { count: 14, speed: 11.5, speedMin: 5.0, up: 5.2, upVar: 2.6, size: [0.03, 0.065], life: [0.25, 0.5], gravity: 5.5, dir, bounce: false, drag: 1.2, spread: 0.4 });
+    this.burst(PARTICLE_COLORS.sand, pos, { count: 18, speed: 7.6, speedMin: 2.0, up: 3.8, upVar: 3.0, size: [0.055, 0.14], life: [0.6, 1.1], dir, bounce: true });
+    this.burst(PARTICLE_COLORS.gold, pos, { count: 14, speed: 9.8, speedMin: 3.5, up: 4.8, upVar: 3.2, size: [0.04, 0.095], life: [0.35, 0.7], gravity: 7.5, dir, bounce: false, drag: 0.9 });
+    this.burst([0xffffff, 0xfff3d6, 0xffd166], pos, { count: 8, speed: 11.5, speedMin: 5.0, up: 5.2, upVar: 2.6, size: [0.03, 0.065], life: [0.25, 0.5], gravity: 5.5, dir, bounce: false, drag: 1.2, spread: 0.4 });
+  }
+
+  // Кровь при укусе: стилизованные тёмно-красные капли, без расчленёнки
+  bloodBurst(pos, dir = null, count = 14) {
+    const d = dir ? _v.copy(dir).normalize() : null;
+    this.burst([0xb32018, 0xd93a2a, 0x8e1812, 0x7a1510], pos, {
+      count,
+      speed: 5.2,
+      speedMin: 1.4,
+      up: 2.8,
+      upVar: 2.2,
+      size: [0.035, 0.085],
+      life: [0.45, 0.9],
+      gravity: 12,
+      dir: d,
+      bounce: true,
+      drag: 0.5,
+      spread: 0.55,
+    });
   }
 
   sandBurst(pos, { count = 22, power = 3.8, dir = null } = {}) {
@@ -191,16 +210,16 @@ export class FX {
     const dir = _v.copy(towardCam).sub(pos).normalize();
     dir.y = Math.abs(dir.y) * 0.4 + 0.35;
     dir.normalize();
-    this.burst(PARTICLE_COLORS.poop, pos, { count: 30, speed: 7.4, speedMin: 2.2, up: 4.2, upVar: 2.8, size: [0.06, 0.16], life: [0.6, 1.1], dir, bounce: true });
-    this.burst(PARTICLE_COLORS.stink, pos, { count: 16, speed: 3.0, speedMin: 0.8, up: 3.8, upVar: 1.6, size: [0.06, 0.14], life: [0.7, 1.3], gravity: -0.8, dir, bounce: false, drag: 1.5 });
-    this.burst(PARTICLE_COLORS.gold, pos, { count: 10, speed: 9.0, speedMin: 3.2, up: 4.6, upVar: 2.6, size: [0.03, 0.07], life: [0.3, 0.55], gravity: 7, dir, bounce: false, drag: 0.9 });
+    this.burst(PARTICLE_COLORS.poop, pos, { count: 18, speed: 7.4, speedMin: 2.2, up: 4.2, upVar: 2.8, size: [0.06, 0.16], life: [0.6, 1.1], dir, bounce: true });
+    this.burst(PARTICLE_COLORS.stink, pos, { count: 10, speed: 3.0, speedMin: 0.8, up: 3.8, upVar: 1.6, size: [0.06, 0.14], life: [0.7, 1.3], gravity: -0.8, dir, bounce: false, drag: 1.5 });
+    this.burst(PARTICLE_COLORS.gold, pos, { count: 6, speed: 9.0, speedMin: 3.2, up: 4.6, upVar: 2.6, size: [0.03, 0.07], life: [0.3, 0.55], gravity: 7, dir, bounce: false, drag: 0.9 });
   }
 
   stinkPuff(pos, count = 7) {
     this.burst(PARTICLE_COLORS.stink, pos, { count, speed: 0.7, speedMin: 0.1, up: 1.6, upVar: 0.6, size: [0.06, 0.13], life: [0.8, 1.4], gravity: -0.7, bounce: false, drag: 1.4, spread: 0.6 });
   }
 
-  splash(pos, count = 34) {
+  splash(pos, count = 22) {
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
       const s = rand(0.8, 3.8);
@@ -368,7 +387,7 @@ export class FX {
       const k = clamp(r.t / r.dur, 0, 1);
       const eased = 1 - Math.pow(1 - k, 3);
       r.mesh.scale.setScalar(0.2 + r.maxScale * eased);
-      r.mesh.material.opacity = (1 - k) * 0.72;
+      r.mesh.material.opacity = (1 - k) * 0.55;
       if (k >= 1) {
         r.active = false;
         r.mesh.visible = false;

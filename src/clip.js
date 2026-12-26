@@ -5,8 +5,31 @@ import { clamp } from './config.js';
 // без интерфейса эфира и без музыки, но со всеми звуками игры (удары,
 // шаги, песок, крики крокодилов) и репликами оператора (они рисуются
 // субтитрами, потому что speechSynthesis в MediaRecorder не попадает).
-const CAPTURE_FPS = 24;
+const CAPTURE_FPS = 20;
 const CAPTURE_STEP = 1 / CAPTURE_FPS;
+// Нижний предел частоты кадров ролика: если второй рендер стал тяжёлым, запись замедляется, а не подвешивает игру
+const CAPTURE_SLOW_STEP = 1 / 11;
+// Палитра монтажных субтитров: основной цвет, акцент для ключевого слова и подсветка под ним
+const LINE_STYLES = [
+  { main: '#ffffff', accent: '#ffe600' },
+  { main: '#ffffff', accent: '#00f2ea' },
+  { main: '#ffe600', accent: '#ffffff' },
+  { main: '#ffffff', accent: '#ff6a3d' },
+];
+// Служебные слова: ключевым для акцента выбираем самое длинное значимое слово реплики
+const LINE_STOP = new Set([
+  'и', 'а', 'но', 'в', 'во', 'на', 'не', 'ни', 'с', 'со', 'к', 'о', 'об', 'от', 'до', 'по', 'за', 'из', 'у',
+  'же', 'бы', 'ли', 'то', 'это', 'этот', 'эта', 'эти', 'как', 'что', 'чтобы', 'ты', 'я', 'он', 'она', 'они',
+  'мы', 'вы', 'мне', 'тебя', 'его', 'её', 'их', 'так', 'там', 'тут', 'вот', 'уже', 'ещё', 'еще', 'или', 'да',
+  'нет', 'оу', 'ой', 'ах', 'вау', 'ну', 'всё', 'все', 'мой', 'моя', 'твой', 'свой', 'сам', 'меня', 'тебе',
+]);
+
+function easeOutBack(t) {
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  const u = t - 1;
+  return 1 + c3 * u * u * u + c1 * u * u;
+}
 
 const MIME_CANDIDATES = [
   'video/webm;codecs=vp9,opus',
@@ -100,8 +123,11 @@ export class ClipRecorder {
     this._stopTimer = 0;
     // Накопитель времени для троттлинга кадров ролика
     this._capAcc = 0;
-    // Текущая реплика оператора в кадре: { text, label, t, dur }
+    // Текущая реплика оператора в кадре: { text, words, keyIdx, t, dur, style }
     this._line = null;
+    this._lineSeq = 0;
+    // Текущий интервал между кадрами ролика: растёт, если рендер кадра стал тяжёлым
+    this.capInterval = CAPTURE_STEP;
   }
 
   /** Старт записи ролика. Возвращает true, если запись пошла. */
@@ -120,6 +146,8 @@ export class ClipRecorder {
     this.duration = 0;
     this.fade = 0;
     this._line = null;
+    this._lineSeq = 0;
+    this.capInterval = CAPTURE_STEP;
 
     let stream = null;
     try {
@@ -354,13 +382,30 @@ export class ClipRecorder {
 
   /**
    * Реплика оператора в кадре ролика. Голос из speechSynthesis в видео не пишется,
-   * поэтому его слова показываются субтитром внизу кадра.
+   * поэтому его слова всплывают на монтаже крупными субтитрами в нижней трети.
+   * Подпись «оператор» не показывается: комментарий читается как голос за кадром.
    */
   showLine(text, label = '') {
+    void label;
     const s = String(text || '').trim();
     if (!s) return;
-    const dur = Math.min(4.6, Math.max(1.8, 0.9 + s.length * 0.075));
-    this._line = { text: s, label: String(label || '').toUpperCase(), t: 0, dur };
+    const words = s.split(/\s+/).filter(Boolean);
+    // Короткие динамичные фразы в духе современного монтажа: 1.5-2.9 с на реплику
+    const dur = Math.min(2.9, Math.max(1.5, 0.78 + words.length * 0.24));
+    const style = LINE_STYLES[this._lineSeq % LINE_STYLES.length];
+    this._lineSeq += 1;
+    // Акцент: самое длинное значимое слово реплики
+    let keyIdx = -1;
+    let keyLen = 0;
+    for (let i = 0; i < words.length; i += 1) {
+      const clean = words[i].toLowerCase().replace(/[^a-zа-яё0-9]/gi, '');
+      if (clean.length > keyLen && !LINE_STOP.has(clean)) {
+        keyLen = clean.length;
+        keyIdx = i;
+      }
+    }
+    if (keyIdx < 0) keyIdx = 0;
+    this._line = { text: s, words, keyIdx, t: 0, dur, style };
   }
 
   /** Убрать субтитр с кадра (при сбросе записи). */
@@ -371,11 +416,14 @@ export class ClipRecorder {
   /** Отрисовать кадр с камеры друга в канвас ролика. Вызывать до основного рендера. */
   capture(dt = CAPTURE_STEP) {
     if (!this.recording) return;
-    // Кадр ролика обновляем не каждый кадр игры, а 24 раза в секунду:
+    // Кадр ролика обновляем не каждый кадр игры, а примерно 20 раз в секунду:
     // второй рендер сцены заметно дешевле, а на видео разницы не видно
     this._capAcc += dt;
-    if (this._capAcc < CAPTURE_STEP) return;
-    this._capAcc = Math.min(this._capAcc - CAPTURE_STEP, CAPTURE_STEP);
+    const interval = this.capInterval || CAPTURE_STEP;
+    if (this._capAcc < interval) return;
+    const usedDt = Math.min(this._capAcc, interval * 2);
+    this._capAcc = Math.min(this._capAcc - interval, interval);
+    const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
 
     const { renderer, scene, friend, avatar, viewmodel } = this;
     const gl = renderer.domElement;
@@ -442,61 +490,150 @@ export class ClipRecorder {
       ctx.fillRect(0, 0, w, h);
       ctx.restore();
     }
-    this._drawLine(ctx, w, h);
+    this._drawLine(ctx, w, h, usedDt);
+
+    // Адаптивная частота: если кадр ролика с рендером и текстом занял слишком много, снижаем FPS записи
+    const cost = (typeof performance !== 'undefined' ? performance.now() : 0) - t0;
+    if (cost > 13) {
+      this.capInterval = Math.min(CAPTURE_SLOW_STEP, interval * 1.18);
+    } else if (cost < 5) {
+      this.capInterval = Math.max(CAPTURE_STEP, interval * 0.94);
+    }
   }
 
-  _drawLine(ctx, w, h) {
+  /**
+   * Монтажный субтитр в нижней трети кадра: слова влетают по одному с пружинкой и лёгким наклоном,
+   * ключевое слово выделено цветом и подсветкой-росчерком, у блока нет рамки и подписи.
+   */
+  _drawLine(ctx, w, h, dt = CAPTURE_STEP) {
     const line = this._line;
     if (!line) return;
-    line.t += CAPTURE_STEP;
+    line.t += dt;
     if (line.t >= line.dur) {
       this._line = null;
       return;
     }
+    const t = line.t;
+    const left = line.dur - t;
     const k = w / 540;
     const S = (v) => v * k;
-    const alpha = Math.min(clamp(line.t / 0.15, 0, 1), clamp((line.dur - line.t) / 0.3, 0, 1));
     const family = 'Rubik, "Segoe UI", Arial, sans-serif';
-    const fontSize = S(30);
-    const lineH = S(38);
+    const words = line.words;
+    const accent = line.style.accent;
+    const fadeIn = clamp(t / 0.1, 0, 1);
+    const fadeOut = clamp(left / 0.2, 0, 1);
+    const scrim = fadeIn * fadeOut;
+
+    // Мягкий скрим в нижней трети: текст читается на светлом песке, центр кадра остаётся чистым
+    if (scrim > 0.01) {
+      const g = ctx.createLinearGradient(0, h * 0.6, 0, h);
+      g.addColorStop(0, 'rgba(0,0,0,0)');
+      g.addColorStop(0.6, `rgba(0,0,0,${(0.28 * scrim).toFixed(3)})`);
+      g.addColorStop(1, `rgba(0,0,0,${(0.46 * scrim).toFixed(3)})`);
+      ctx.save();
+      ctx.fillStyle = g;
+      ctx.fillRect(0, h * 0.6, w, h * 0.4);
+      ctx.restore();
+    }
+
+    // Крупный жирный шрифт, как в современном монтаже: короткие фразы заметно больше длинных
+    const maxW = w - S(64);
+    let fontSize = S(words.length <= 2 ? 54 : words.length <= 4 ? 46 : 38);
+    let lines = [];
+    for (let pass = 0; pass < 8; pass += 1) {
+      ctx.font = `900 ${fontSize}px ${family}`;
+      lines = [];
+      let cur = [];
+      let curW = 0;
+      // Между словами запас на пружинку и увеличение ключевого слова: иначе соседние слова наскакивают друг на друга
+      const sp = ctx.measureText(' ').width * 1.18;
+      for (let i = 0; i < words.length; i += 1) {
+        const ww = ctx.measureText(words[i]).width;
+        const slot = ww * (i === line.keyIdx ? 1.17 : 1.08);
+        const gap = cur.length ? sp : 0;
+        const add = gap + slot;
+        if (cur.length && curW + add > maxW) {
+          lines.push(cur);
+          cur = [];
+          curW = 0;
+        }
+        const x = curW + (cur.length ? sp : 0);
+        cur.push({ i, w: ww, slot, x });
+        curW = x + slot;
+      }
+      if (cur.length) lines.push(cur);
+      const fits = lines.length <= 3 && lines.every((ln) => ln[ln.length - 1].x + ln[ln.length - 1].slot <= maxW);
+      if (fits) break;
+      fontSize *= 0.87;
+    }
+
+    const lineH = fontSize * 1.06;
+    const blockH = lines.length * lineH;
+    // Въезд снизу с пружинкой и плавный уход вверх в конце реплики
+    const drop = (1 - easeOutBack(clamp(t / 0.2, 0, 1))) * S(22);
+    const outLift = -(1 - fadeOut) * S(14);
+    const by = h - S(112) - blockH + drop + outLift;
+    const stagger = Math.min(0.075, 0.5 / Math.max(1, words.length - 1));
 
     ctx.save();
-    ctx.globalAlpha = alpha;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `800 ${fontSize}px ${family}`;
-    const lines = wrapLines(ctx, line.text, w - S(96));
-    let textW = 0;
-    for (const l of lines) textW = Math.max(textW, ctx.measureText(l).width);
-    const padX = S(22);
-    const padY = S(13);
-    const tagH = line.label ? S(24) : 0;
-    const boxW = Math.min(w - S(32), Math.max(textW, S(120)) + padX * 2);
-    const boxH = lines.length * lineH + padY * 2 + tagH;
-    const cx = w / 2;
-    const by = h - S(150) - boxH;
-
-    roundRect(ctx, cx - boxW / 2, by, boxW, boxH, S(16));
-    ctx.fillStyle = 'rgba(8, 6, 10, 0.62)';
-    ctx.fill();
-    ctx.lineWidth = S(2);
-    ctx.strokeStyle = 'rgba(0, 242, 234, 0.6)';
-    ctx.stroke();
-
-    if (line.label) {
-      ctx.fillStyle = '#00f2ea';
-      ctx.font = `800 ${S(14)}px ${family}`;
-      ctx.fillText(line.label, cx, by + padY + tagH / 2 - S(2));
-    }
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `800 ${fontSize}px ${family}`;
     ctx.lineJoin = 'round';
-    for (let i = 0; i < lines.length; i += 1) {
-      const ty = by + padY + tagH + lineH * (i + 0.5) + S(4);
-      ctx.lineWidth = S(6);
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.5)';
-      ctx.strokeText(lines[i], cx, ty);
-      ctx.fillText(lines[i], cx, ty);
+    for (let li = 0; li < lines.length; li += 1) {
+      const ln = lines[li];
+      const lineW = ln[ln.length - 1].x + ln[ln.length - 1].slot;
+      const startX = (w - lineW) / 2;
+      const cy = by + lineH * (li + 0.5);
+      for (const wd of ln) {
+        const t0 = 0.04 + wd.i * stagger;
+        if (t < t0) continue;
+        const local = (t - t0) / 0.17;
+        const pop = clamp(local, 0, 1);
+        const isKey = wd.i === line.keyIdx;
+        const alpha = clamp(local * 1.9, 0, 1) * fadeOut;
+        if (alpha <= 0.01) continue;
+        const sc = 0.52 + 0.48 * easeOutBack(pop) + (isKey ? 0.14 * pop : 0);
+        // Короткий наклон при влёте и лёгкий наклон ключевого слова, как на монтаже
+        const tilt = (1 - pop) * (wd.i % 2 ? -0.14 : 0.14) + (isKey ? -0.035 : 0);
+        const cx = startX + wd.x + wd.w / 2;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(cx, cy);
+        ctx.rotate(tilt);
+        ctx.scale(sc, sc);
+        ctx.font = `900 ${fontSize}px ${family}`;
+        // Толстая тёмная обводка держит контраст на любом фоне
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.lineWidth = S(10);
+        ctx.strokeStyle = 'rgba(8, 6, 12, 0.9)';
+        ctx.strokeText(words[wd.i], 0, 0);
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+        ctx.shadowBlur = S(9);
+        ctx.shadowOffsetY = S(5);
+        ctx.fillStyle = isKey ? accent : line.style.main;
+        ctx.fillText(words[wd.i], 0, 0);
+        // Подсветка-росчерк под ключевым словом: выезжает слева направо после появления слова
+        if (isKey) {
+          const u = clamp((t - t0 - 0.05) / 0.22, 0, 1);
+          if (u > 0.01) {
+            const e = easeOutBack(u);
+            const hw = wd.w * 0.94;
+            const x0 = -hw / 2;
+            const uh = S(8);
+            const uy = fontSize * 0.52;
+            ctx.shadowColor = 'transparent';
+            ctx.shadowBlur = 0;
+            ctx.shadowOffsetY = 0;
+            ctx.fillStyle = accent;
+            roundRect(ctx, x0, uy, Math.max(uh, hw * e), uh, uh / 2);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      }
     }
     ctx.restore();
   }

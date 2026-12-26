@@ -1224,6 +1224,9 @@ function createSky(sunDir) {
     uniforms: {
       uSunDir: { value: sunDir.clone().normalize() },
       uNight: { value: 0 },
+      // Полдень (голубое небо) и пасмурность (серое небо без яркого солнца)
+      uDay: { value: 0 },
+      uOver: { value: 0 },
       uTime: { value: 0 },
     },
     vertexShader: /* glsl */ `
@@ -1236,6 +1239,8 @@ function createSky(sunDir) {
     fragmentShader: /* glsl */ `
       uniform vec3 uSunDir;
       uniform float uNight;
+      uniform float uDay;
+      uniform float uOver;
       uniform float uTime;
       varying vec3 vDir;
       float hash13(vec3 p) {
@@ -1289,10 +1294,18 @@ function createSky(sunDir) {
         colN = mix(colN, vec3(0.006, 0.012, 0.045), smoothstep(0.1, 0.7, h));
         col = mix(col, colN, uNight);
 
-        // Солнце днём
-        col += vec3(1.0, 0.42, 0.16) * pow(sd, 5.0) * 0.36 * (1.0 - uNight);
-        col += vec3(1.0, 0.72, 0.38) * pow(sd, 32.0) * 0.36 * (1.0 - uNight);
-        col += vec3(1.0, 0.9, 0.66) * pow(sd, 260.0) * 0.95 * (1.0 - uNight);
+        // Полдень: голубое небо с белой дымкой у горизонта
+        vec3 horDay = mix(vec3(0.58, 0.78, 0.95), vec3(0.84, 0.92, 0.98), az);
+        vec3 colDay = mix(horDay, vec3(0.28, 0.55, 0.9), smoothstep(0.0, 0.22, h));
+        colDay = mix(colDay, vec3(0.08, 0.32, 0.74), smoothstep(0.12, 0.72, h));
+        col = mix(col, colDay, uDay * (1.0 - uNight));
+
+        // Солнце днём (в пасмурность и дождь почти скрыто тучами)
+        float sunK = (1.0 - uNight) * (1.0 - 0.82 * uOver);
+        col += vec3(1.0, 0.42, 0.16) * pow(sd, 5.0) * 0.36 * sunK * (1.0 - 0.55 * uDay);
+        col += vec3(1.0, 0.72, 0.38) * pow(sd, 32.0) * 0.36 * sunK * (1.0 - 0.7 * uDay);
+        col += vec3(1.0, 0.9, 0.66) * pow(sd, 260.0) * 0.95 * sunK;
+        col += vec3(1.0, 0.97, 0.9) * pow(sd, 70.0) * 0.3 * uDay * sunK;
         // Луна ночью
         col += vec3(0.4, 0.55, 0.95) * pow(sd, 14.0) * 0.22 * uNight;
         col += vec3(0.78, 0.86, 1.0) * pow(sd, 160.0) * 0.6 * uNight;
@@ -1319,19 +1332,29 @@ function createSky(sunDir) {
           float t = uTime * 0.007;
           vec2 cp = uv * vec2(1.05, 0.55) + vec2(t, t * 0.22);
           float n = fbm4(cp + fbm4(cp * 0.55 + 4.0) * 0.6);
-          float cover = smoothstep(0.52, 0.76, n);
+          float cover = smoothstep(mix(0.52, 0.28, uOver), mix(0.76, 0.62, uOver), n);
           float fade = smoothstep(0.004, 0.15, h) * (1.0 - smoothstep(0.6, 0.95, h) * 0.7);
           float cmask = cover * fade;
           vec3 clD = mix(vec3(0.52, 0.32, 0.46), vec3(1.0, 0.68, 0.42), smoothstep(0.1, 0.9, az) * 0.85 + pow(sd, 4.0) * 0.45);
           clD = mix(clD, vec3(1.0, 0.82, 0.64), smoothstep(0.6, 0.82, n) * (0.25 + 0.5 * pow(sd, 3.0)));
           vec3 clN = mix(vec3(0.035, 0.05, 0.11), vec3(0.14, 0.18, 0.32), smoothstep(0.52, 0.8, n));
           vec3 cl = mix(clD, clN, uNight);
+          cl = mix(cl, vec3(0.96, 0.98, 1.0), uDay * (1.0 - uNight) * 0.8);
+          cl = mix(cl, vec3(0.42, 0.45, 0.5), uOver * 0.9);
           col = mix(col, cl, cmask * mix(0.78, 0.5, uNight));
+
+          // Пасмурное, дождливое или туманное небо: ровный серый тон без яркого солнца
+          vec3 colO = mix(vec3(0.5, 0.53, 0.58), vec3(0.24, 0.27, 0.34), smoothstep(0.0, 0.55, h));
+          col = mix(col, colO, uOver * 0.86);
         }
 
         // Дымка у горизонта и тёмная земля ниже него
-        col = mix(col, mix(vec3(1.0, 0.68, 0.44), vec3(0.06, 0.085, 0.19), uNight), smoothstep(0.075, 0.0, h) * 0.55);
-        col = mix(col, mix(vec3(0.33, 0.22, 0.2), vec3(0.012, 0.016, 0.04), uNight), smoothstep(0.0, -0.08, h));
+        vec3 hazeCol = mix(vec3(1.0, 0.68, 0.44), vec3(0.82, 0.9, 0.96), uDay);
+        hazeCol = mix(hazeCol, vec3(0.56, 0.58, 0.62), uOver);
+        col = mix(col, mix(hazeCol, vec3(0.06, 0.085, 0.19), uNight), smoothstep(0.075, 0.0, h) * 0.55);
+        vec3 groundCol = mix(vec3(0.33, 0.22, 0.2), vec3(0.24, 0.28, 0.3), uOver);
+        groundCol = mix(groundCol, vec3(0.3, 0.38, 0.3), uDay * (1.0 - uOver));
+        col = mix(col, mix(groundCol, vec3(0.012, 0.016, 0.04), uNight), smoothstep(0.0, -0.08, h));
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -2299,8 +2322,38 @@ export function buildWorld(scene, renderer) {
   scene.add(fireflies);
   world.fireflies = fireflies;
 
+  // Дождь: короткие штрихи-капли в объёме над вольером, включаются только в грозу
+  const rainCount = 300;
+  const rainPos = new Float32Array(rainCount * 3);
+  for (let i = 0; i < rainCount; i++) {
+    rainPos[i * 3] = rand(-20, 20);
+    rainPos[i * 3 + 1] = rand(0, 16);
+    rainPos[i * 3 + 2] = rand(-20, 20);
+  }
+  const rainGeo = new THREE.BufferGeometry();
+  rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+  const rainFx = new THREE.Points(
+    rainGeo,
+    new THREE.PointsMaterial({
+      color: 0xb9caea,
+      map: makeDotTexture(),
+      size: 0.1,
+      transparent: true,
+      opacity: 0.5,
+      depthWrite: false,
+      sizeAttenuation: true,
+      fog: false,
+      toneMapped: false,
+    }),
+  );
+  rainFx.visible = false;
+  rainFx.frustumCulled = false;
+  scene.add(rainFx);
+  world.rainFx = rainFx;
+  world.rain = 0;
+
   // День / ночь: переключаем небо, свет, туман и воду
-  world.setNight = (on) => {
+  const applyTime = (on) => {
     world.night = on;
     sky.material.uniforms.uNight.value = on ? 1 : 0;
     scene.background.setHex(on ? 0x0a1024 : 0xf29b62);
@@ -2355,6 +2408,240 @@ export function buildWorld(scene, renderer) {
     }
     renderer.toneMappingExposure = on ? 1.04 : 1.12;
   };
+
+  // ----- Погода и время суток -----
+  // Вечер и ночь базы уже выставлены в applyTime; здесь только отличия конкретной погоды:
+  // полдень, рассвет, пасмурность, ночная гроза с дождём и ночной туман.
+  const dayDir = new THREE.Vector3(-0.3, 0.72, -0.6).normalize();
+  const dawnDir = new THREE.Vector3(0.62, 0.16, 0.77).normalize();
+  // Какая погода считается ночной: от этого зависит база света и ночная механика игры
+  const WEATHERS = {
+    sunset: { night: false },
+    night: { night: true },
+    day: { night: false },
+    storm: { night: true },
+    dawn: { night: false },
+    fogNight: { night: true },
+    overcast: { night: false },
+  };
+  const setClouds = (cols, ops) => {
+    for (let i = 0; i < cloudMats.length; i += 1) {
+      cloudMats[i].color.setHex(cols[i % cols.length]);
+      cloudMats[i].opacity = ops[i % ops.length];
+    }
+  };
+  const setRidges = (night) => {
+    for (const mat of world.ridgeMats) mat.color.setHex(night ? mat.userData.nightColor : mat.userData.dayColor);
+  };
+  const applyWeather = (id) => {
+    const u = sky.material.uniforms;
+    // Сброс небесных примесей: вечер по умолчанию
+    u.uDay.value = 0;
+    u.uOver.value = 0;
+    rainFx.visible = false;
+    world.rain = 0;
+    world.weather = id;
+    if (id === 'night') return;
+
+    if (id === 'day') {
+      // Яркий полдень: голубое небо, белые облака, лёгкая дымка у горизонта
+      u.uDay.value = 1;
+      scene.background.setHex(0x8fc7ef);
+      scene.fog.color.setHex(0xc4def0);
+      scene.fog.near = 48;
+      scene.fog.far = 200;
+      hemi.color.setHex(0xdcebff);
+      hemi.groundColor.setHex(0x6b7a55);
+      hemi.intensity = 1.5;
+      sun.color.setHex(0xfff4de);
+      sun.intensity = 3.0;
+      sun.position.set(-14, 36, 14);
+      rim.color.setHex(0xbcd6ff);
+      rim.intensity = 0.7;
+      sunDisc.material.color.setHex(0xfff8e0);
+      sunDisc.position.copy(dayDir).multiplyScalar(150);
+      sunDisc.scale.setScalar(0.86);
+      halo.material.color.setHex(0xfff6e0);
+      halo.material.opacity = 0.75;
+      halo.position.copy(dayDir).multiplyScalar(146);
+      halo.scale.set(48, 48, 1);
+      setClouds([0xffffff, 0xf2f7ff, 0xe4efff, 0xd3e2f6], [0.95, 0.9, 0.86, 0.8]);
+      setRidges(false);
+      world.outsideMat.color.setHex(0x3d7852);
+      sandMat.color.setHex(0xfffaf0);
+      world.uniforms.uDeep.value.setHex(0x0f6f95);
+      world.uniforms.uShallow.value.setHex(0x46cfc8);
+      world.uniforms.uFoam.value.setHex(0xfffbe9);
+      dust.material.color.setHex(0xfff1cc);
+      dust.material.opacity = 0.34;
+      for (const torch of world.torches) torch.baseIntensity = 7;
+      if (world.shackGlow) {
+        for (const mat of world.shackGlow) mat.emissiveIntensity = 0.7;
+        world.shackLight.intensity = 5;
+      }
+      if (world.zooGlow) for (const mat of world.zooGlow) mat.emissiveIntensity = 0.7;
+      if (world.zooLights) for (const l of world.zooLights) l.intensity = l.userData.dayIntensity * 0.8;
+      renderer.toneMappingExposure = 1.06;
+      return;
+    }
+
+    if (id === 'dawn') {
+      // Рассвет: розово-сиреневое небо, низкое солнце с востока, длинные тени
+      u.uDay.value = 0.22;
+      u.uOver.value = 0.1;
+      scene.background.setHex(0xc98aa6);
+      scene.fog.color.setHex(0xd7a0b4);
+      scene.fog.near = 34;
+      scene.fog.far = 140;
+      hemi.color.setHex(0xffcfe0);
+      hemi.groundColor.setHex(0x51456a);
+      hemi.intensity = 1.12;
+      sun.color.setHex(0xffc2b0);
+      sun.intensity = 2.25;
+      sun.position.set(18, 16, 20);
+      rim.color.setHex(0x9fb4ff);
+      rim.intensity = 0.62;
+      sunDisc.material.color.setHex(0xffd9c8);
+      sunDisc.position.copy(dawnDir).multiplyScalar(150);
+      sunDisc.scale.setScalar(1.05);
+      halo.material.color.setHex(0xffd0d8);
+      halo.material.opacity = 0.8;
+      halo.position.copy(dawnDir).multiplyScalar(146);
+      halo.scale.set(60, 60, 1);
+      setClouds([0xffd6e4, 0xf7b8cc, 0xffe6ee, 0xc9a6d6], [0.9, 0.86, 0.82, 0.76]);
+      setRidges(false);
+      world.outsideMat.color.setHex(0x2f5f4c);
+      sandMat.color.setHex(0xf6e8ee);
+      world.uniforms.uDeep.value.setHex(0x1a4a7a);
+      world.uniforms.uShallow.value.setHex(0x4fb6c4);
+      world.uniforms.uFoam.value.setHex(0xfff0f2);
+      dust.material.color.setHex(0xffcfe0);
+      dust.material.opacity = 0.42;
+      for (const torch of world.torches) torch.baseIntensity = 12;
+      if (world.shackGlow) {
+        for (const mat of world.shackGlow) mat.emissiveIntensity = 1.2;
+        world.shackLight.intensity = 10;
+      }
+      if (world.zooGlow) for (const mat of world.zooGlow) mat.emissiveIntensity = 1.2;
+      if (world.zooLights) for (const l of world.zooLights) l.intensity = l.userData.dayIntensity;
+      renderer.toneMappingExposure = 1.1;
+      return;
+    }
+
+    if (id === 'overcast') {
+      // Пасмурный день: серое небо, тяжёлые серые облака, мягкий рассеянный свет
+      u.uDay.value = 0.35;
+      u.uOver.value = 1;
+      scene.background.setHex(0x9aa3ad);
+      scene.fog.color.setHex(0xa9b1ba);
+      scene.fog.near = 30;
+      scene.fog.far = 135;
+      hemi.color.setHex(0xcfd6df);
+      hemi.groundColor.setHex(0x555a60);
+      hemi.intensity = 1.15;
+      sun.color.setHex(0xdfe6ee);
+      sun.intensity = 1.5;
+      sun.position.set(-12, 30, 14);
+      rim.color.setHex(0x9fb0c8);
+      rim.intensity = 0.4;
+      sunDisc.material.color.setHex(0xdfe4ea);
+      sunDisc.position.copy(dayDir).multiplyScalar(150);
+      sunDisc.scale.setScalar(0.7);
+      halo.material.color.setHex(0xcfd6de);
+      halo.material.opacity = 0.28;
+      halo.position.copy(dayDir).multiplyScalar(146);
+      halo.scale.set(50, 50, 1);
+      setClouds([0xb7bec7, 0xa4acb6, 0xc8ced6, 0x98a1ab], [0.96, 0.94, 0.9, 0.9]);
+      setRidges(false);
+      world.outsideMat.color.setHex(0x2e5a4a);
+      sandMat.color.setHex(0xe9e4df);
+      world.uniforms.uDeep.value.setHex(0x1d5c72);
+      world.uniforms.uShallow.value.setHex(0x4aa7ac);
+      world.uniforms.uFoam.value.setHex(0xf2f4f2);
+      dust.material.color.setHex(0xd7dde3);
+      dust.material.opacity = 0.28;
+      for (const torch of world.torches) torch.baseIntensity = 14;
+      if (world.shackGlow) {
+        for (const mat of world.shackGlow) mat.emissiveIntensity = 1.6;
+        world.shackLight.intensity = 10;
+      }
+      if (world.zooGlow) for (const mat of world.zooGlow) mat.emissiveIntensity = 1.5;
+      if (world.zooLights) for (const l of world.zooLights) l.intensity = l.userData.dayIntensity;
+      renderer.toneMappingExposure = 1.06;
+      return;
+    }
+
+    if (id === 'storm') {
+      // Ночная гроза: тяжёлое небо, плотный туман, дождь, огни фонарей ярче
+      u.uOver.value = 0.85;
+      scene.background.setHex(0x0b1220);
+      scene.fog.color.setHex(0x0d1626);
+      scene.fog.near = 18;
+      scene.fog.far = 96;
+      hemi.color.setHex(0x3a4d7a);
+      hemi.groundColor.setHex(0x0a1020);
+      hemi.intensity = 0.58;
+      sun.color.setHex(0x8aa2e0);
+      sun.intensity = 0.6;
+      rim.color.setHex(0x2c3c78);
+      rim.intensity = 0.4;
+      halo.material.opacity = 0.12;
+      setClouds([0x131a2c, 0x0e1424, 0x1a2236, 0x10172a], [0.78, 0.72, 0.7, 0.66]);
+      world.fireflies.visible = false;
+      for (const torch of world.torches) torch.baseIntensity = 30;
+      if (world.shackGlow) {
+        for (const mat of world.shackGlow) mat.emissiveIntensity = 2.8;
+        world.shackLight.intensity = 17;
+      }
+      if (world.zooGlow) for (const mat of world.zooGlow) mat.emissiveIntensity = 2.8;
+      if (world.zooLights) for (const l of world.zooLights) l.intensity = l.userData.dayIntensity * 1.7;
+      renderer.toneMappingExposure = 1.0;
+      rainFx.visible = true;
+      world.rain = 1;
+      return;
+    }
+
+    if (id === 'fogNight') {
+      // Ночной туман: молочная пелена у земли, приглушённые тени и мягкий свет фонарей
+      u.uOver.value = 0.55;
+      scene.background.setHex(0x18233a);
+      scene.fog.color.setHex(0x26344f);
+      scene.fog.near = 8;
+      scene.fog.far = 58;
+      hemi.color.setHex(0x4a5f8e);
+      hemi.groundColor.setHex(0x1a2238);
+      hemi.intensity = 0.8;
+      sun.color.setHex(0x9db4ee);
+      sun.intensity = 0.75;
+      rim.color.setHex(0x3a4f9c);
+      rim.intensity = 0.45;
+      halo.material.opacity = 0.2;
+      halo.scale.set(40, 40, 1);
+      setClouds([0x1f2a44, 0x1a243c, 0x26324e, 0x1c2740], [0.5, 0.46, 0.44, 0.42]);
+      world.fireflies.visible = false;
+      for (const torch of world.torches) torch.baseIntensity = 26;
+      if (world.shackGlow) {
+        for (const mat of world.shackGlow) mat.emissiveIntensity = 2.4;
+        world.shackLight.intensity = 15;
+      }
+      if (world.zooGlow) for (const mat of world.zooGlow) mat.emissiveIntensity = 2.2;
+      renderer.toneMappingExposure = 1.04;
+      return;
+    }
+  };
+
+  // Совместимость: setNight(on) это просто вечер или ночь
+  world.setNight = (on) => {
+    applyTime(!!on);
+    applyWeather(on ? 'night' : 'sunset');
+  };
+  // Погода смены: sunset, night, day, storm, dawn, fogNight, overcast
+  world.setWeather = (id) => {
+    const w = WEATHERS[id] || WEATHERS.sunset;
+    applyTime(!!w.night);
+    applyWeather(WEATHERS[id] ? id : 'sunset');
+  };
+  world.weather = 'sunset';
 
   world.sun = sun;
   world.sunDir = sunDir;
@@ -2411,6 +2698,21 @@ export function buildWorld(scene, renderer) {
 
     dust.rotation.y = time * 0.012;
     dust.position.y = Math.sin(time * 0.25) * 0.35;
+
+    // Дождь: капли падают вниз и сносятся ветром, у земли возвращаются наверх
+    if (rainFx.visible) {
+      const arr = rainFx.geometry.attributes.position.array;
+      const fall = dt * 18;
+      for (let i = 1; i < arr.length; i += 3) {
+        arr[i] -= fall;
+        arr[i - 1] += dt * 2.4;
+        if (arr[i] < 0) {
+          arr[i] = 15 + ((i * 7) % 9) * 0.14;
+          arr[i - 1] = -20 + ((i * 37) % 400) * 0.1;
+        }
+      }
+      rainFx.geometry.attributes.position.needsUpdate = true;
+    }
   };
 
   // Сборка мира (п.17): статичные меши склеиваются по материалам, чтобы не
@@ -2423,7 +2725,7 @@ export function buildWorld(scene, renderer) {
   }
   for (const tree of world.trees) batchStatic(tree.top);
   for (const cloud of world.clouds) mergeRigid(cloud.group);
-  const moving = [sky, sunDisc, halo, dust, fireflies, water.mesh, world.grass];
+  const moving = [sky, sunDisc, halo, dust, fireflies, water.mesh, world.grass, rainFx];
   for (const palm of world.palms) moving.push(palm.group);
   for (const tree of world.trees) moving.push(tree.group);
   for (const cloud of world.clouds) moving.push(cloud.group);
