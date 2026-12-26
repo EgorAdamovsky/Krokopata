@@ -24,6 +24,65 @@ const LINE_STOP = new Set([
   'нет', 'оу', 'ой', 'ах', 'вау', 'ну', 'всё', 'все', 'мой', 'моя', 'твой', 'свой', 'сам', 'меня', 'тебе',
 ]);
 
+// Комиксные стикеры по типу события: влетают сверху на удар, бросок, укус и победу
+const STAMPS = {
+  bonk: ['БОНК!', 'ХРЯСЬ!', 'ТЮК!', 'БАМ!'],
+  crit: ['КРИТ!', 'ХРУСТЬ!', 'НОКАУТ!', 'ХЛОП!'],
+  ko: ['ЛЕТИТ!', 'НОКАУТ!', 'ВСЁ!', 'ВЫРУБОН!'],
+  sand: ['В ТОЧКУ!', 'ШЛЁП!', 'ПЛЮХ!', 'ЗАЛЕПИЛ!'],
+  poop: ['ФУУУ!', 'ПЛЮХ!', 'ПОЗОРИЩЕ!', 'ФУ!'],
+  egg: ['+1 ЯЙЦО', 'ЕСТЬ!', 'ТИХО!', 'КРАЖА!'],
+  selfie: ['СЕЛФИ!', 'ЩЁЛК!', 'В КАДРЕ!', 'КРАСАВА!'],
+  qte: ['QTE!', 'ЖМИ!', 'ВНИМАНИЕ!', 'НЕ ЗЕВАЙ!'],
+  dodge: ['УВОРОТ!', 'МИМО!', 'ШУСТРО!', 'ВОТ ЭТО ДА!'],
+  hurt: ['АЙ!', 'ОЙ!', 'БОЛЬНО!', 'ХРУСТЬ!'],
+  win: ['ПОБЕДА!', 'ХАЙП!', 'ИЗИ!', 'ГГ!'],
+  death: ['СЪЕЛИ!', 'F', 'КОНЕЦ!', 'ПОЗОР!'],
+};
+// Цвет заливки стикера по типу события
+const STAMP_COLORS = {
+  bonk: '#ffe600',
+  crit: '#ff4d6d',
+  ko: '#ff9f1c',
+  sand: '#00f2ea',
+  poop: '#d9a25c',
+  egg: '#ffe066',
+  selfie: '#ffffff',
+  qte: '#00f2ea',
+  dodge: '#7dff8a',
+  hurt: '#ff4d6d',
+  win: '#50fa7b',
+  death: '#ff4d6d',
+};
+// Мемные подписи в духе POV-роликов: показываются сверху по случаю, с паузой между показами
+const MEME_LINES = {
+  bonk: ['POV: ты тут главный', 'он этого не ожидал', 'слишком громко'],
+  crit: ['POV: критический', 'вот это замах', 'кажется, больно'],
+  ko: ['POV: он улетел', 'минус один', 'быстрее, чем кажется'],
+  sand: ['POV: в яблочко', 'с первой попытки', 'песок решает'],
+  poop: ['POV: позор', 'запахло', 'без комментариев'],
+  egg: ['POV: тихая кража', 'яйцо в кармане', 'никто не видел'],
+  selfie: ['POV: кадр века', 'улыбочку', 'он спит, я в кадре'],
+  qte: ['POV: он идёт за тобой', 'не зевай', 'сейчас прыгнет'],
+  dodge: ['POV: почти', 'мимо', 'ещё поживём'],
+  hurt: ['POV: боль', 'ай', 'это было больно'],
+  win: ['POV: смена закрыта', 'хайп пойман', 'он выжил'],
+  death: ['POV: всё', 'ну вот и всё', 'оператор в шоке'],
+};
+const CONFETTI_COLORS = ['#ffe600', '#00f2ea', '#ff4d6d', '#50fa7b', '#ffffff', '#ff9f1c'];
+
+/** Малый детерминированный генератор: монтаж должен выглядеть одинаково при повторном просмотре кадров. */
+function seeded(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 function easeOutBack(t) {
   const c1 = 1.70158;
   const c3 = c1 + 1;
@@ -31,13 +90,20 @@ function easeOutBack(t) {
   return 1 + c3 * u * u * u + c1 * u * u;
 }
 
+// Сначала стандартный MP4 (H.264 + AAC): его понимают все площадки и телефоны.
+// WebM оставляем запасным для браузеров, которые ещё не умеют писать MP4 через MediaRecorder.
 const MIME_CANDIDATES = [
+  'video/mp4;codecs=avc1.4D401F,mp4a.40.2',
+  'video/mp4;codecs=avc1.640028,mp4a.40.2',
+  'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+  'video/mp4;codecs=avc1,mp4a.40.2',
+  'video/mp4;codecs=avc1',
+  'video/mp4',
   'video/webm;codecs=vp9,opus',
   'video/webm;codecs=vp8,opus',
   'video/webm;codecs=vp9',
   'video/webm;codecs=vp8',
   'video/webm',
-  'video/mp4',
 ];
 
 function pickMime() {
@@ -65,7 +131,7 @@ function roundRect(ctx, x, y, w, h, r) {
 }
 
 export class ClipRecorder {
-  constructor({ renderer, scene, camera, friend, avatar, viewmodel, sound = null }) {
+  constructor({ renderer, scene, camera, friend, avatar, viewmodel, sound = null, fx = null }) {
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
@@ -74,6 +140,8 @@ export class ClipRecorder {
     this.viewmodel = viewmodel;
     // Общий звук игры: его шина эффектов идёт в звуковую дорожку ролика
     this.sound = sound;
+    // Эффекты игры: их кольца ударных волн не существуют в реальности, поэтому в кадр ролика не попадают
+    this.fx = fx;
 
     this.supported =
       typeof MediaRecorder !== 'undefined' &&
@@ -117,16 +185,87 @@ export class ClipRecorder {
     // Текущий интервал между кадрами ролика: растёт, если рендер кадра стал тяжёлым
     this.capInterval = CAPTURE_STEP;
     // Монтажные эффекты: импульс от игровых событий (зум, вспышка, тряска) и время для анимаций
+    this._resetEdit();
+  }
+
+  /** Сброс всего монтажного состояния: импульсы, стикеры, мемы, конфетти, глитч. */
+  _resetEdit() {
     this._pulse = 0;
     this._pulseColor = '#ffe600';
     this._fxT = 0;
+    this._frame = 0;
+    // Последний импульс: давность, сила, цвет и тип события для стикеров и глитча
+    this._hitT = 9;
+    this._hitAmt = 0;
+    this._hitColor = '#ffe600';
+    this._hitKind = '';
+    this._hitSeq = 0;
+    // Комиксные стикеры и верхняя мемная подпись
+    this._stamps = [];
+    this._meme = null;
+    this._memeSeq = 0;
+    // Конфетти на победе
+    this._confetti = [];
+    // Буферы для RGB-расслоения и глитч-полос: создаются при первом использовании
+    this._tmpA = null;
+    this._tmpB = null;
   }
 
-  /** Импульс монтажа на важном событии: удар, бросок в пасть, укус, победа. */
-  pulse(amount = 0.6, color = '#ffe600') {
+  /**
+   * Импульс монтажа на важном событии. kind: bonk, crit, ko, sand, poop, egg, selfie,
+   * qte, dodge, hurt, win, death. По нему выбираются стикер, подпись и сила глитча.
+   */
+  pulse(amount = 0.6, color = '#ffe600', kind = '') {
     if (!this.recording || this.paused) return;
     this._pulse = Math.min(1.35, (this._pulse || 0) + amount);
     this._pulseColor = color || '#ffe600';
+    const fresh = this._hitT > 0.14;
+    this._hitAmt = fresh ? amount : Math.max(this._hitAmt, amount);
+    this._hitT = 0;
+    this._hitColor = this._pulseColor;
+    this._hitKind = kind || '';
+    this._hitSeq += 1;
+    this._onEdit(kind || '', amount, this._hitColor);
+  }
+
+  /** Отреагировать на игровое событие монтажом: стикер, мемная подпись, конфетти. */
+  _onEdit(kind, amount, color) {
+    const seq = this._hitSeq;
+    const stamps = STAMPS[kind] || STAMPS.bonk;
+    const side = seq % 2 ? 1 : -1;
+    const jitter = ((seq * 53) % 17) / 17 - 0.5;
+    const stamp = {
+      text: stamps[seq % stamps.length],
+      color: STAMP_COLORS[kind] || color || '#ffe600',
+      t: 0,
+      dur: kind === 'win' ? 1.7 : kind === 'death' ? 1.4 : 0.95,
+      x: 0.5 + side * (0.04 + Math.abs(jitter) * 0.06),
+      y: (seq % 2 ? 0.29 : 0.4) + jitter * 0.05,
+      rot: side * (0.07 + Math.abs(jitter) * 0.1),
+      big: kind === 'win' || kind === 'death' || kind === 'crit' || kind === 'ko' || amount >= 0.85,
+    };
+    // Новый стикер быстро убирает старые: иначе при серии событий надписи налезают друг на друга
+    for (const old of this._stamps) old.dur = Math.min(old.dur, old.t + 0.06);
+    this._stamps.push(stamp);
+    while (this._stamps.length > 3) this._stamps.shift();
+
+    // Конфетти на победе
+    if (kind === 'win') this._spawnConfetti(54, color || '#ffe600');
+
+    // Мемная подпись сверху: только когда предыдущая уже почти ушла, чтобы не мелькали одна за другой
+    if (!this._meme || this._meme.t > this._meme.dur * 0.8) {
+      const memes = MEME_LINES[kind];
+      if (memes && memes.length) {
+        const prev = this._meme ? this._meme.text : '';
+        let text = memes[this._memeSeq % memes.length];
+        this._memeSeq += 1;
+        if (text === prev) {
+          text = memes[this._memeSeq % memes.length];
+          this._memeSeq += 1;
+        }
+        this._meme = { text, t: 0, dur: 1.9 };
+      }
+    }
   }
 
   /** Старт записи ролика. Возвращает true, если запись пошла. */
@@ -150,9 +289,9 @@ export class ClipRecorder {
     this._line = null;
     this._lineSeq = 0;
     this.capInterval = CAPTURE_STEP;
-    this._pulse = 0;
-    this._pulseColor = '#ffe600';
-    this._fxT = 0;
+    this._resetEdit();
+    // Крючок в начале ролика: мемная подпись в духе коротких видео
+    this._meme = { text: 'POV: вышел на смену', t: 0, dur: 2.3 };
 
     let stream = null;
     try {
@@ -505,7 +644,13 @@ export class ClipRecorder {
     renderer.setScissorTest(true);
     renderer.setViewport(0, 0, rw / pr, rh / pr);
     renderer.setScissor(0, 0, rw / pr, rh / pr);
+    // Кольца ударных волн в реальности не существуют, поэтому на время кадра ролика прячем их,
+    // а после рендера возвращаем видимость как была: в основном кадре игрок видит их как обычно
+    const rings = this.fx && this.fx.rings ? this.fx.rings : null;
+    const ringWas = rings ? rings.map((r) => r.mesh.visible) : null;
+    if (rings) for (const r of rings) r.mesh.visible = false;
     renderer.render(scene, cam);
+    if (rings) for (let i = 0; i < rings.length; i += 1) rings[i].mesh.visible = ringWas[i];
     renderer.setScissorTest(scissorWas);
     renderer.setViewport(0, 0, sw / pr, sh / pr);
 
@@ -520,21 +665,37 @@ export class ClipRecorder {
     const ctx = this.ctx;
     if (!ctx) return;
 
-    // Монтажные акценты: новая реплика и игровой импульс дают короткий зум-панч, тряску и вспышку
+    // Монтажные акценты: реплика, импульс и последний удар дают зум-панч, наклон, тряску, глитч и вспышки
     this._fxT += usedDt;
+    this._frame += 1;
+    this._hitT += usedDt;
     const line = this._line;
     const entryK = line && line.t < 0.34 ? Math.exp(-line.t * 8.5) : 0;
     this._pulse = Math.max(0, (this._pulse || 0) * Math.exp(-usedDt * 6.2));
     const pulse = this._pulse || 0;
-    const zoom = 1 + 0.055 * entryK + 0.075 * pulse;
-    const shakeAmp = 0.006 * entryK + 0.02 * pulse;
+    const hitAge = this._hitT;
+    const hitAmt = this._hitAmt;
+    // Сильный удар: короткий глитч с RGB-расслоением и полосами плюс один инвертированный кадр
+    const strongHit = hitAmt >= 0.7 && hitAge < 0.18;
+    const glitchK = strongHit ? clamp(1 - hitAge / 0.18, 0, 1) : 0;
+    const invertK = hitAmt >= 0.85 && hitAge < 0.06 ? 1 : 0;
+    const zoom = 1 + 0.055 * entryK + 0.075 * pulse + 0.035 * glitchK;
+    const shakeAmp = 0.006 * entryK + 0.02 * pulse + 0.014 * glitchK;
     const shx = Math.sin(this._fxT * 73) * shakeAmp * w;
     const shy = Math.cos(this._fxT * 61) * shakeAmp * h;
+    // Наклон кадра на сильном ударе: камеру как будто дёрнули в сторону
+    const tilt =
+      (hitAmt >= 0.8 ? Math.sin(this._fxT * 47) * 0.035 * glitchK : 0) +
+      (pulse > 0.2 ? Math.sin(this._fxT * 37) * 0.008 * pulse : 0);
     try {
-      if (zoom > 1.001) {
+      if (zoom > 1.001 || Math.abs(tilt) > 0.0005) {
         const dw = w * zoom;
         const dh = h * zoom;
-        ctx.drawImage(gl, 0, sy, rw, rh, (w - dw) / 2 + shx, (h - dh) / 2 + shy, dw, dh);
+        ctx.save();
+        ctx.translate(w / 2 + shx, h / 2 + shy);
+        if (tilt) ctx.rotate(tilt);
+        ctx.drawImage(gl, 0, sy, rw, rh, -dw / 2, -dh / 2, dw, dh);
+        ctx.restore();
       } else {
         ctx.drawImage(gl, 0, sy, rw, rh, 0, 0, w, h);
       }
@@ -542,23 +703,56 @@ export class ClipRecorder {
       return;
     }
 
-    // Цветная засветка от импульса и белая вспышка на входе реплики: кадр звучит как монтаж
-    if (pulse > 0.015 || entryK > 0.015) {
+    // Глитч на сильном ударе: цветные каналы разъезжаются в стороны, часть полос кадра сдвинута
+    if (strongHit) this._drawGlitch(ctx, gl, 0, sy, rw, rh, w, h, glitchK);
+    // Инвертированный кадр удара: один короткий кадр «негатив», как в эдитах
+    if (invertK) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'difference';
+      ctx.globalAlpha = 0.88;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
+
+    // Цветная засветка от импульса, вспышка входа реплики и линии скорости на сильном ударе.
+    // На инвертированном кадре и в глитче засветку гасим, иначе картинка уходит в белое
+    const flashPulse = invertK ? 0 : pulse * (1 - glitchK);
+    const flashEntry = entryK * (1 - 0.7 * glitchK);
+    if (flashPulse > 0.015 || flashEntry > 0.015 || glitchK > 0.05) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      if (pulse > 0.015) {
-        ctx.globalAlpha = Math.min(0.42, pulse * 0.34);
+      if (flashPulse > 0.015) {
+        ctx.globalAlpha = Math.min(0.42, flashPulse * 0.34);
         ctx.fillStyle = this._pulseColor || '#ffe600';
         ctx.fillRect(0, 0, w, h);
       }
-      if (entryK > 0.015) {
-        ctx.globalAlpha = Math.min(0.3, entryK * 0.3);
+      if (flashEntry > 0.015) {
+        ctx.globalAlpha = Math.min(0.3, flashEntry * 0.3);
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, w, h);
-        this._drawEntryLines(ctx, w, h, line.style.accent, entryK);
+        this._drawEntryLines(ctx, w, h, line.style.accent, flashEntry);
       }
+      if (glitchK > 0.05) this._drawEntryLines(ctx, w, h, this._hitColor || '#ffe600', glitchK * 0.9);
       ctx.restore();
     }
+
+    // Виньетка: на импульсе и ударе края кадра темнеют, взгляд держится в центре
+    const vig = clamp(pulse * 0.55 + glitchK * 0.5 + 0.12, 0, 1);
+    if (vig > 0.03) {
+      const vg = ctx.createRadialGradient(w / 2, h * 0.46, Math.min(w, h) * 0.32, w / 2, h * 0.5, Math.max(w, h) * 0.72);
+      vg.addColorStop(0, 'rgba(0,0,0,0)');
+      vg.addColorStop(1, `rgba(0,0,0,${(0.42 * vig).toFixed(3)})`);
+      ctx.save();
+      ctx.fillStyle = vg;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
+
+    // Конфетти на победе, стикеры и верхняя мемная подпись
+    this._drawConfetti(ctx, w, h, usedDt);
+    this._drawStamps(ctx, w, h, usedDt);
+    this._drawMeme(ctx, w, h, usedDt);
 
     // Затемнение в конце записи при гибели героя
     const fade = clamp(this.fade || 0, 0, 1);
@@ -577,6 +771,267 @@ export class ClipRecorder {
     } else if (cost < 5) {
       this.capInterval = Math.max(CAPTURE_STEP, interval * 0.94);
     }
+  }
+
+  /** RGB-расслоение и сдвинутые глитч-полосы кадра на сильном ударе. */
+  _drawGlitch(ctx, gl, sx, sy, sw, sh, w, h, k) {
+    if (!this._tmpA || this._tmpA.width !== w || this._tmpA.height !== h) {
+      this._tmpA = document.createElement('canvas');
+      this._tmpA.width = w;
+      this._tmpA.height = h;
+      this._tmpB = document.createElement('canvas');
+      this._tmpB.width = w;
+      this._tmpB.height = h;
+    }
+    const a = this._tmpA.getContext('2d');
+    const b = this._tmpB.getContext('2d');
+    if (!a || !b) return;
+    a.globalCompositeOperation = 'copy';
+    try {
+      a.drawImage(gl, sx, sy, sw, sh, 0, 0, w, h);
+    } catch {
+      return;
+    }
+    const shift = Math.round(w * (0.012 + 0.02 * k) * (Math.sin(this._fxT * 91) >= 0 ? 1 : -1));
+    // Красный канал уезжает в одну сторону, голубой в другую: на контрасте появляются цветные кромки
+    const ghost = (tint, dx) => {
+      b.globalCompositeOperation = 'copy';
+      b.drawImage(this._tmpA, 0, 0);
+      b.globalCompositeOperation = 'multiply';
+      b.fillStyle = tint;
+      b.fillRect(0, 0, w, h);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.22;
+      ctx.drawImage(this._tmpB, dx, 0);
+      ctx.restore();
+    };
+    ghost('#ff2a2a', shift);
+    ghost('#22e6ff', -shift);
+    // Глитч-полосы: несколько горизонтальных кусков кадра сдвинуты вбок
+    const rnd = seeded(this._hitSeq * 7919 + this._frame * 131);
+    const slices = 2 + Math.floor(rnd() * 3);
+    ctx.save();
+    for (let i = 0; i < slices; i += 1) {
+      const y = Math.floor(rnd() * h * 0.82);
+      const bh = Math.max(2, Math.floor((0.018 + rnd() * 0.05) * h));
+      const dx = Math.round((rnd() * 2 - 1) * w * 0.09 * (0.4 + k));
+      ctx.drawImage(this._tmpA, 0, y, w, bh, dx, y, w, bh);
+      ctx.fillStyle = i % 2 ? 'rgba(0,242,234,0.35)' : 'rgba(255,77,109,0.35)';
+      ctx.fillRect(dx, y, w, Math.max(1, Math.round(h * 0.002)));
+    }
+    ctx.restore();
+  }
+
+  /** Конфетти на победе: бумажки летят сверху вниз и кувыркаются. */
+  _spawnConfetti(n, color) {
+    const rnd = seeded(4242 + this._hitSeq * 7919);
+    for (let i = 0; i < n; i += 1) {
+      this._confetti.push({
+        x: rnd(),
+        y: -0.08 - rnd() * 0.3,
+        vx: (rnd() - 0.5) * 0.38,
+        vy: 0.38 + rnd() * 0.42,
+        rot: rnd() * Math.PI * 2,
+        vr: (rnd() - 0.5) * 14,
+        size: 0.016 + rnd() * 0.02,
+        aspect: 0.45 + rnd() * 0.55,
+        color: color && i % 5 === 0 ? color : CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+        life: 1.15 + rnd() * 0.85,
+        age: 0,
+        shape: i % 3,
+      });
+    }
+    // Ограничиваем запас бумажек, чтобы частые победы не копили мусор
+    if (this._confetti.length > 160) this._confetti.splice(0, this._confetti.length - 160);
+  }
+
+  _drawConfetti(ctx, w, h, dt) {
+    const list = this._confetti;
+    if (!list || !list.length) return;
+    ctx.save();
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const p = list[i];
+      p.age += dt;
+      if (p.age >= p.life) {
+        list.splice(i, 1);
+        continue;
+      }
+      p.vy += 0.5 * dt;
+      p.x += (p.vx + Math.sin(p.age * 7 + p.rot) * 0.05) * dt;
+      p.y += p.vy * dt;
+      p.rot += p.vr * dt;
+      const k = p.age / p.life;
+      const alpha = k > 0.72 ? clamp((1 - k) / 0.28, 0, 1) : clamp(p.age / 0.05, 0, 1);
+      const sz = p.size * w;
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = p.color;
+      ctx.save();
+      ctx.translate(p.x * w, p.y * h);
+      ctx.rotate(p.rot);
+      if (p.shape === 0) {
+        // Прямоугольник кувыркается: высота меняется, как у бумажки в полёте
+        const flip = Math.abs(Math.cos(p.age * 11 + p.rot));
+        ctx.fillRect(-sz, -sz * p.aspect * flip, sz * 2, sz * 2 * p.aspect * flip + 1);
+      } else if (p.shape === 1) {
+        ctx.beginPath();
+        ctx.arc(0, 0, sz * 0.8, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(0, -sz);
+        ctx.lineTo(sz * 0.9, sz * 0.8);
+        ctx.lineTo(-sz * 0.9, sz * 0.8);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  /** Комиксные стикеры поверх кадра: влетают с пружинкой, покачиваются и тают. */
+  _drawStamps(ctx, w, h, dt) {
+    const list = this._stamps;
+    if (!list || !list.length) return;
+    const family = 'Rubik, "Arial Black", "Segoe UI", Arial, sans-serif';
+    const k = w / 540;
+    const S = (v) => v * k;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const s = list[i];
+      s.t += dt;
+      if (s.t >= s.dur) {
+        list.splice(i, 1);
+        continue;
+      }
+      const t = s.t;
+      const left = s.dur - t;
+      const pop = clamp(t / 0.16, 0, 1);
+      const out = clamp(left / 0.14, 0, 1);
+      const alpha = clamp(t / 0.06, 0, 1) * out;
+      if (alpha <= 0.01) continue;
+      const sc = (s.big ? 1.12 : 0.96) * (0.35 + 0.65 * easeOutBack(pop)) * (0.94 + 0.06 * out);
+      // После влёта стикер слегка покачивается и дрожит, как приклеенный поверх удара
+      const wob = Math.sin(t * 26 + i * 1.7) * 0.035 * (1 - pop * 0.4);
+      const shakeX = s.big ? Math.sin(t * 61) * S(2.2) * (1 - pop) : 0;
+      let fs = S(s.big ? 62 : 52);
+      const maxW = w * 0.84;
+      ctx.font = 'italic 900 ' + fs + 'px ' + family;
+      const tw = ctx.measureText(s.text).width;
+      if (tw > maxW) {
+        fs = Math.max(S(26), fs * (maxW / tw));
+        ctx.font = 'italic 900 ' + fs + 'px ' + family;
+      }
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(s.x * w + shakeX, s.y * h);
+      ctx.rotate(s.rot + wob);
+      ctx.scale(sc, sc);
+      ctx.font = 'italic 900 ' + fs + 'px ' + family;
+      // Тень-подложка и толстая тёмная обводка держат стикер на любом фоне
+      ctx.lineWidth = S(12);
+      ctx.strokeStyle = 'rgba(10, 7, 12, 0.95)';
+      ctx.strokeText(s.text, S(3), S(4));
+      ctx.strokeText(s.text, 0, 0);
+      // Заливка цветом события с бликом сверху
+      const g = ctx.createLinearGradient(0, -fs * 0.5, 0, fs * 0.5);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(0.38, s.color);
+      g.addColorStop(1, s.color);
+      ctx.fillStyle = g;
+      ctx.fillText(s.text, 0, 0);
+      // Искры-штрихи вокруг крупного стикера: как вспышка в комиксе
+      if (s.big) {
+        const rot = t * 0.9;
+        const rx = Math.max(tw * 0.62, fs * 2.2);
+        ctx.strokeStyle = s.color;
+        ctx.lineCap = 'round';
+        ctx.lineWidth = S(5);
+        for (let j = 0; j < 8; j += 1) {
+          const a = (j / 8) * Math.PI * 2 + rot;
+          const r0 = rx + S(10);
+          const r1 = r0 + S(14 + (j % 2 ? 10 : 0)) * (0.5 + 0.5 * pop);
+          ctx.globalAlpha = alpha * (0.85 - 0.5 * (1 - out));
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0 * 0.62);
+          ctx.lineTo(Math.cos(a) * r1, Math.sin(a) * r1 * 0.62);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  /** Верхняя мемная подпись в духе POV-роликов: белый текст на тёмной плашке, «POV:» жёлтым. */
+  _drawMeme(ctx, w, h, dt) {
+    const m = this._meme;
+    if (!m) return;
+    m.t += dt;
+    if (m.t >= m.dur) {
+      this._meme = null;
+      return;
+    }
+    const t = m.t;
+    const left = m.dur - t;
+    const k = w / 540;
+    const S = (v) => v * k;
+    const pop = clamp(t / 0.2, 0, 1);
+    const out = clamp(left / 0.22, 0, 1);
+    const alpha = clamp(t / 0.1, 0, 1) * out;
+    if (alpha <= 0.01) return;
+    const family = 'Rubik, "Segoe UI", Arial, sans-serif';
+    const maxW = w * 0.86;
+    let fs = S(30);
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.font = '900 ' + fs + 'px ' + family;
+    let tw = ctx.measureText(m.text).width;
+    if (tw > maxW) {
+      fs = Math.max(S(18), fs * (maxW / tw));
+      ctx.font = '900 ' + fs + 'px ' + family;
+      tw = ctx.measureText(m.text).width;
+    }
+    const pe = easeOutBack(pop);
+    ctx.globalAlpha = alpha;
+    ctx.translate(w / 2, h * 0.085 + (1 - pe) * S(-16));
+    ctx.rotate(-0.022 + Math.sin(t * 2.4) * 0.006);
+    ctx.scale(0.8 + 0.2 * pe, 0.8 + 0.2 * pe);
+    ctx.font = '900 ' + fs + 'px ' + family;
+    // Плашка-подложка, как у подписей в коротких видео
+    const pw = tw + S(30);
+    const ph = fs * 1.72;
+    ctx.fillStyle = 'rgba(10, 7, 12, 0.72)';
+    roundRect(ctx, -pw / 2, -ph / 2, pw, ph, S(10));
+    ctx.fill();
+    ctx.lineWidth = S(7);
+    ctx.strokeStyle = 'rgba(10, 7, 12, 0.92)';
+    const pov = /^(POV:)\s*(.+)$/i.exec(m.text);
+    if (pov) {
+      const w1 = ctx.measureText(pov[1]).width;
+      const w2 = ctx.measureText(pov[2]).width;
+      const sp = ctx.measureText(' ').width;
+      const total = w1 + sp + w2;
+      const x1 = -total / 2 + w1 / 2;
+      const x2 = -total / 2 + w1 + sp + w2 / 2;
+      ctx.strokeText(pov[1], x1, 0);
+      ctx.fillStyle = '#ffe600';
+      ctx.fillText(pov[1], x1, 0);
+      ctx.strokeText(pov[2], x2, 0);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(pov[2], x2, 0);
+    } else {
+      ctx.strokeText(m.text, 0, 0);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(m.text, 0, 0);
+    }
+    ctx.restore();
   }
 
   /** Линии скорости по краям кадра на входе реплики: центр остаётся чистым. */
@@ -608,9 +1063,9 @@ export class ClipRecorder {
   }
 
   /**
-   * Монтажный субтитр в нижней трети кадра: слова влетают по одному с пружинкой и лёгким наклоном,
-   * ключевое слово выделено цветом и подсветкой-росчерком. Сверху у блока появляется наклонный
-   * стикер «оператор», как в отредактированном ролике.
+   * Автосубтитры в нижней трети кадра: слова влетают по одному по мере речи с пружинкой и наклоном,
+   * звучащее сейчас слово подсвечено караоке-плашкой, ключевое выделено цветом и росчерком.
+   * Без подписи «оператор»: голос за кадром читается сам по себе, как в коротких видео.
    */
   _drawLine(ctx, w, h, dt = CAPTURE_STEP) {
     const line = this._line;
@@ -680,7 +1135,11 @@ export class ClipRecorder {
     const drop = (1 - easeOutBack(clamp(t / 0.2, 0, 1))) * S(22);
     const outLift = -(1 - fadeOut) * S(14);
     const by = h - S(112) - blockH + drop + outLift;
-    const stagger = Math.min(0.075, 0.5 / Math.max(1, words.length - 1));
+    // Автосубтитры в духе коротких видео: слова всплывают по мере речи, а то, что звучит сейчас,
+    // подсвечивается цветом и лёгким подскоком. Темп реплики распределён на 80% её длины
+    const nWords = Math.max(1, words.length);
+    const slot = Math.max(0.16, (line.dur * 0.8) / nWords);
+    const activeIdx = Math.min(nWords - 1, Math.floor(t / slot));
 
     ctx.save();
     ctx.textAlign = 'center';
@@ -692,16 +1151,19 @@ export class ClipRecorder {
       const startX = (w - lineW) / 2;
       const cy = by + lineH * (li + 0.5);
       for (const wd of ln) {
-        const t0 = 0.04 + wd.i * stagger;
+        const t0 = wd.i * slot;
         if (t < t0) continue;
         const local = (t - t0) / 0.17;
         const pop = clamp(local, 0, 1);
         const isKey = wd.i === line.keyIdx;
+        const isActive = wd.i === activeIdx;
         const alpha = clamp(local * 1.9, 0, 1) * fadeOut;
         if (alpha <= 0.01) continue;
         // Ключевое слово после влёта ещё раз подпрыгивает, чтобы глаз зацепился за смысл фразы
         const keyBounce = isKey ? 1 + 0.08 * Math.sin(clamp((t - t0 - 0.12) / 0.42, 0, 1) * Math.PI) : 1;
-        const sc = (0.52 + 0.48 * easeOutBack(pop) + (isKey ? 0.08 * pop : 0)) * keyBounce;
+        // Слово, которое звучит сейчас, слегка надувается и опускается к концу своего слота
+        const activePop = isActive ? 1 + 0.1 * Math.sin(clamp((t - t0) / slot, 0, 1) * Math.PI) : 1;
+        const sc = (0.52 + 0.48 * easeOutBack(pop) + (isKey ? 0.08 * pop : 0)) * keyBounce * activePop;
         // Короткий наклон при влёте и лёгкий наклон ключевого слова, как на монтаже
         const tilt = (1 - pop) * (wd.i % 2 ? -0.14 : 0.14) + (isKey ? -0.035 : 0);
         const cx = startX + wd.x + wd.w / 2;
@@ -712,6 +1174,14 @@ export class ClipRecorder {
         ctx.rotate(tilt);
         ctx.scale(sc, sc);
         ctx.font = `900 ${fontSize}px ${family}`;
+        // Караоке-подсветка: под звучащим словом проезжает мягкая плашка цвета акцента
+        if (isActive && !isKey) {
+          ctx.fillStyle = accent;
+          ctx.globalAlpha = alpha * 0.36;
+          roundRect(ctx, -wd.w / 2 - S(10), -fontSize * 0.56, wd.w + S(20), fontSize * 1.12, S(12));
+          ctx.fill();
+          ctx.globalAlpha = alpha;
+        }
         // Толстая тёмная обводка держит контраст на любом фоне
         ctx.shadowColor = 'transparent';
         ctx.shadowBlur = 0;
@@ -722,7 +1192,8 @@ export class ClipRecorder {
         ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
         ctx.shadowBlur = S(9);
         ctx.shadowOffsetY = S(5);
-        ctx.fillStyle = isKey ? accent : line.style.main;
+        // Пока слово звучит, оно окрашено в акцент, как в автосубтитрах
+        ctx.fillStyle = isKey || isActive ? accent : line.style.main;
         ctx.fillText(words[wd.i], 0, 0);
         // Подсветка-росчерк под ключевым словом: выезжает слева направо после появления слова
         if (isKey) {
@@ -746,47 +1217,5 @@ export class ClipRecorder {
     }
     ctx.restore();
 
-    // Наклонный стикер «ОПЕРАТОР» над субтитром: влетает с пружинкой и держит реплику как часть монтажа
-    if (fadeIn > 0.01) {
-      const sk = easeOutBack(clamp(t / 0.24, 0, 1));
-      const fs = S(16);
-      const label = 'ОПЕРАТОР';
-      ctx.save();
-      ctx.translate(w / 2 - S(4), by - S(18) + (1 - sk) * S(14) + outLift * 0.6);
-      ctx.rotate(-0.055);
-      ctx.scale(0.72 + 0.28 * sk, 0.72 + 0.28 * sk);
-      ctx.globalAlpha = fadeIn * fadeOut;
-      ctx.font = `900 ${fs}px ${family}`;
-      const tw = ctx.measureText(label).width;
-      const pw = tw + fs * 2.2;
-      const ph = fs * 1.85;
-      // Тёмная обводка и цветная плашка в цвет акцента реплики
-      roundRect(ctx, -pw / 2, -ph / 2, pw, ph, ph / 2);
-      ctx.fillStyle = accent;
-      ctx.strokeStyle = 'rgba(8, 6, 12, 0.92)';
-      ctx.lineWidth = S(4);
-      ctx.stroke();
-      ctx.fill();
-      // Маленький микрофон слева от надписи
-      const tcx = fs * 0.36;
-      const mx = tcx - tw / 2 - fs * 0.66;
-      ctx.fillStyle = '#140b07';
-      roundRect(ctx, mx - fs * 0.19, -fs * 0.46, fs * 0.38, fs * 0.62, fs * 0.19);
-      ctx.fill();
-      ctx.strokeStyle = '#140b07';
-      ctx.lineWidth = Math.max(1.2, fs * 0.12);
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.arc(mx, -fs * 0.14, fs * 0.33, 0.12 * Math.PI, 0.88 * Math.PI);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(mx, fs * 0.19);
-      ctx.lineTo(mx, fs * 0.38);
-      ctx.stroke();
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(label, tcx, fs * 0.04);
-      ctx.restore();
-    }
   }
 }

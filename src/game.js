@@ -820,7 +820,7 @@ export class Game {
     this.fx.sandBurst(pos, { count: 8, power: 2.4 });
     this.sound.play('dodge', { vol: 0.6, rate: 1.65, minGap: 0 });
     this.trauma = Math.min(1, this.trauma + 0.12);
-    this.clipPulse(0.45, '#ffe066');
+    this.clipPulse(0.45, '#ffe066', 'egg');
     this.pushChat(P.egg, false);
   }
 
@@ -880,7 +880,7 @@ export class Game {
     this.sound.play('dodge', { vol: 0.7, rate: 1.75, minGap: 0 });
     this.trauma = Math.min(1, this.trauma + 0.08);
     this.selfieFlash = 1;
-    this.clipPulse(0.55, '#ffffff');
+    this.clipPulse(0.55, '#ffffff', 'selfie');
     this.pushChat(P.selfie, true);
   }
 
@@ -1852,7 +1852,7 @@ export class Game {
     this.streak = (this.streak || 0) + 1;
     this.clearEggs();
     this.selfieActive = null;
-    this.clipPulse(0.95, '#50fa7b');
+    this.clipPulse(0.95, '#50fa7b', 'win');
     // Если в момент победы другая пасть была в прыжке, QTE снимаем: иначе полоса и слоу-мо остались бы поверх финала
     this.clearQte();
     this.qteCamK = 0;
@@ -1965,7 +1965,7 @@ export class Game {
     this.streak = 0;
     this.clearEggs();
     this.selfieActive = null;
-    this.clipPulse(1.0, '#ff4d6d');
+    this.clipPulse(1.0, '#ff4d6d', 'death');
     this.operatorShutUp();
     this.mode = 'dying';
     this.player.dead = true;
@@ -2144,10 +2144,10 @@ export class Game {
   //  ДРУГ-ОПЕРАТОР И РОЛИК ДЛЯ TIKTOK
   // ============================================================
 
-  /** Передать в монтаж ролика импульс: зум-панч, вспышку и тряску на важном событии. */
-  clipPulse(amount = 0.6, color = '#ffe600') {
+  /** Передать в монтаж ролика импульс: вид события (kind) задаёт стикер, мем и силу глитча. */
+  clipPulse(amount = 0.6, color = '#ffe600', kind = '') {
     if (this.recorder && this.recorder.recording && typeof this.recorder.pulse === 'function') {
-      this.recorder.pulse(amount, color);
+      this.recorder.pulse(amount, color, kind);
     }
   }
 
@@ -3264,7 +3264,8 @@ export class Game {
       type = 'bonk';
     }
     this.popup(impact, word, type, sub);
-    this.clipPulse(result.fled ? 1.0 : isCrit || stink || result.chased ? 0.85 : 0.55, stink ? '#d9a25c' : '#ffe600');
+    const editKind = result.fled || result.chased ? 'ko' : sneak || isCrit ? 'crit' : stink ? 'poop' : 'bonk';
+    this.clipPulse(result.fled ? 1.0 : isCrit || stink || result.chased ? 0.85 : 0.55, stink ? '#d9a25c' : '#ffe600', editKind);
 
     // Догнал убегающего или попал в крит: удар звучит и трясёт экран как самый тяжёлый
     const heavy = isCrit || stink || result.chased;
@@ -3457,7 +3458,7 @@ export class Game {
     if (isPoop) sub += TEXTS.popups.poopFaceTag;
     if (c.isBoss) sub += TEXTS.popups.bossDownTag;
     this.popup(mouth, isPoop ? pick(POOP_WORDS) : pick(SAND_WORDS), isPoop ? 'poop' : 'sand', sub);
-    this.clipPulse(isPoop ? 0.9 : 0.72, isPoop ? '#d9a25c' : '#00f2ea');
+    this.clipPulse(isPoop ? 0.9 : 0.72, isPoop ? '#d9a25c' : '#00f2ea', isPoop ? 'poop' : 'sand');
 
     this.sound.play('sandHit', { vol: 1.0, minGap: 0, rate: isPoop ? 0.7 : 1 });
     this.trauma = Math.min(1, this.trauma + (isPoop ? 0.42 : 0.3));
@@ -3493,7 +3494,7 @@ export class Game {
       let sub = `+${formatScore(pts)}${mult > 1 ? `  ×${mult}` : ''}${pt.faceTag}`;
       if (res.fled) sub += pt.stinkTag;
       this.popup(face, pick(POOP_WORDS), 'poop', sub);
-      this.clipPulse(0.6, '#d9a25c');
+      this.clipPulse(0.6, '#d9a25c', 'poop');
       this.trauma = Math.min(1, this.trauma + 0.26);
       this.fovPunch += 3.2;
       this.hitStop = Math.max(this.hitStop, 0.055);
@@ -3654,7 +3655,7 @@ export class Game {
     this.qteShowPhase();
     this.sound.play('swing', { vol: 0.5, rate: 0.42, minGap: 0 });
     this.sound.synthSlowIn({ vol: 0.8 });
-    this.clipPulse(0.8, '#00f2ea');
+    this.clipPulse(0.8, '#00f2ea', 'qte');
   }
 
   clearQte() {
@@ -3768,7 +3769,7 @@ export class Game {
     this.sound.play('dodge', { vol: 0.72, rate: 1.2, minGap: 0 });
     this.trauma = Math.min(1, this.trauma + 0.2);
     this.fovPunch += 5;
-    this.clipPulse(0.7, '#00f2ea');
+    this.clipPulse(0.7, '#00f2ea', 'dodge');
     this.slowmoT = Math.max(this.slowmoT, 1.45);
     q.phase = 2;
     this.qteCamPhaseK = 0;
@@ -3872,7 +3873,7 @@ export class Game {
     p.hp = Math.max(0, p.hp - damage);
     p.invuln = 0.95;
     p.bites = (p.bites || 0) + 1;
-    this.clipPulse(1.0, '#ff4d6d');
+    this.clipPulse(1.0, '#ff4d6d', 'hurt');
     p.hitT = 0;
     this.hurtFlash = 1;
     this.combo = 0;
