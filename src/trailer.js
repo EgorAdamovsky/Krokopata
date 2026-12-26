@@ -14,7 +14,6 @@ const ease = (t) => {
   const k = clamp(t, 0, 1);
   return k * k * (3 - 2 * k);
 };
-const easeOut = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
 const smooth = (t, a, b) => ease((t - a) / (b - a));
 // То же, но с явным отрезком [a, b]
 const seg = (x, a, b) => ease(clamp((x - a) / (b - a), 0, 1));
@@ -726,7 +725,6 @@ export class Trailer {
       const local = t - T.dodge;
       const cB = this.crocB;
       const hitAt = DUB.swingAt + HIT_T;
-      const core = cB.getCoreWorld(_v);
       const ax = DUB_CROC.x - DUB_HERO.x;
       const az = DUB_CROC.z - DUB_HERO.z;
       const al = Math.hypot(ax, az) || 1;
@@ -1367,7 +1365,6 @@ export class Trailer {
   // Камера финальной карточки: сцена под ней доживает победный кадр
   _posePool(k) {
     const cam = this.game.camera;
-    const st = this.avatarState;
     const e = ease(k);
     const w = this.wide;
     _camFrom.set(POOL_HERO.x + 2.5 + 1.0 * w, 1.85 + 0.35 * w, POOL_HERO.z + 3.7 + 2.0 * w);

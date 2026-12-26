@@ -356,11 +356,9 @@ export function createViewmodel(camera) {
   // Временные объекты, чтобы не мусорить в кадре
   const _pos = new THREE.Vector3();
   const _qa = new THREE.Quaternion();
-  const _qb = new THREE.Quaternion();
   const _twist = new THREE.Quaternion();
   const _euler = new THREE.Euler();
   const _hand = new THREE.Vector3();
-  const _shoulder = new THREE.Vector3();
   const _armDir = new THREE.Vector3();
 
   function blendPose(outPos, outQuat, a, b, k) {
@@ -369,7 +367,6 @@ export function createViewmodel(camera) {
   }
 
   let smearK = -1;
-  let swingRoll = 0;
   const _restPos = new THREE.Vector3();
   const _restQuat = new THREE.Quaternion();
   const REST = { pos: _restPos, quat: _restQuat };

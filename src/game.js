@@ -75,7 +75,6 @@ const escapeHtml = (s) =>
   String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
-const _v3 = new THREE.Vector3();
 
 function shuffled(arr) {
   const a = [...arr];
@@ -182,7 +181,6 @@ export class Game {
       hpFill: document.getElementById('hpFill'),
       hpValue: document.getElementById('hpValue'),
       sandPanel: document.getElementById('sandPanel'),
-      sandFill: document.getElementById('sandFill'),
       sandValue: document.getElementById('sandValue'),
       crosshair: document.getElementById('crosshair'),
       aimHint: document.getElementById('aimHint'),
@@ -215,7 +213,7 @@ export class Game {
       joyBase: document.getElementById('joyBase'),
       joyKnob: document.getElementById('joyKnob'),
       btnSwing: document.getElementById('btnSwing'),
-        btnQte: document.getElementById('btnQte'),
+      btnQte: document.getElementById('btnQte'),
       btnSneak: document.getElementById('btnSneak'),
       btnPauseMobile: document.getElementById('btnPauseMobile'),
       tutorial: document.getElementById('tutorial'),
@@ -1166,7 +1164,7 @@ export class Game {
       d.btnHelp.setAttribute('aria-expanded', open ? 'true' : 'false');
       d.controlsPanel.closest('.screen')?.classList.toggle('is-controls-open', open);
     });
-      d.btnGuide?.addEventListener('click', () => this.openGuide());
+    d.btnGuide?.addEventListener('click', () => this.openGuide());
     d.btnGuideClose?.addEventListener('click', () => this.closeGuide());
     d.btnTrailer?.addEventListener('click', () => {
       this.sound.unlock();
@@ -1394,6 +1392,17 @@ export class Game {
         return;
       }
 
+      if (code === 'KeyP') {
+        if (this.mode === 'playing') {
+          e.preventDefault();
+          this.pause();
+        } else if (this.mode === 'paused') {
+          e.preventDefault();
+          this.resume();
+        }
+        return;
+      }
+
       if (code === 'Enter' || code === 'NumpadEnter') {
         if (this.mode === 'title') {
           e.preventDefault();
@@ -1426,7 +1435,7 @@ export class Game {
       clearKeys(this.keys);
       this.dom.btnSneak?.classList.remove('is-active');
       this.attackHeld = false;
-      });
+    });
 
     // Мобильное управление
     if (this.mobile && d.joyBase) {
@@ -2602,7 +2611,6 @@ export class Game {
     if (!e) return;
     const step = clamp(realDt, 0, 0.1);
     e.t += step;
-    const u = clamp(e.t / e.dur, 0, 1);
     const h = e.hero;
     const o = e.op;
 
@@ -3451,7 +3459,7 @@ export class Game {
     this.popup(mouth, isPoop ? pick(POOP_WORDS) : pick(SAND_WORDS), isPoop ? 'poop' : 'sand', sub);
     this.clipPulse(isPoop ? 0.9 : 0.72, isPoop ? '#d9a25c' : '#00f2ea');
 
-    this.sound.play(isPoop ? 'sandHit' : 'sandHit', { vol: 1.0, minGap: 0, rate: isPoop ? 0.7 : 1 });
+    this.sound.play('sandHit', { vol: 1.0, minGap: 0, rate: isPoop ? 0.7 : 1 });
     this.trauma = Math.min(1, this.trauma + (isPoop ? 0.42 : 0.3));
     this.fovPunch += isPoop ? 4.4 : 3.2;
     this.pushChat(isPoop ? TEXTS.popups.poopFaceToast : TEXTS.popups.sandFaceToast, true);

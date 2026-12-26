@@ -968,7 +968,6 @@ export function createAvatar(scene) {
   const gloveDark = mat(0xb97a22);
   const steel = mat(0x8a9099, { metalness: 0.55, roughness: 0.42 });
   const wood = mat(0xa9743f);
-  const sandMat = mat(0xe3c27a);
   const poopMat = mat(0x6b4a2b);
   // Повреждения после укусов: грязь, царапины, пластырь и бинт. Без жести
   const bloodMat = mat(0x9e1b16, { roughness: 0.55 });
@@ -1166,7 +1165,6 @@ export function createAvatar(scene) {
   mergeRigidTree(root);
   scene.add(root);
 
-  let crouchCur = 0;
   let moveK = 0;
   let carryCurA = 0;
   let armLZ = -0.1;
@@ -1175,8 +1173,6 @@ export function createAvatar(scene) {
   let tiltZ = 0;
   let deathSide = 1;
   let climbCur = 0;
-  let hitCur = 0;
-  let throwCur = 0;
   let idleCur = 0;
   let clutchCur = 0;
   // Боевая стойка «лопата наготове» и победный подъём лопаты (только для трейлера)
@@ -1248,7 +1244,6 @@ export function createAvatar(scene) {
     group: root,
 
     reset() {
-      crouchCur = 0;
       moveK = 0;
       carryCurA = 0;
       armLZ = -0.1;
@@ -1257,8 +1252,6 @@ export function createAvatar(scene) {
       tiltZ = 0;
       deathSide = 1;
       climbCur = 0;
-      hitCur = 0;
-      throwCur = 0;
       idleCur = 0;
       clutchCur = 0;
       readyCur = 0;

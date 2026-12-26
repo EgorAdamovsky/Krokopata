@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ARENA, rand, clamp } from './config.js';
+import { ARENA, rand } from './config.js';
 import { mergeRigid, batchStatic } from './batch.js';
 
 const POOL = ARENA.pool;
@@ -1381,7 +1381,6 @@ function createShack() {
   const trimMat = new THREE.MeshStandardMaterial({ color: 0x4a2c1a, roughness: 0.9, flatShading: true });
   const doorMat = new THREE.MeshStandardMaterial({ color: 0x34627a, roughness: 0.8, flatShading: true });
   const glowMat = new THREE.MeshStandardMaterial({ color: 0xffd991, emissive: 0xffa63e, emissiveIntensity: 1.05, roughness: 0.5, flatShading: true });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x2a1810, roughness: 0.9, flatShading: true });
 
   const walls = new THREE.Mesh(new THREE.BoxGeometry(5, 3.1, 4), wallMat);
   walls.position.set(0, 1.55, 0);

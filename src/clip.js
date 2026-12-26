@@ -64,23 +64,6 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-/** Разбить длинную реплику на строки по ширине кадра. */
-function wrapLines(ctx, text, maxW) {
-  const words = String(text || '').trim().split(/\s+/);
-  const lines = [];
-  let cur = '';
-  for (const word of words) {
-    const next = cur ? `${cur} ${word}` : word;
-    if (!cur || ctx.measureText(next).width <= maxW) cur = next;
-    else {
-      lines.push(cur);
-      cur = word;
-    }
-  }
-  if (cur) lines.push(cur);
-  return lines;
-}
-
 export class ClipRecorder {
   constructor({ renderer, scene, camera, friend, avatar, viewmodel, sound = null }) {
     this.renderer = renderer;
