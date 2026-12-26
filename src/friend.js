@@ -1468,12 +1468,14 @@ export function createAvatar(scene) {
         0.12 * rk +
         0.11 * vk +
         0.045 * Math.sin(time * 5.4) * vk +
-        0.035 * Math.sin(time * 1.05) * idle;
+        0.035 * Math.sin(time * 1.05) * idle +
+        0.022 * Math.sin(phase * 2) * moveK;
       upper.rotation.y =
         swingTwist + throwTwist + 0.42 * rollTwist + climbSwing - dodgeDir * 0.34 * dodgeK +
         0.34 * rk +
         0.09 * Math.sin(time * 2.7) * vk +
-        0.075 * Math.sin(time * 0.48) * idle;
+        0.075 * Math.sin(time * 0.48) * idle -
+        0.11 * Math.sin(phase) * moveK;
       upper.rotation.z =
         Math.sin(phase) * 0.04 * moveK +
         0.1 * rollTwist +
@@ -1492,7 +1494,8 @@ export function createAvatar(scene) {
         climbSwing * 0.6 +
         dodgeDir * 0.38 * dodgeK -
         0.2 * rk +
-        0.12 * Math.sin(time * 2.2) * vk;
+        0.12 * Math.sin(time * 2.2) * vk +
+        0.07 * Math.sin(phase) * moveK;
       head.rotation.z =
         hitShake * 0.28 + Math.sin(time * 0.6 + 1.1) * 0.06 * idle + 0.07 * Math.sin(time * 1.55) * fidget;
 
@@ -1596,14 +1599,16 @@ export function createAvatar(scene) {
       _avPos.y += 0.09 * rollK + 0.04 * dropK - 0.05 * hitK + Math.sin(time * 2.1) * 0.018 * idle + 0.03 * Math.sin(time * 1.25) * fidget;
       // Победная лопата подпрыгивает в такт ликованию
       _avPos.y += Math.abs(Math.sin(time * 5.4)) * 0.075 * vk;
+      // На бегу лопата подпрыгивает и покачивается в такт шагам
+      _avPos.y += 0.016 * Math.sin(phase * 2 + 0.7) * moveK;
       _avPos.z -= 0.24 * rollK + 0.1 * hitK;
-      _avPos.x -= 0.16 * rollK + 0.09 * hitK + 0.025 * Math.sin(time * 0.7) * idle;
+      _avPos.x -= 0.16 * rollK + 0.09 * hitK + 0.025 * Math.sin(time * 0.7) * idle + 0.012 * Math.sin(phase) * moveK;
       shovel.position.copy(_avPos);
       // Лопата тоже живая: слегка покачивается и подрагивает в такт ожиданию и укусу
       _avEuler.set(
-        0.035 * Math.sin(time * 1.4) * idle + 0.12 * hitShake,
-        0.03 * Math.sin(time * 0.9 + 0.7) * idle,
-        0.05 * Math.sin(time * 1.1 + 0.4) * idle + 0.16 * hitShake,
+        0.035 * Math.sin(time * 1.4) * idle + 0.12 * hitShake + 0.035 * Math.sin(phase) * moveK,
+        0.03 * Math.sin(time * 0.9 + 0.7) * idle + 0.03 * Math.sin(phase * 2 + 0.5) * moveK,
+        0.05 * Math.sin(time * 1.1 + 0.4) * idle + 0.16 * hitShake + 0.03 * Math.sin(phase * 2) * moveK,
         'XYZ'
       );
       _avProcS.setFromEuler(_avEuler);
