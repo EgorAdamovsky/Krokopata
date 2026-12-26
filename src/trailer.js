@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ARENA, SHOVEL, SAND, clamp, lerp } from './config.js';
 import { TEXTS } from './texts.js';
+import { VOICE } from './voice.js';
 
 // Трейлер-инструктаж на движке: динамичный ролик с диктором и субтитрами.
 // Все сцены разыгрываются на настоящем вольере: модель тиктокера, крокодилы,
@@ -15,6 +16,8 @@ const ease = (t) => {
 };
 const easeOut = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
 const smooth = (t, a, b) => ease((t - a) / (b - a));
+// То же, но с явным отрезком [a, b]
+const seg = (x, a, b) => ease(clamp((x - a) / (b - a), 0, 1));
 // Модель героя смотрит вдоль (-sin, -cos), а крокодилы вдоль (sin, cos): углы считаются по-разному
 const yawTo = (fx, fz, tx, tz) => Math.atan2(-(tx - fx), -(tz - fz));
 const crocYaw = (fx, fz, tx, tz) => Math.atan2(tx - fx, tz - fz);
@@ -43,14 +46,13 @@ const DUB_STEP = 0.85; // шаг в сторону от броска
 const POOL_CROC = { x: -2.3, z: 0.5 };
 const POOL_HERO = { x: 2.3, z: 5.2 };
 
-// Внутренние тайминги сцены с броском (секунды от начала сцены)
+// Внутренние тайминги сцены с броском (секунды от начала сцены).
+// Реплика 5 «Рывок в сторону - промахнулся» успевает показать замах, бросок и уворот,
+// реплика 6 «И хлопок по морде» начинается уже после уворота и показывает контратаку.
 const DUB = {
-  windupAt: 0.5,
+  windupAt: 0.3,
   slow: 0.34,
-  dodgeAt: 3.5,
-  swingAt: 4.02,
-  fadeIn: 5.6,
-  fadeOut: 0.4,
+  swingAt: 3.2,
 };
 
 // Тексты карточки, реплик диктора и субтитров живут в src/texts.js
@@ -120,8 +122,16 @@ export class Trailer {
     this._zoomKick = 0;
     this._tilt = 0;
     this._insertActive = '';
+    this._shotFov = 0;
     this.sandHitT = -1;
     this.poolSplashT = -1;
+    // Тайминги укуса-броска считаются от параметров крокодила B в _enterScene('dodge')
+    this.stepVoiceEnd = 0;
+    this.dubLungeAt = 1.38;
+    this.dubDodgeAt = 1.75;
+    this.dubLungeDur = 0.82;
+    this._digMark = -1;
+    this._poolPhase = 0;
     this._resetScene();
     this._bind();
   }
@@ -174,6 +184,7 @@ export class Trailer {
       speedFactor: 0,
       bobPhase: 0,
       swingT: -1,
+      throwT: -1,
       sandLoaded: false,
       poopLoaded: false,
       digT: -1,
@@ -184,6 +195,8 @@ export class Trailer {
       dead: false,
       deathT: 0,
       deathSide: 1,
+      ready: 0,
+      cheer: 0,
     };
   }
 
@@ -266,6 +279,13 @@ export class Trailer {
     this._insertActive = '';
     this._zoomKick = 0;
     this._tilt = 0;
+    this._shotFov = 0;
+    this._digMark = -1;
+    this._poolPhase = 0;
+    this.sandCrocHit = false;
+    this.sandSplash = false;
+    this.poolSplash = false;
+    this.stepVoiceEnd = 0;
     this._nextLabelKey = '';
     // Пошаговый показ: первый шаг запускается сам, остальные только по кнопке
     this._buildSteps();
@@ -490,7 +510,9 @@ export class Trailer {
   _setNextUi() {
     const total = this.steps.length || 1;
     const cur = Math.max(0, this.step);
-    this.nextWrap?.classList.toggle('hidden', !this.active || this.ended);
+    // Кнопка «Дальше» появляется только когда реплика доиграла: во время показа её нет
+    const show = !!this.active && !this.ended && this.waiting;
+    this.nextWrap?.classList.toggle('hidden', !show);
     if (this.progressBar) this.progressBar.style.width = `${Math.round(((cur + 1) / total) * 100)}%`;
     const last = cur >= total - 1;
     const key = last ? 'end' : 'next';
@@ -500,7 +522,7 @@ export class Trailer {
         ? TEXTS.trailer.nextEnd || 'Финал'
         : TEXTS.trailer.next || 'Дальше';
     }
-    this.root?.classList.toggle('is-ready', !!this.waiting && !this.ended);
+    this.root?.classList.toggle('is-ready', show);
   }
 
   /** Запуск одного шага-реплики: сцена прыгает на cue.from и играет окно from..to. */
@@ -518,23 +540,31 @@ export class Trailer {
     this.t = this.stepFrom;
     this._stepFx = 0;
     this._cueKey = `${cue.from}|${cue.line}`;
+    const vKey = `trailer-${step.idx}`;
+    this.stepVoiceEnd = ((VOICE[vKey] && VOICE[vKey].dur) || 0) / 1.03;
     if (this._scene !== step.scene) {
       this._enterScene(step.scene);
       this._scene = step.scene;
     }
+    // Реплика про зубы: пасть крокодила раскрывается шире, крупный план идёт на неё
+    if (step.scene === 'walk' && this.crocA) {
+      this.crocA.baskOpen = true;
+      this.crocA.baskTimer = 999;
+      this.crocA.mouthTarget = i === 1 ? 0.8 : 0.56;
+    }
     // Новая реплика звучит только после нажатия: прошлая озвучка обрывается
     this._shutUp();
     this._setLower(cue.tag || '', cue.line || '');
-    this._speak(cue.line || '', `trailer-${step.idx}`);
-    // Каждая реплика это отдельная монтажная склейка: наезд, наклон кадра, кик и вспышка
+    this._speak(cue.line || '', vKey);
+    // Каждая реплика это отдельная монтажная склейка: лёгкий наезд, наклон кадра, кик и вспышка
     this._zoomKick = 1;
-    this._tilt = (i % 2 === 0 ? 1 : -1) * 0.055;
+    this._tilt = (i % 2 === 0 ? 1 : -1) * 0.032;
     if (i > 0) {
-      this._kick(0.46);
-      this.flash = Math.max(this.flash || 0, 0.32);
+      this._kick(0.4);
+      this.flash = Math.max(this.flash || 0, 0.3);
       g.sound.uiClick({ big: true, vol: 0.24 });
     } else {
-      this._kick(0.16);
+      this._kick(0.14);
     }
     this._setNextUi();
   }
@@ -542,6 +572,8 @@ export class Trailer {
   /** Следующая реплика по кнопке (или клику). На последней открывает финальную карточку. */
   next() {
     if (!this.active || this.ended) return;
+    // Пока реплика звучит и сцена идёт, листать нельзя: ждём конца фразы
+    if (!this.waiting) return;
     if (!this.steps || !this.steps.length) {
       this._finish();
       return;
@@ -555,11 +587,13 @@ export class Trailer {
 
   _finish() {
     if (this.ended) return;
+    this.waiting = false;
     this.t = T.end;
     this._endT = 0;
     this._stepFx = 0;
     this._setCard(null);
     this._setLower('', '');
+    this._setNextUi();
     this._showEnd();
     this._setFade(1);
   }
@@ -571,7 +605,7 @@ export class Trailer {
       this._zoomKick = Math.max(0, this._zoomKick - dt * 2.6);
       if (this._zoomKick < 0.002) this._zoomKick = 0;
     }
-    const fov = 50 + 12 * this.wide + (this.flash || 0) * 9 - this._zoomKick * 7;
+    const fov = 50 + 12 * this.wide + (this._shotFov || 0) + (this.flash || 0) * 7 - this._zoomKick * 5;
     if (Math.abs(cam.fov - fov) > 0.01) {
       cam.fov = fov;
       cam.updateProjectionMatrix();
@@ -579,82 +613,183 @@ export class Trailer {
   }
 
   /**
-   * Кинематографические врезки крупным планом: зубы, песок в пасти, хлопок по морде, всплеск.
-   * Вызывается после сценовой камеры и перекрывает её на своём окне.
+   * Режиссура по шагам: у каждой реплики свой кадр, ракурс, наезд и наклон.
+   * Вызывается после сценовой камеры и полностью её заменяет.
    */
-  _applyInserts(t, dt) {
-    let key = '';
-    let at = -1;
-    if (this.stepScene === 'walk' && t >= 4.2 && t < 5.9 && this.crocA) {
-      key = 'teeth';
-      at = smooth(t, 4.2, 4.45);
-    } else if (this.stepScene === 'sand' && this.sandHitT >= 0 && t >= this.sandHitT && t < this.sandHitT + 0.8 && this.crocA) {
-      key = 'sand';
-      at = smooth(t, this.sandHitT, this.sandHitT + 0.18);
-    } else if (this.stepScene === 'dodge' && t >= T.dodge + DUB.swingAt + HIT_T && t < T.dodge + DUB.swingAt + HIT_T + 0.85 && this.crocB) {
-      key = 'bonk';
-      at = smooth(t, T.dodge + DUB.swingAt + HIT_T, T.dodge + DUB.swingAt + HIT_T + 0.16);
-    } else if (this.stepScene === 'pool' && this.poolSplashT >= 0 && t >= this.poolSplashT && t < this.poolSplashT + 0.9 && this.crocC) {
-      key = 'splash';
-      at = smooth(t, this.poolSplashT, this.poolSplashT + 0.16);
-    }
-    if (!key) {
-      this._insertActive = '';
-      return;
-    }
+  _applyShot(t, dt) {
     const cam = this.game.camera;
-    if (this._insertActive !== key) {
-      // Врезка входит отдельным ударом: щелчок, кик и короткая вспышка
-      this._insertActive = key;
-      this._kick(0.5);
-      this.flash = Math.max(this.flash || 0, 0.2);
-      this.game.sound.uiClick({ big: true, vol: 0.16 });
-    }
+    const st = this.avatarState;
     const w = this.wide;
-    if (key === 'teeth') {
-      // Раскрытая пасть крокодила A: тесный план со стороны героя
-      const m = this.crocA.getMouthWorld(_v);
-      const k = clamp((t - 4.2) / 1.7, 0, 1);
-      _camFrom.set(m.x + 1.35 + 0.5 * w, m.y + 0.55, m.z + 1.9 + 0.5 * w);
-      _camTo.set(m.x + 0.85 + 0.3 * w, m.y + 0.32, m.z + 1.45 + 0.4 * w);
-      cam.position.lerpVectors(_camFrom, _camTo, ease(k));
-      _look.set(m.x, m.y, m.z);
-    } else if (key === 'sand') {
-      // Песок в пасти: крупный план морды, осыпанной песком
-      const c = this.crocA;
-      const m = c.getMouthWorld(_v);
-      const k = clamp((t - this.sandHitT) / 0.8, 0, 1);
-      _camFrom.set(m.x + 1.15 + 0.4 * w, m.y + 0.5, m.z + 1.55 + 0.4 * w);
-      _camTo.set(m.x + 2.3 + 0.7 * w, m.y + 0.95, m.z + 2.6 + 0.8 * w);
-      cam.position.lerpVectors(_camFrom, _camTo, easeOut(k));
-      _look.set(m.x, m.y - 0.05, m.z);
-    } else if (key === 'bonk') {
-      // Хлопок лопатой: врезка на оглушённую морду крокодила B
-      const c = this.crocB;
-      const core = c.getCoreWorld(_v);
+    const step = this.step;
+    const c = this.crocA;
+    let fov = 0;
+    let roll = 0;
+    // Оси героя: forward (лицом к крокодилу) и right
+    const fx = -Math.sin(st.yaw);
+    const fz = -Math.cos(st.yaw);
+    const rx = Math.cos(st.yaw);
+    const rz = -Math.sin(st.yaw);
+
+    if (step === 0) {
+      // Зацеп: низкий кадр из-за плеча героя, впереди в лучах света распахнута пасть
+      const k = seg(t, 0.08, 1.5);
+      const back = lerp(2.8, 2.2, k);
+      const side = lerp(0.95, 1.3, k);
+      cam.position.set(st.x - fx * back + rx * side, lerp(0.62, 0.85, k), st.z - fz * back + rz * side);
+      const mouth = c ? c.getMouthWorld(_v2) : _v2.set(st.x + fx * 6, 1.0, st.z + fz * 6);
+      _look.lerpVectors(_v.set(st.x + fx * 1.2, 1.02, st.z + fz * 1.2), mouth, lerp(0.25, 0.4, k));
+      fov = 2;
+      roll = Math.sin(t * 0.9) * 0.012;
+    } else if (step === 1) {
+      // Реплика 1: герой топает к крокодилу, камера низко крадётся за плечом, вдали пасть
+      const k = seg(t, 1.6, 3.7);
+      const back = lerp(2.5, 2.15, k);
+      const side = lerp(1.05, 1.35, k);
+      const stepSway = Math.sin(t * 5.4);
+      cam.position.set(st.x - fx * back + rx * side, 0.78 + stepSway * 0.025, st.z - fz * back + rz * side);
+      // Взгляд уходит с героя на распахнутую пасть крокодила впереди
+      if (c) {
+        const mouth = c.getMouthWorld(_v2);
+        _look.lerpVectors(_v.set(st.x + fx * 2.2, 1.02, st.z + fz * 2.2), mouth, lerp(0.3, 0.62, k));
+        fov = lerp(-9, -13, k) + 8 * w;
+      } else {
+        _look.set(st.x + fx * 2.2, 1.02, st.z + fz * 2.2);
+        fov = -9 + 8 * w;
+      }
+      roll = Math.sin(t * 2.7) * 0.016;
+    } else if (step === 2) {
+      // Реплика 2 «Он открыл пасть? Засыпь её чем-нибудь»: герой лихорадочно копает,
+      // камера сбоку-сзади на уровне песка, за ним виднеется раскрытая пасть
+      const k = seg(t, 6.1, 8.4);
+      cam.position.set(
+        st.x - fx * lerp(1.7, 1.15, k) + rx * lerp(2.2, 2.75, k),
+        lerp(0.5, 0.82, k),
+        st.z - fz * lerp(1.7, 1.15, k) + rz * lerp(2.2, 2.75, k),
+      );
+      _look.set(st.x + fx * 1.6, lerp(0.86, 0.96, k), st.z + fz * 1.6);
+      fov = -4 + 7 * w;
+      roll = Math.sin(t * 1.3) * 0.02;
+    } else if (step === 3 && c) {
+      // Реплика 3 «Пока трясёт башкой, готовь лопату»: бросок из-за плеча, затем камера
+      // перелетает на обсыпанную песком морду и отъезжает на убегающего крокодила
+      const local = t - T.sand;
+      const hitAt = 2.75 + SAND_TRAVEL;
+      const mouth = c.getMouthWorld(_v);
+      // Направление от героя к крокодилу и боковая ось кадра (та же, что у кадра из-за плеча)
+      const dl = Math.hypot(c.x - st.x, c.z - st.z) || 1;
+      const ux = (c.x - st.x) / dl;
+      const uz = (c.z - st.z) / dl;
+      const sx = Math.cos(st.yaw);
+      const sz = -Math.sin(st.yaw);
+      const over = _v2.set(st.x - ux * 2.9 + sx * 1.15, 1.52 + 0.08 * w, st.z - uz * 2.9 + sz * 1.15);
+      const snout = _camTo.set(mouth.x - ux * 2.45 + sx * 0.95, mouth.y + 0.5 + 0.08 * w, mouth.z - uz * 2.45 + sz * 0.95);
+      const wideCam = _camFrom.set(st.x - ux * 2.3 + sx * 1.5, 1.85 + 0.15 * w, st.z - uz * 2.3 + sz * 1.5);
+      const k1 = seg(local, 2.45, hitAt + 0.02);
+      const k2 = seg(local, hitAt + 0.02, hitAt + 0.32);
+      const k3 = seg(local, hitAt + 0.55, hitAt + 1.35);
+      cam.position.lerpVectors(over, snout, k1 * 0.85);
+      cam.position.lerp(snout, k2);
+      cam.position.lerp(wideCam, k3);
+      // Взгляд: из-за плеча на пасть, затем на морду, затем общий план с героем и беглецом
+      const overLook = _lookTo.set(st.x + ux * 2.6, 1.0, st.z + uz * 2.6);
+      _look.lerpVectors(overLook, mouth, k1);
+      const fleeLook = _v.set(st.x + ux * 3.6, lerp(0.85, 0.6, k3), st.z + uz * 3.6);
+      _look.lerp(fleeLook, k3);
+      fov = lerp(-3, -9, k2) + lerp(0, 5, k3) + 7 * w;
+      roll = Math.sin(k2 * Math.PI) * 0.05 + Math.sin(t * 1.1) * 0.012;
+    } else if (step === 4 && this.crocB) {
+      // Реплика 4 «Рывок в сторону - промахнулся»: низкий боковой план, крокодил бросается,
+      // герой уходит в сторону, челюсти щёлкают впустую; всё в слоу-мо
+      const local = t - T.dodge;
+      const cB = this.crocB;
       const ax = DUB_CROC.x - DUB_HERO.x;
       const az = DUB_CROC.z - DUB_HERO.z;
       const al = Math.hypot(ax, az) || 1;
-      const fx = ax / al;
-      const fz = az / al;
-      const rx = -fz;
-      const rz = fx;
-      const k = clamp((t - (T.dodge + DUB.swingAt + HIT_T)) / 0.85, 0, 1);
-      const dist = lerp(2.1, 2.9, easeOut(k)) + 0.5 * w;
-      _camFrom.set(core.x + rx * dist - fx * 0.9, 1.28 + 0.15 * w, core.z + rz * dist - fz * 0.9);
-      cam.position.copy(_camFrom);
-      _look.set(core.x, core.y + 0.05, core.z);
-    } else if (key === 'splash') {
-      // Всплеск в бассейне: низкая точка у самой воды
-      const c = this.crocC;
-      const k = clamp((t - this.poolSplashT) / 0.9, 0, 1);
-      _camFrom.set(c.x + 2.0 + 0.8 * w, 0.62, c.z + 2.6 + 0.8 * w);
-      _camTo.set(c.x + 1.3 + 0.5 * w, 1.05 + 0.2 * w, c.z + 2.0 + 0.6 * w);
-      cam.position.lerpVectors(_camFrom, _camTo, easeOut(k));
-      _look.set(c.x, 0.3, c.z);
+      const px = -az / al;
+      const pz = ax / al;
+      const midX = (st.x + cB.x) * 0.5;
+      const midZ = (st.z + cB.z) * 0.5;
+      const k = seg(local, 0.25, 2.3);
+      const dist = lerp(4.9, 3.9, k) * (1 + 0.3 * w);
+      const sideShift = lerp(0, 0.55, k) * (local < this.dubDodgeAt ? -1 : 1);
+      cam.position.set(
+        midX + px * dist + (ax / al) * sideShift,
+        lerp(0.62, 0.95, k) + 0.1 * w,
+        midZ + pz * dist + (az / al) * sideShift,
+      );
+      _look.set(midX - (ax / al) * 0.25, lerp(0.6, 0.75, k), midZ - (az / al) * 0.25);
+      fov = -5 + 8 * w;
+      roll = -0.04 * Math.sin(k * Math.PI);
+    } else if (step === 5 && this.crocB) {
+      // Реплика 5 «И хлопок по морде: лопата решает»: сначала крупно замах над плечом, удар в морду,
+      // затем кадр отъезжает и показывает оглушённого крокодила и героя
+      const local = t - T.dodge;
+      const cB = this.crocB;
+      const hitAt = DUB.swingAt + HIT_T;
+      const core = cB.getCoreWorld(_v);
+      const ax = DUB_CROC.x - DUB_HERO.x;
+      const az = DUB_CROC.z - DUB_HERO.z;
+      const al = Math.hypot(ax, az) || 1;
+      const nx = ax / al;
+      const nz = az / al;
+      const px = -nz;
+      const pz = nx;
+      const midX = (st.x + cB.x) * 0.5;
+      const midZ = (st.z + cB.z) * 0.5;
+      // Замах: камера за плечом героя, впереди морда крокодила; удар и развязка: боковой план
+      // со стороны, куда герой уходил от броска, в кадре оба
+      const shoulder = _v2.set(st.x - nx * 3.1 + px * 1.0, 1.82 + 0.08 * w, st.z - nz * 3.1 + pz * 1.0);
+      const impactCam = _camFrom.set(midX + px * 4.9 * (1 + 0.22 * w) - nx * 0.8, 1.45 + 0.1 * w, midZ + pz * 4.9 * (1 + 0.22 * w) - nz * 0.8);
+      const wideCam = _camTo.set(midX + px * 5.8 * (1 + 0.25 * w) - nx * 0.5, 2.1 + 0.14 * w, midZ + pz * 5.8 * (1 + 0.25 * w) - nz * 0.5);
+      const k1 = seg(local, 2.35, DUB.swingAt + 0.06);
+      const k2 = seg(local, DUB.swingAt + 0.06, hitAt + 0.04);
+      const k3 = seg(local, hitAt + 0.45, hitAt + 1.3);
+      cam.position.lerpVectors(shoulder, impactCam, k1);
+      cam.position.lerp(impactCam, k2);
+      cam.position.lerp(wideCam, k3);
+      const heroLook = _lookFrom.set(st.x + nx * 1.3, 1.18, st.z + nz * 1.3);
+      const pairLook = _lookTo.set(midX, 1.0, midZ);
+      _look.lerpVectors(heroLook, pairLook, k1);
+      _look.lerp(pairLook, k2);
+      _look.lerp(_v.set(midX, 0.9, midZ), k3);
+      fov = lerp(-7, 2, k3) + 8 * w;
+      roll = Math.sin(k2 * Math.PI) * 0.06;
+    } else if (step === 6) {
+      // Реплика 6 «Гони его в бассейн»: камера низко за спиной героя, он наступает с лопатой,
+      // впереди крокодил удирает к воде
+      const k = seg(t, 17.1, 19.3);
+      const back = lerp(2.9, 2.45, k);
+      const side = lerp(0.75, 1.15, k);
+      const cC = this.crocC;
+      cam.position.set(st.x - fx * back + rx * side, lerp(1.15, 1.38, k), st.z - fz * back + rz * side);
+      _look.set(
+        st.x + fx * 2.6 + (cC ? (cC.x - st.x) * 0.14 : 0),
+        lerp(0.85, 0.75, k),
+        st.z + fz * 2.6 + (cC ? (cC.z - st.z) * 0.14 : 0),
+      );
+      fov = 2 + 7 * w;
+      roll = Math.sin(t * 4.2) * 0.014;
+    } else {
+      // Реплика 7 «Крокодил в воде, ролик в топе»: герой на переднем плане вскидывает лопату,
+      // позади него всплеск в бассейне, камера торжественно отъезжает
+      const k = seg(t, 19.35, 21.7);
+      const cC = this.crocC;
+      const side = _v2.set(st.x + rx * lerp(2.2, 2.9, k) - fx * lerp(0.5, 0.2, k), lerp(1.05, 1.42, k), st.z + rz * lerp(2.2, 2.9, k) - fz * lerp(0.5, 0.2, k));
+      cam.position.copy(side);
+      const poolX = cC ? cC.x : ARENA.pool.x;
+      const poolZ = cC ? cC.z : ARENA.pool.z;
+      _look.lerpVectors(
+        _v.set(st.x - fx * 0.2, 1.25, st.z - fz * 0.2),
+        _lookTo.set(poolX * 0.28 + st.x * 0.72, 0.9, poolZ * 0.28 + st.z * 0.72),
+        lerp(0.3, 0.5, k),
+      );
+      fov = 1 + 8 * w;
+      roll = Math.sin(t * 0.8) * 0.012;
     }
+
     cam.lookAt(_look);
-    if (at > 0) cam.rotation.z += 0.045 * (key === 'bonk' ? -1 : 1);
+    cam.rotation.z += roll;
+    this._shotFov = fov;
   }
 
   update(dt, time) {
@@ -700,16 +835,25 @@ export class Trailer {
     }
     const scene = step.scene;
 
-    // Внутри шага сцена идёт от from до to, затем замирает в живой паузе и ждёт кнопку.
-    // Следующая реплика и следующая склейка не начнутся, пока зритель не нажмёт «Дальше»
+    // Внутри шага сцена идёт от from до to и замирает на последнем кадре, пока диктор
+    // договаривает реплику. Кнопка «Дальше» появляется только после конца фразы:
+    // до этого нажатия и пробел игнорируются, а кадр держит концовку сцены.
     this._stepFx += dt;
     if (!this.waiting) {
       this.stepT += dt;
-      this.t = Math.min(this.stepTo, this.stepFrom + this.stepT);
-      if (this.t >= this.stepTo - 0.001) {
-        this.t = Math.max(this.stepFrom, this.stepTo - 0.001);
+      const hold = Math.min(this.stepTo, Math.max(this.stepFrom, this.stepTo - 0.001));
+      const sceneDone = this.stepFrom + this.stepT >= this.stepTo - 0.001;
+      // Голос считается отзвучавшим по длительности файла; если плеер не отметил конец
+      // (завис, нет звука), через 1.3 с после расчётного конца всё равно отпускаем дальше
+      const voiceDone =
+        g.sound.muted ||
+        (this.stepT >= this.stepVoiceEnd + 0.12 && (!this._vBusy || this.stepT >= this.stepVoiceEnd + 1.3));
+      this.t = Math.min(hold, this.stepFrom + this.stepT);
+      if (sceneDone && voiceDone) {
+        this.t = hold;
         this.waiting = true;
-        this.root?.classList.add('is-ready');
+        this._setNextUi();
+        g.sound.uiClick({ vol: 0.16 });
       }
     }
     const t = this.t;
@@ -739,8 +883,8 @@ export class Trailer {
     else if (scene === 'dodge') this._updateDodge(dt, t);
     else if (scene === 'pool') this._updatePool(dt, t);
 
-    // Врезки крупным планом поверх сценовой камеры
-    this._applyInserts(t, dt);
+    // Режиссёрский кадр текущей реплики поверх сценовой камеры
+    this._applyShot(t, dt);
 
     // Зум-панч и наклон склейки: камера чуть наезжает вперёд в момент смены реплики
     const zk = this._zoomKick || 0;
@@ -773,14 +917,21 @@ export class Trailer {
       this.flash = Math.max(this.flash || 0, 0.42);
       this._kick(0.38);
     }
+    // Каждая сцена начинается с чистого состояния героя: никаких хвостов от прошлой
+    st.speedFactor = 0;
+    st.crouch = 0;
+    st.digT = -1;
+    st.sandLoaded = false;
+    st.swingT = -1;
+    st.throwT = -1;
+    st.dodgeT = 0;
+    st.ready = 0;
+    st.cheer = 0;
+    this._digMark = -1;
     if (scene === 'sand') {
       st.x = WALK_TO.x;
       st.z = WALK_TO.z;
       st.yaw = yawTo(WALK_TO.x, WALK_TO.z, SAND_CROC.x, SAND_CROC.z);
-      st.speedFactor = 0;
-      st.digT = -1;
-      st.sandLoaded = false;
-      st.swingT = -1;
       // Крокодил A уже нежится на солнце
       if (this.crocA) {
         this.crocA.yaw = crocYaw(this.crocA.x, this.crocA.z, st.x, st.z) + 0.16;
@@ -805,11 +956,6 @@ export class Trailer {
       st.x = DUB_HERO.x;
       st.z = DUB_HERO.z;
       st.yaw = yawTo(DUB_HERO.x, DUB_HERO.z, DUB_CROC.x, DUB_CROC.z);
-      st.speedFactor = 0;
-      st.swingT = -1;
-      st.sandLoaded = false;
-      st.digT = -1;
-      st.dodgeT = 0;
       st.dodgeSide = 1;
       const c = this.crocB;
       if (c) {
@@ -829,17 +975,18 @@ export class Trailer {
         c.yaw = crocYaw(DUB_CROC.x, DUB_CROC.z, DUB_HERO.x, DUB_HERO.z);
         c.setState('chase');
         c.attackCooldown = 0;
+        // Рывок и уворот привязаны к параметрам крокодила: замах с 0.3 с, рывок в слоу-мо,
+        // шаг в сторону приходится на середину рывка и попадает точно под реплику про уворот
+        this.dubLungeAt = DUB.windupAt + (c.windupTime || 0.56);
+        this.dubLungeDur = (c.lungeDur || 0.28) / DUB.slow;
+        this.dubDodgeAt = this.dubLungeAt + this.dubLungeDur * 0.44;
       }
     }
     if (scene === 'pool') {
       st.x = POOL_HERO.x;
       st.z = POOL_HERO.z;
-      st.yaw = yawTo(POOL_HERO.x, POOL_HERO.z, ARENA.pool.x, ARENA.pool.z) + 0.1;
-      st.speedFactor = 0;
-      st.swingT = -1;
-      st.sandLoaded = false;
-      st.digT = -1;
-      st.dodgeT = 0;
+      st.yaw = yawTo(POOL_HERO.x, POOL_HERO.z, ARENA.pool.x, ARENA.pool.z);
+      this._poolPhase = 0;
       // Оглушённый крокодил B в финальном кадре остаётся за кадром
       if (this.crocB) {
         this.crocB.root.visible = false;
@@ -944,6 +1091,8 @@ export class Trailer {
     st.dodgeT = 0;
 
     this._updateCrocs(dt, null, false);
+    // Реплика про зубы: пасть крокодила A раскрыта шире обычного зевка
+    if (this.crocA && this.step === 1) this.crocA.mouthTarget = 0.8;
     this._updateAvatar(dt, this.time);
 
     // Герой в центре, камера спереди-справа от него (rx, fz) и медленно опускается
@@ -962,7 +1111,6 @@ export class Trailer {
   _updateSand(dt, t) {
     const g = this.game;
     const st = this.avatarState;
-    const cam = g.camera;
     const c = this.crocA;
     const local = t - T.sand; // 0..5.6
     const digStart = 0.9;
@@ -972,9 +1120,22 @@ export class Trailer {
 
     st.x = WALK_TO.x;
     st.z = WALK_TO.z;
-    st.yaw = yawTo(WALK_TO.x, WALK_TO.z, SAND_CROC.x, SAND_CROC.z);
     st.speedFactor = 0;
     st.bobPhase = 0;
+    // До попадания герой смотрит в пасть, после - провожает убегающего крокодила
+    const faceYaw = yawTo(WALK_TO.x, WALK_TO.z, SAND_CROC.x, SAND_CROC.z);
+    if (this.sandCrocHit) {
+      const look = yawTo(st.x, st.z, c.x, c.z);
+      st.yaw += (look - st.yaw) * (1 - Math.exp(-dt * 3.2));
+    } else {
+      st.yaw = faceYaw;
+    }
+    // Присел копать, после броска распрямляется и берёт лопату наготове
+    const digCrouch = 0.45 * smooth(local, 0.15, 0.9) * (1 - smooth(local, digEnd, digEnd + 0.25));
+    const readyK = smooth(local, hitAt + 0.1, hitAt + 0.65);
+    st.crouch = digCrouch + 0.16 * readyK;
+    st.ready = readyK;
+    st.cheer = 0;
 
     // Крокодил A нежится с раскрытой пастью, пока не получит песок
     if (!this.sandCrocHit) {
@@ -984,7 +1145,7 @@ export class Trailer {
       c.yaw = crocYaw(c.x, c.z, st.x, st.z) + 0.16;
     }
 
-    // Герой копает, набирает песок и швыряет
+    // Герой копает, набирает песок и швыряет: замах и бросок отдельной анимацией throwT
     if (local >= digStart && local < digEnd) {
       st.digT = local - digStart;
       st.sandLoaded = false;
@@ -995,20 +1156,26 @@ export class Trailer {
     } else {
       st.digT = -1;
     }
-    if (local >= digEnd && local < throwAt) {
-      st.sandLoaded = true;
-    }
-    if (local >= throwAt) {
-      st.sandLoaded = false;
-    }
-    // Замах для броска: на середине дуги лопата оказывается впереди, и с неё срывается песок
-    const swingStart = throwAt - 0.2;
-    const sw = local - swingStart;
-    st.swingT = sw >= 0 && sw < SHOVEL.duration ? sw : -1;
+    st.sandLoaded = local >= digEnd && local < throwAt;
+    const th = local - (throwAt - 0.13);
+    st.throwT = th >= 0 && th < 0.5 ? th : -1;
 
     this._updateCrocs(dt, null, false);
     this._updateAvatar(dt, this.time);
     g.avatar.group.updateMatrixWorld(true);
+
+    // Фонтаны песка из-под лопаты на каждом гребке: копает всерьёз, а не просто машет
+    if (st.digT >= 0) {
+      const mark = Math.floor((st.digT * 9.5) / Math.PI);
+      if (mark !== this._digMark) {
+        this._digMark = mark;
+        if (mark % 2 === 0) {
+          const tip = this._shovelTip();
+          g.fx.sandBurst(new THREE.Vector3(tip.x, 0.06, tip.z), { count: 7, power: 1.7 });
+          g.sound.play('swing', { vol: 0.22, rate: 0.88, minGap: 0 });
+        }
+      }
+    }
 
     // Момент броска: струя песка от штыка в пасть
     if (local >= throwAt && !this._cued.has('throw')) {
@@ -1038,36 +1205,6 @@ export class Trailer {
       g.sound.play('splash', { vol: 0.75, rate: 1.05, minGap: 0 });
       this._kick(0.35);
     }
-
-    // Камера: из-за плеча героя на пасть крокодила, затем медленно наезжает
-    const pushIn = ease(local / 5.6);
-    const toCrocX = SAND_CROC.x - WALK_TO.x;
-    const toCrocZ = SAND_CROC.z - WALK_TO.z;
-    const d = Math.hypot(toCrocX, toCrocZ);
-    const fx = toCrocX / d;
-    const fz = toCrocZ / d;
-    const rx = -fz;
-    const rz = fx;
-    const w = this.wide;
-    const back = lerp(2.7, 2.2, pushIn) * (1 + 0.22 * w);
-    const side = lerp(1.7, 1.35, pushIn) * (1 + 0.18 * w);
-    _camFrom.set(st.x - fx * back + rx * side, lerp(1.72, 1.5, pushIn) + 0.1 * w, st.z - fz * back + rz * side);
-    _look.lerpVectors(
-      _v.set(st.x + fx * 2.2, 0.9, st.z + fz * 2.2),
-      _v2.set(SAND_CROC.x, 0.62, SAND_CROC.z),
-      Math.min(1, 0.55 + 0.35 * pushIn + 0.12 * w),
-    );
-    // После попадания камера отъезжает вправо-вверх и провожает крокодила до бассейна
-    const fleeK = smooth(local, hitAt + 0.1, hitAt + 0.95);
-    if (fleeK > 0) {
-      _camTo.set(st.x + 4.5 + 1.2 * w, 2.95 + 0.4 * w, st.z + 3.0 + 2.0 * w);
-      _lookTo.set(c.x * 0.72 + ARENA.pool.x * 0.28, c.state === 'swim' ? 0.3 : 0.42, c.z * 0.72 + ARENA.pool.z * 0.28);
-      _camFrom.lerp(_camTo, fleeK);
-      _look.lerp(_lookTo, fleeK);
-    }
-    cam.position.copy(_camFrom);
-    cam.lookAt(_look);
-    cam.rotation.z = Math.sin(t * 0.7) * 0.007;
   }
 
   _shovelTip() {
@@ -1084,20 +1221,24 @@ export class Trailer {
   _updateDodge(dt, t) {
     const g = this.game;
     const st = this.avatarState;
-    const cam = g.camera;
     const c = this.crocB;
     if (!c) return;
     const local = t - T.dodge;
 
-    // Герой стоит лицом к крокодилу, в момент броска делает шаг вправо и бьёт
+    // Герой стоит лицом к крокодилу; в момент рывка уходит в сторону, потом бьёт
     const heroYaw = yawTo(DUB_HERO.x, DUB_HERO.z, DUB_CROC.x, DUB_CROC.z);
     st.yaw = heroYaw;
     st.speedFactor = 0;
     st.bobPhase = 0;
     st.sandLoaded = false;
     st.digT = -1;
+    st.throwT = -1;
+    st.cheer = 0;
+    // «Готовь лопату»: пока крокодил трясёт башкой на замахе, герой вскидывает лопату,
+    // на самом ударе стойка сбрасывается в обычный замах
+    st.ready = smooth(local, 0.1, 0.55) * (1 - smooth(local, DUB.swingAt - 0.05, DUB.swingAt + 0.3));
 
-    // Замах крокодила начинается на 0.5 с; с этого момента всё идёт в слоу-мо
+    // Замах крокодила начинается на 0.3 с
     if (local >= DUB.windupAt && !this.dubSlowStarted) {
       this.dubSlowStarted = true;
       c.attackCooldown = 0;
@@ -1106,10 +1247,11 @@ export class Trailer {
       g.sound.play('hiss', { vol: 0.7, rate: 0.7, minGap: 0 });
     }
 
-    const slow = this.dubSlowStarted ? DUB.slow : 1;
+    // Слоу-мо только пока длится сам рывок: замах и промах идут в обычном темпе
+    const slow = c.state === 'lunge' ? DUB.slow : 1;
     const cdt = dt * slow;
 
-    // Крокодил живёт по своим правилам (бросок → промах → тяжёлое дыхание),
+    // Крокодил живёт по своим правилам (бросок -> промах -> тяжёлое дыхание),
     // но после хлопка лопатой переходит в оглушение и почти замирает.
     // Игрок для его расчётов выключен: кусать в трейлере некого, цель всегда исходная точка героя.
     c.update(cdt * (this.dubBonked ? 0.12 : 1), { playerPos: DUB_HERO, playerActive: false });
@@ -1121,9 +1263,10 @@ export class Trailer {
       g.sound.play('swing', { vol: 0.4, rate: 0.5, minGap: 0 });
     }
 
-    // Шаг в сторону: с 3.5 с герой уходит с линии броска
-    const dodgeK = smooth(local, DUB.dodgeAt, DUB.dodgeAt + 0.35);
-    if (local >= DUB.dodgeAt && !this.dubDodged) {
+    // Шаг в сторону: герой уходит с линии рывка, челюсти щёлкают впустую
+    const dodgeAt = this.dubDodgeAt;
+    const dodgeK = smooth(local, dodgeAt, dodgeAt + 0.35);
+    if (local >= dodgeAt && !this.dubDodged) {
       this.dubDodged = true;
       g.sound.play('dodge', { vol: 0.5, rate: 0.62, minGap: 0 });
     }
@@ -1131,10 +1274,15 @@ export class Trailer {
     const rz = -Math.sin(heroYaw);
     st.x = DUB_HERO.x + rx * DUB_STEP * dodgeK;
     st.z = DUB_HERO.z + rz * DUB_STEP * dodgeK;
-    st.dodgeT = local >= DUB.dodgeAt && local < DUB.dodgeAt + 0.36 ? 0.22 * (1 - (local - DUB.dodgeAt) / 0.36) : 0;
+    st.dodgeT = local >= dodgeAt && local < dodgeAt + 0.36 ? 0.22 * (1 - (local - dodgeAt) / 0.36) : 0;
     st.dodgeSide = 1;
+    // После уворота герой разворачивается к промахнувшемуся крокодилу
+    if (this.dubDodged) {
+      const look = yawTo(st.x, st.z, c.x, c.z);
+      st.yaw += (look - st.yaw) * (1 - Math.exp(-dt * 4));
+    }
 
-    // Хлопок лопатой: замах на 4.02 с, контакт на 4.26 с
+    // Хлопок лопатой: замах на 3.2 с, контакт на 3.44 с
     if (local >= DUB.swingAt && !this.dubSwung) {
       this.dubSwung = true;
       g.sound.play('swing', { vol: 0.6, rate: 0.6, minGap: 0 });
@@ -1149,44 +1297,16 @@ export class Trailer {
       const dz = c.z - st.z;
       const dl = Math.hypot(dx, dz) || 1;
       c.takeShovelHit(dx / dl, dz / dl, { crit: true });
-      g.fx.bonkBurst(core, cam.position);
+      g.fx.bonkBurst(core, g.camera.position);
       g.fx.ring(core, 0xffe066, 2.3, 0.34);
       g.fx.ring(core, 0xfff3b0, 1.4, 0.26);
       g.sound.play('bonk', { vol: 1, rate: 0.76, minGap: 0 });
       this._kick(0.9);
-      this.flash = 0.55;
+      this.flash = 0.36;
     }
 
     this._updateAvatar(dt, this.time);
     g.avatar.group.updateMatrixWorld(true);
-
-    // Камера: боковой план со средней дистанцией, на слоу-мо плавно подъезжает ближе
-    const midX = (DUB_HERO.x + rx * DUB_STEP * dodgeK + c.x) * 0.5;
-    const midZ = (DUB_HERO.z + rz * DUB_STEP * dodgeK + c.z) * 0.5;
-    const ax = DUB_CROC.x - DUB_HERO.x;
-    const az = DUB_CROC.z - DUB_HERO.z;
-    const al = Math.hypot(ax, az) || 1;
-    const px = -az / al;
-    const pz = ax / al;
-    const sideK = local < DUB.windupAt ? 0 : smooth(local, DUB.windupAt, DUB.swingAt + 0.3);
-    // Боковая точка, с которой крокодил и герой видны в профиль
-    const dist = lerp(5.4, 4.35, sideK) * (1 + 0.3 * this.wide);
-    const height = lerp(1.65, 1.42, sideK) + 0.12 * this.wide;
-    const shift = lerp(0.0, 0.55, sideK);
-    cam.position.set(midX + px * dist + (ax / al) * shift, height, midZ + pz * dist + (az / al) * shift);
-    _look.set(midX - (ax / al) * lerp(0.1, 0.35, sideK), lerp(0.85, 0.78, sideK), midZ - (az / al) * lerp(0.1, 0.35, sideK));
-    cam.lookAt(_look);
-    cam.rotation.z = Math.sin(this.time * 0.6) * 0.008;
-  }
-
-  _heroXAt(local) {
-    const heroYaw = yawTo(DUB_HERO.x, DUB_HERO.z, DUB_CROC.x, DUB_CROC.z);
-    return DUB_HERO.x + Math.cos(heroYaw) * DUB_STEP * smooth(local, DUB.dodgeAt, DUB.dodgeAt + 0.35);
-  }
-
-  _heroZAt(local) {
-    const heroYaw = yawTo(DUB_HERO.x, DUB_HERO.z, DUB_CROC.x, DUB_CROC.z);
-    return DUB_HERO.z - Math.sin(heroYaw) * DUB_STEP * smooth(local, DUB.dodgeAt, DUB.dodgeAt + 0.35);
   }
 
   // ---------- Кадр 4: крокодил уходит в бассейн ----------
@@ -1194,20 +1314,42 @@ export class Trailer {
   _updatePool(dt, t) {
     const g = this.game;
     const st = this.avatarState;
-    const cam = g.camera;
     const c = this.crocC;
-    const local = t - T.pool;
+    const local = t - T.pool; // 0..4.8
+    const dx = ARENA.pool.x - POOL_HERO.x;
+    const dz = ARENA.pool.z - POOL_HERO.z;
+    const dl = Math.hypot(dx, dz) || 1;
+    const fx = dx / dl;
+    const fz = dz / dl;
 
-    st.speedFactor = 0;
+    // Герой решительно наступает на крокодила с лопатой наготове, гонит его к воде
+    const adv = smooth(local, 0.05, 2.15) * 2.3;
+    st.x = POOL_HERO.x + fx * adv;
+    st.z = POOL_HERO.z + fz * adv;
+    st.crouch = 0;
+    st.sandLoaded = false;
     st.swingT = -1;
+    st.throwT = -1;
+    st.digT = -1;
     st.dodgeT = 0;
-    st.bobPhase = 0;
-    // Герой провожает крокодила взглядом
-    const lookYaw = yawTo(POOL_HERO.x, POOL_HERO.z, c ? c.x : ARENA.pool.x, c ? c.z : ARENA.pool.z);
-    st.yaw += (lookYaw - st.yaw) * (1 - Math.exp(-dt * 2.2));
+    st.speedFactor = 0.75 * smooth(local, 0.05, 0.3) * (1 - smooth(local, 1.95, 2.25));
+    this._poolPhase = (this._poolPhase + dt * 3.6 * st.speedFactor) % (Math.PI * 2);
+    st.bobPhase = this._poolPhase;
+    st.ready = 0.55 * smooth(local, 0.05, 0.4) * (1 - smooth(local, 2.1, 2.5));
+    // Крокодил уже в воде: герой вскидывает лопату и ликует, повернувшись к камере
+    const cheerK = smooth(local, 2.6, 3.25);
+    st.cheer = cheerK;
+
+    const poolYaw = yawTo(st.x, st.z, ARENA.pool.x, ARENA.pool.z);
+    const crocYawLook = yawTo(st.x, st.z, c ? c.x : ARENA.pool.x, c ? c.z : ARENA.pool.z);
+    const baseYaw = poolYaw + (crocYawLook - poolYaw) * 0.35 * (1 - cheerK);
+    // Поворот вправо (к камере) уменьшает yaw: герой идёт вперёд, а на победе разворачивается
+    const targetYaw = baseYaw - 0.85 * cheerK;
+    st.yaw += (targetYaw - st.yaw) * (1 - Math.exp(-dt * 5));
 
     this._updateCrocs(dt, null, false);
     this._updateAvatar(dt, this.time);
+    g.avatar.group.updateMatrixWorld(true);
 
     if (c && c.state === 'swim' && !this.poolSplash) {
       this.poolSplash = true;
@@ -1220,11 +1362,9 @@ export class Trailer {
       g.sound.play('grunt', { vol: 0.55, rate: 1.25, minGap: 0 });
       this._kick(0.5);
     }
-
-    const k = clamp(local / (T.end - T.pool), 0, 1);
-    this._posePool(k);
   }
 
+  // Камера финальной карточки: сцена под ней доживает победный кадр
   _posePool(k) {
     const cam = this.game.camera;
     const st = this.avatarState;
@@ -1236,9 +1376,6 @@ export class Trailer {
     _lookTo.set(-0.2, 0.35, -5.6);
     cam.position.lerpVectors(_camFrom, _camTo, e);
     _look.lerpVectors(_lookFrom, _lookTo, e);
-    // Герой остаётся на переднем плане справа
-    st.x = POOL_HERO.x;
-    st.z = POOL_HERO.z;
     cam.lookAt(_look);
     cam.rotation.z = Math.sin(this.time * 0.5) * 0.006;
   }

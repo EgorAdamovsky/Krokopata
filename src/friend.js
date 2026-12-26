@@ -1179,6 +1179,9 @@ export function createAvatar(scene) {
   let throwCur = 0;
   let idleCur = 0;
   let clutchCur = 0;
+  // Боевая стойка «лопата наготове» и победный подъём лопаты (только для трейлера)
+  let readyCur = 0;
+  let cheerCur = 0;
   // Поза левой руки «схватился за живот»: перебивает хват за черенок во время укуса
   const _bellyS = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.95, 0, 0.68, 'XYZ'));
   const _bellyE = new THREE.Quaternion().setFromEuler(new THREE.Euler(1.7, 0, 0, 'XYZ'));
@@ -1219,6 +1222,8 @@ export function createAvatar(scene) {
     // Бросок груза: замах с лопатой за правым плечом и хлёсткий выброс штыка вперёд-вверх.
     throwWind: avPose(0.36, 0.64, 0.12, 0.34, 0.62, 0.7, 0.42, 0.42, -0.8),
     throwFling: avPose(-0.06, 0.54, -0.56, 0.0, 0.42, -0.9, 0, 0.9, 0.42),
+    // Победа: лопата поднята высоко над головой, как кубок
+    cheer: avPose(0.2, 1.12, 0.02, 0.04, 1, 0.14, 0.25, 0.1, -0.96),
   };
   const AV_GRIP = new THREE.Vector3(0, -1.03, 0);
   const AV_GRIP_L = new THREE.Vector3(0, -0.62, 0);
@@ -1249,6 +1254,8 @@ export function createAvatar(scene) {
       throwCur = 0;
       idleCur = 0;
       clutchCur = 0;
+      readyCur = 0;
+      cheerCur = 0;
       // YXZ: сначала поворот по направлению героя, затем кувырок вокруг его поперечной оси
       root.rotation.order = 'YXZ';
       dmg1.visible = false;
@@ -1412,6 +1419,16 @@ export function createAvatar(scene) {
         }
       }
 
+      // Стойка наготове и победный жест плавно проявляются и гаснут
+      const readyT = climbing ? 0 : clamp(st.ready || 0, 0, 1);
+      readyCur += (readyT - readyCur) * (1 - Math.exp(-stepDt * 12));
+      if (Math.abs(readyCur - readyT) < 0.002) readyCur = readyT;
+      const cheerT = climbing ? 0 : clamp(st.cheer || 0, 0, 1);
+      cheerCur += (cheerT - cheerCur) * (1 - Math.exp(-stepDt * 9));
+      if (Math.abs(cheerCur - cheerT) < 0.002) cheerCur = cheerT;
+      const rk = readyCur;
+      const vk = cheerCur;
+
       // Корпус: наклон на бегу и в приседе, перелаз по фазам, уворот, удар, бросок и отшатывание
       // Перелаз: хват с прогибом, рывок вверх, кувырок через жердь и пружинистый соскок
       const climbLean = -0.26 * grabK - 0.22 * pullK - 0.95 * rollK + 0.2 * dropK;
@@ -1425,10 +1442,15 @@ export function createAvatar(scene) {
         0.95 * painK -
         0.7 * tuckK +
         0.32 * hitK -
-        0.3 * landK +
+        0.3 * landK -
+        0.12 * rk +
+        0.11 * vk +
+        0.045 * Math.sin(time * 5.4) * vk +
         0.035 * Math.sin(time * 1.05) * idle;
       upper.rotation.y =
         swingTwist + throwTwist + 0.42 * rollTwist + climbSwing - dodgeDir * 0.34 * dodgeK +
+        0.34 * rk +
+        0.09 * Math.sin(time * 2.7) * vk +
         0.075 * Math.sin(time * 0.48) * idle;
       upper.rotation.z =
         Math.sin(phase) * 0.04 * moveK +
@@ -1438,14 +1460,17 @@ export function createAvatar(scene) {
         hitShake * 0.3;
       head.rotation.x =
         0.06 * crEff - 0.04 * moveK - 0.38 * grabK - 0.3 * pullK + 0.18 * rollK -
-        0.36 * hitK - 0.45 * painK - 0.3 * tuckK + 0.04 * Math.sin(time * 1.3) * idle;
+        0.36 * hitK - 0.45 * painK - 0.3 * tuckK + 0.07 * rk - 0.28 * vk +
+        0.05 * Math.sin(time * 3.1) * vk + 0.04 * Math.sin(time * 1.3) * idle;
       // В покое герой оглядывается: медленный обзор по сторонам плюс быстрый любопытный доворот
       head.rotation.y =
         Math.sin(time * 0.9) * 0.12 +
         Math.sin(time * 0.52) * 0.3 * idle +
         Math.sin(time * 1.37 + 0.6) * 0.16 * fidget +
         climbSwing * 0.6 +
-        dodgeDir * 0.38 * dodgeK;
+        dodgeDir * 0.38 * dodgeK -
+        0.2 * rk +
+        0.12 * Math.sin(time * 2.2) * vk;
       head.rotation.z =
         hitShake * 0.28 + Math.sin(time * 0.6 + 1.1) * 0.06 * idle + 0.07 * Math.sin(time * 1.55) * fidget;
 
@@ -1514,8 +1539,19 @@ export function createAvatar(scene) {
       }
       _avPos.lerpVectors(poseA.pos, poseB.pos, blend);
       _avQuat.slerpQuaternions(poseA.quat, poseB.quat, blend);
+      // «Готовь лопату»: заносит её над плечом в боевую стойку. «Победа»: вскидывает над головой.
+      if (rk > 0.002) {
+        _avPos.lerp(AV.windup.pos, rk * 0.82);
+        _avQuat.slerp(AV.windup.quat, rk * 0.82);
+      }
+      if (vk > 0.002) {
+        _avPos.lerp(AV.cheer.pos, vk);
+        _avQuat.slerp(AV.cheer.quat, vk);
+      }
       // На перекате лопата уходит вперёд и вниз, на соскоке и в покое чуть покачивается
       _avPos.y += 0.09 * rollK + 0.04 * dropK - 0.05 * hitK + Math.sin(time * 2.1) * 0.018 * idle + 0.03 * Math.sin(time * 1.25) * fidget;
+      // Победная лопата подпрыгивает в такт ликованию
+      _avPos.y += Math.abs(Math.sin(time * 5.4)) * 0.075 * vk;
       _avPos.z -= 0.24 * rollK + 0.1 * hitK;
       _avPos.x -= 0.16 * rollK + 0.09 * hitK + 0.025 * Math.sin(time * 0.7) * idle;
       shovel.position.copy(_avPos);

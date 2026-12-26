@@ -4799,6 +4799,23 @@ a.title-kicker:hover {
   flex-direction: column;
   align-items: flex-end;
   gap: 9px;
+  pointer-events: none;
+}
+
+/* Кнопка выпрыгивает только когда реплика доиграла */
+.trailer__next-wrap:not(.hidden) {
+  animation: trailer-next-in 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.25) both;
+}
+
+@keyframes trailer-next-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .trailer__progress {
@@ -4847,15 +4864,6 @@ a.title-kicker:hover {
 .trailer__next:active {
   transform: skewX(-4deg) translateY(2px);
   box-shadow: 0 2px 0 #fe2c55;
-}
-
-.trailer__next-key {
-  padding: 2px 6px;
-  border-radius: 5px;
-  background: rgba(20, 13, 28, 0.14);
-  font-size: 0.78em;
-  font-weight: 800;
-  letter-spacing: 0.04em;
 }
 
 .trailer__next-arrow {
@@ -5158,10 +5166,6 @@ a.title-kicker:hover {
     gap: 6px;
   }
 
-  .trailer__next-key {
-    display: none;
-  }
-
   .trailer-lower__line {
     padding: 8px 12px;
     font-size: clamp(17px, 4.8vw, 22px);
@@ -5223,10 +5227,6 @@ a.title-kicker:hover {
     padding: 8px 11px;
     font-size: 11px;
     gap: 5px;
-  }
-
-  .trailer__next-key {
-    display: none;
   }
 
   .trailer__progress {
