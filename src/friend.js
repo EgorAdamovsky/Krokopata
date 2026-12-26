@@ -1210,6 +1210,9 @@ export function createAvatar(scene) {
     carry: avPose(0.077, 0.669, -0.592, 0.03, 0.72, -0.69, 0.1, 0.8, 0.6),
     // Замах: лопата занесена над правым плечом вверх-назад, штык целиком в кадре ролика.
     windup: avPose(0.185, 0.78, 0.316, 0.22, 0.60, 0.77, 0.263, 0.723, -0.639),
+    // Верх замаха: лопата проходит над головой штыком вверх, руки на груди. Нужна как
+    // промежуточная поза, чтобы замах переходил в удар дугой через верх, а не через спину.
+    over: avPose(0.06, 1.25, 0.16, 0.02, 0.98, 0.18, 0.15, 0.2, -0.97),
     // Удар сверху вниз: штык всей плоскостью падает перед героем, руки идут за ним.
     strike: avPose(0.03, -0.086, -0.456, 0.0, -0.72, -0.69, 0, -0.69, 0.72),
     // Проводка: штык плашмя уходит ещё ниже и ближе к земле, вбивая цель в песок.
@@ -1227,6 +1230,10 @@ export function createAvatar(scene) {
   };
   const AV_GRIP = new THREE.Vector3(0, -1.03, 0);
   const AV_GRIP_L = new THREE.Vector3(0, -0.62, 0);
+  const _avGripA = new THREE.Vector3();
+  const _avGripB = new THREE.Vector3();
+  const _avGripM = new THREE.Vector3();
+  const _avAxis = new THREE.Vector3();
   const _avPos = new THREE.Vector3();
   const _avQuat = new THREE.Quaternion();
   const _avHand = new THREE.Vector3();
@@ -1480,6 +1487,10 @@ export function createAvatar(scene) {
       let poseA = AV.rest;
       let poseB = AV.rest;
       let blend = 0;
+      // На замахе и ударе лопату ведём по хвату: считаем, где должны быть руки, и ставим
+      // черенок в них. Иначе при повороте штыка через горизонталь хват уезжает за спину,
+      // руки вытягиваются в пустоту и лопата «отрывается» от героя.
+      let gripBlend = false;
       if (ck > 0.02) {
         poseA = AV.rest;
         poseB = AV.climb;
@@ -1490,15 +1501,23 @@ export function createAvatar(scene) {
         const tWind = SHOVEL.hitTime - 0.09;
         const tHit = SHOVEL.hitTime;
         const tFollow = tHit + 0.09;
+        gripBlend = true;
         if (t < tWind) {
           poseA = AV.rest;
           poseB = AV.windup;
           blend = easeOut(clamp(t / tWind, 0, 1));
         } else if (t < tHit) {
+          // Спуск дугой через верх: сначала штык встаёт вертикально над головой, затем падает вперёд
           const k = clamp((t - tWind) / (tHit - tWind), 0, 1);
-          poseA = AV.windup;
-          poseB = AV.strike;
-          blend = k * k;
+          if (k < 0.34) {
+            poseA = AV.windup;
+            poseB = AV.over;
+            blend = easeOut(k / 0.34);
+          } else {
+            poseA = AV.over;
+            poseB = AV.strike;
+            blend = Math.pow((k - 0.34) / 0.66, 1.6);
+          }
         } else if (t < tFollow) {
           poseA = AV.strike;
           poseB = AV.follow;
@@ -1537,8 +1556,18 @@ export function createAvatar(scene) {
         poseB = AV.carry;
         blend = carryCurA;
       }
-      _avPos.lerpVectors(poseA.pos, poseB.pos, blend);
-      _avQuat.slerpQuaternions(poseA.quat, poseB.quat, blend);
+      if (gripBlend) {
+        _avQuat.slerpQuaternions(poseA.quat, poseB.quat, blend);
+        _avGripA.copy(AV_GRIP).applyQuaternion(poseA.quat).add(poseA.pos);
+        _avGripB.copy(AV_GRIP).applyQuaternion(poseB.quat).add(poseB.pos);
+        _avGripM.lerpVectors(_avGripA, _avGripB, blend);
+        // Черенок от хвата вверх по оси лопаты: ставим начало лопаты так, чтобы хват был в руках
+        _avAxis.set(0, 1, 0).applyQuaternion(_avQuat);
+        _avPos.copy(_avGripM).addScaledVector(_avAxis, -AV_GRIP.y);
+      } else {
+        _avPos.lerpVectors(poseA.pos, poseB.pos, blend);
+        _avQuat.slerpQuaternions(poseA.quat, poseB.quat, blend);
+      }
       // «Готовь лопату»: заносит её над плечом в боевую стойку. «Победа»: вскидывает над головой.
       if (rk > 0.002) {
         _avPos.lerp(AV.windup.pos, rk * 0.82);

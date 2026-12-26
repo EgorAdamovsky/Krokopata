@@ -1236,7 +1236,7 @@ export class Trailer {
     st.cheer = 0;
     // «Готовь лопату»: пока крокодил трясёт башкой на замахе, герой вскидывает лопату,
     // на самом ударе стойка сбрасывается в обычный замах
-    st.ready = smooth(local, 0.1, 0.55) * (1 - smooth(local, DUB.swingAt - 0.05, DUB.swingAt + 0.3));
+    st.ready = smooth(local, 0.1, 0.55) * (1 - smooth(local, DUB.swingAt - 0.28, DUB.swingAt - 0.03));
 
     // Замах крокодила начинается на 0.3 с
     if (local >= DUB.windupAt && !this.dubSlowStarted) {
