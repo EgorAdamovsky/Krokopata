@@ -1,4 +1,5 @@
-import { VOICE } from './voice.js';
+import { VOICE, voiceMeta } from './voice.js';
+import { getLang } from './i18n.js';
 
 const BASE = `${import.meta.env.BASE_URL}audio/`;
 
@@ -149,15 +150,16 @@ export class AudioManager {
   /** Фоновая загрузка заранее озвученных реплик: сначала диктор трейлера, потом оператор. */
   preloadVoices() {
     if (this._voicePreload) return;
+    const lang = getLang();
     const keys = Object.keys(VOICE);
-    const order = keys.filter((k) => VOICE[k].voice !== 'operator').concat(keys.filter((k) => VOICE[k].voice === 'operator'));
+    const order = keys.filter((k) => voiceMeta(k, lang).voice !== 'operator').concat(keys.filter((k) => voiceMeta(k, lang).voice === 'operator'));
     let i = 0;
     const step = () => {
       if (i >= order.length) {
         this._voicePreload = null;
         return;
       }
-      const meta = VOICE[order[i++]];
+      const meta = voiceMeta(order[i++], lang);
       const file = `voice/${meta.file}`;
       if (this.buffers[file]) {
         step();
@@ -177,7 +179,7 @@ export class AudioManager {
    * Возвращает длительность в секундах или 0, если файл ещё не загружен.
    */
   playVoice(key, opts = {}) {
-    const meta = key ? VOICE[key] : null;
+    const meta = key ? voiceMeta(key, getLang()) : null;
     if (!meta || this.muted) return 0;
     const file = `voice/${meta.file}`;
     let buffer = this.buffers[file];
@@ -221,7 +223,7 @@ export class AudioManager {
 
   /** Догрузить конкретную реплику и сообщить, когда она готова к воспроизведению. */
   voiceReady(key) {
-    const meta = key ? VOICE[key] : null;
+    const meta = key ? voiceMeta(key, getLang()) : null;
     if (!meta) return Promise.resolve(false);
     const file = `voice/${meta.file}`;
     if (this.buffers[file]) return Promise.resolve(true);

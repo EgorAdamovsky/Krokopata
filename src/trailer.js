@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { ARENA, SHOVEL, SAND, clamp, lerp } from './config.js';
 import { TEXTS } from './texts.js';
-import { speechLang } from './i18n.js';
-import { VOICE } from './voice.js';
+import { getLang, speechLang } from './i18n.js';
+import { voiceMeta } from './voice.js';
 
 // Трейлер-инструктаж на движке: динамичный ролик с диктором и субтитрами.
 // Все сцены разыгрываются на настоящем вольере: модель тиктокера, крокодилы,
@@ -541,7 +541,8 @@ export class Trailer {
     this._stepFx = 0;
     this._cueKey = `${cue.from}|${cue.line}`;
     const vKey = `trailer-${step.idx}`;
-    this.stepVoiceEnd = ((VOICE[vKey] && VOICE[vKey].dur) || 0) / 1.03;
+    const vMeta = voiceMeta(vKey, getLang());
+    this.stepVoiceEnd = ((vMeta && vMeta.dur) || 0) / 1.03;
     if (this._scene !== step.scene) {
       this._enterScene(step.scene);
       this._scene = step.scene;
