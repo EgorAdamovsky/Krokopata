@@ -47,7 +47,7 @@ export default {
       eggs: {
         chip: '🥚 EGGS',
         name: 'EGG HEIST',
-        desc: 'One nest of eggs guarded by two dozing crocs: steal them one by one, stay quiet and clear the clutch before the guards wake up.',
+        desc: 'One nest of eggs guarded by three dozing crocs: pick up an egg with the shovel, balance it with the mouse so it does not fall, and carry it to the operator at the gate — while the egg is on the blade you cannot use the shovel.',
       },
       selfie: {
         chip: '🤳 SELFIE',
@@ -78,7 +78,7 @@ export default {
       eggs: {
         label: '🥚 Egg heist',
         word: 'eggs left',
-        rule: 'Sneak up to the nest (Shift — quiet step), take eggs one by one: each one makes noise and wakes the guards',
+        rule: 'Sneak up to the nest (Shift — quiet step), aim and click an egg: keep it balanced with the mouse and carry it to the operator at the gate',
       },
       selfie: {
         label: '🤳 Selfies with sleepers',
@@ -103,9 +103,17 @@ export default {
     popups: {
       egg: 'EGG!',
       eggSub: (pts) => `+${pts}`,
-      eggAll: 'ALL EGGS COLLECTED!',
+      eggPick: 'EGG ON THE SHOVEL!',
+      eggPickSub: 'do not drop it — take it to the operator',
+      eggDelivered: 'EGG DELIVERED!',
+      eggDropped: 'THE EGG BROKE!',
+      eggDroppedSub: 'steady with the mouse',
+      eggCarry: 'Egg on shovel · operator in',
+      eggAll: 'ALL EGGS DELIVERED!',
       eggWake: 'THE GUARDS ARE AWAKE!',
       eggWakeSub: 'grab the rest and run',
+      onlyEgg: 'EGG ON THE SHOVEL!',
+      onlyEggSub: 'do not drop it — take it to the operator',
       selfie: 'SELFIE!',
       selfieSub: (pts) => `+${pts}`,
       selfieAim: 'hold the shot',
@@ -120,6 +128,12 @@ export default {
       title: '🤳 POSE FOR THE SHOT',
       hint: 'Q / E or 1–3 — switch pose · Space or LMB — take the shot',
       names: ['Six-seven', 'Head in jaws', 'Peace with shovel'],
+    },
+    eggHud: {
+      title: '🥚 EGG ON THE SHOVEL',
+      hint: 'Balance with the mouse — do not drop it! Carry it to the operator at the gate',
+      hintMobile: 'Balance with swipes — do not drop it! Carry it to the operator at the gate',
+      close: 'Hand it to the operator!',
     },
     streak: (n) => `🔥 WIN STREAK: ${n}`,
     streakLead: (n) => `Win streak: ${n}. The next run will be meaner.`,
@@ -283,6 +297,9 @@ export default {
       sneak: 'STEALTH!',
       poop: 'POOP!',
       sand: 'SAND!',
+      eggPick: 'LMB: TAKE EGG',
+      eggPickMobile: 'SHOVEL: TAKE',
+      eggCarry: 'TAKE IT TO THE OPERATOR!',
     },
     labels: {
       windup: 'BITE IN A MOMENT',
@@ -380,7 +397,7 @@ export default {
       },
       badge: 'TIKTOK LEGEND',
       poopsSuffix: (n) => `Poop bonks: ${n}.`,
-      eggsSuffix: (n) => `Eggs collected: ${n}.`,
+      eggsSuffix: (n) => `Eggs delivered: ${n}.`,
       selfiesSuffix: (n) => `Selfies taken: ${n}.`,
       streakSuffix: (n) => `Win streak: ${n}.`,
       next: (n) => `NEXT CLIP ${String(n).padStart(2, '0')} ▶ <span class="btn__key">Enter</span>`,

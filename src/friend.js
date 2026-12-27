@@ -1014,7 +1014,11 @@ export function createFriend(scene) {
         CAM_HOME.y + clamp(lift * 0.26, 0, 0.45) + selfie * 0.24 + bounce + Math.sin(time * 1.4) * 0.004,
         CAM_HOME.z - selfie * 0.66,
       );
-      const lead = info.dead ? 0.3 : climbing ? 0.02 : BEHIND_LEAD + (FRONT_LEAD - BEHIND_LEAD) * fk;
+      const lead = info.dead
+        ? 0.3
+        : follow && typeof follow.lead === 'number'
+          ? follow.lead
+          : climbing ? 0.02 : BEHIND_LEAD + (FRONT_LEAD - BEHIND_LEAD) * fk;
       // Камера стабильнее: лёгкий дрейф в покое, дрожь усиливается только у пасти
       const shake = 0.22 + ak * 0.55 + fear * 0.5;
       let lookX = p.x + fwdX * lead
