@@ -38,6 +38,22 @@ const STAMP_COLORS = {
   death: '#ff4d6d',
 };
 
+// Эмодзи-акценты к стикерам: крупный смайл влетает рядом с надписью и поднимается вверх
+const STAMP_EMOJI = {
+  bonk: '💥',
+  crit: '🔥',
+  ko: '🚀',
+  sand: '🏖️',
+  poop: '💩',
+  egg: '🥚',
+  selfie: '📸',
+  qte: '⚠️',
+  dodge: '💨',
+  hurt: '🩸',
+  win: '🏆',
+  death: '💀',
+};
+
 const CONFETTI_COLORS = ['#ffe600', '#00f2ea', '#ff4d6d', '#50fa7b', '#ffffff', '#ff9f1c'];
 
 /** Малый детерминированный генератор: монтаж должен выглядеть одинаково при повторном просмотре кадров. */
@@ -175,6 +191,8 @@ export class ClipRecorder {
     this._memeSeq = 0;
     // Конфетти на победе
     this._confetti = [];
+    // Эмодзи-акценты, вылетающие на событиях
+    this._emojiBursts = [];
     // Буферы для RGB-расслоения и глитч-полос: создаются при первом использовании
     this._tmpA = null;
     this._tmpB = null;
@@ -212,6 +230,7 @@ export class ClipRecorder {
       y: (seq % 2 ? 0.29 : 0.4) + jitter * 0.05,
       rot: side * (0.07 + Math.abs(jitter) * 0.1),
       big: kind === 'win' || kind === 'death' || kind === 'crit' || kind === 'ko' || amount >= 0.85,
+      emoji: STAMP_EMOJI[kind] || '',
     };
     // Новый стикер быстро убирает старые: иначе при серии событий надписи налезают друг на друга
     for (const old of this._stamps) old.dur = Math.min(old.dur, old.t + 0.06);
@@ -220,6 +239,23 @@ export class ClipRecorder {
 
     // Конфетти на победе
     if (kind === 'win') this._spawnConfetti(54, color || '#ffe600');
+
+    // Эмодзи-акцент: смайл события влетает сбоку и улетает вверх, как в тикток-монтаже
+    const em = STAMP_EMOJI[kind];
+    if (em) {
+      this._emojiBursts = this._emojiBursts || [];
+      this._emojiBursts.push({
+        emoji: em,
+        x: 0.5 + side * (0.22 + Math.abs(jitter) * 0.12),
+        y: 0.5 + jitter * 0.16,
+        vx: side * 0.05,
+        vy: -0.1,
+        rot: side * 0.22,
+        t: 0,
+        dur: 0.85,
+      });
+      while (this._emojiBursts.length > 4) this._emojiBursts.shift();
+    }
 
     // Мемная подпись сверху: только когда предыдущая уже почти ушла, чтобы не мелькали одна за другой
     if (!this._meme || this._meme.t > this._meme.dur * 0.8) {
@@ -648,10 +684,12 @@ export class ClipRecorder {
     const strongHit = hitAmt >= 0.7 && hitAge < 0.18;
     const glitchK = strongHit ? clamp(1 - hitAge / 0.18, 0, 1) : 0;
     const invertK = hitAmt >= 0.85 && hitAge < 0.06 ? 1 : 0;
-    const zoom = 1 + 0.055 * entryK + 0.075 * pulse + 0.035 * glitchK;
+    // Лёгкое дыхание кадра (медленный наезд), плюс резкие зумы на событиях, как в коротких видео
+    const breath = 0.5 + 0.5 * Math.sin(this._fxT * 1.9);
+    const zoom = 1.012 + 0.012 * breath + 0.055 * entryK + 0.075 * pulse + 0.035 * glitchK;
     const shakeAmp = 0.006 * entryK + 0.02 * pulse + 0.014 * glitchK;
-    const shx = Math.sin(this._fxT * 73) * shakeAmp * w;
-    const shy = Math.cos(this._fxT * 61) * shakeAmp * h;
+    const shx = Math.sin(this._fxT * 73) * shakeAmp * w + Math.sin(this._fxT * 0.6) * 0.005 * w;
+    const shy = Math.cos(this._fxT * 61) * shakeAmp * h + Math.cos(this._fxT * 0.5) * 0.004 * h;
     // Наклон кадра на сильном ударе: камеру как будто дёрнули в сторону
     const tilt =
       (hitAmt >= 0.8 ? Math.sin(this._fxT * 47) * 0.035 * glitchK : 0) +
@@ -681,6 +719,16 @@ export class ClipRecorder {
       ctx.globalAlpha = 0.88;
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
+
+    // Кинематографичные полосы на сильном ударе: кадр на миг сжимается, как при переходе
+    if (glitchK > 0.01) {
+      const bh = h * 0.055 * glitchK;
+      ctx.save();
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.92)';
+      ctx.fillRect(0, 0, w, bh);
+      ctx.fillRect(0, h - bh, w, bh);
       ctx.restore();
     }
 
@@ -718,10 +766,12 @@ export class ClipRecorder {
       ctx.restore();
     }
 
-    // Конфетти на победе, стикеры и верхняя мемная подпись
+    // Конфетти на победе, стикеры, верхняя мемная подпись, эмодзи-акценты и полоска прогресса
     this._drawConfetti(ctx, w, h, usedDt);
     this._drawStamps(ctx, w, h, usedDt);
     this._drawMeme(ctx, w, h, usedDt);
+    this._drawEmojiBursts(ctx, w, h, usedDt);
+    this._drawProgress(ctx, w, h);
 
     // Затемнение в конце записи при гибели героя
     const fade = clamp(this.fade || 0, 0, 1);
@@ -913,6 +963,20 @@ export class ClipRecorder {
       g.addColorStop(1, s.color);
       ctx.fillStyle = g;
       ctx.fillText(s.text, 0, 0);
+      // Эмодзи-акцент рядом со стикером: влетает с пружинкой и слегка вращается
+      if (s.emoji) {
+        const ek = easeOutBack(clamp(t / 0.22, 0, 1));
+        ctx.save();
+        ctx.globalAlpha = alpha * out;
+        ctx.translate(tw * 0.5 + S(26), -fs * 0.55 + Math.sin(t * 9) * S(4));
+        ctx.rotate(wob * 2.2 + (1 - ek) * 0.3);
+        ctx.scale(ek * (0.9 + 0.1 * Math.sin(t * 14)), ek * (0.9 + 0.1 * Math.sin(t * 14)));
+        ctx.font = S(46) + 'px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(s.emoji, 0, 0);
+        ctx.restore();
+      }
       // Искры-штрихи вокруг крупного стикера: как вспышка в комиксе
       if (s.big) {
         const rot = t * 0.9;
@@ -1000,6 +1064,73 @@ export class ClipRecorder {
       ctx.fillStyle = '#ffffff';
       ctx.fillText(m.text, 0, 0);
     }
+    ctx.restore();
+  }
+
+  /** Эмодзи-акценты: смайлы событий влетают сбоку и улетают вверх, тая. */
+  _drawEmojiBursts(ctx, w, h, dt) {
+    const list = this._emojiBursts;
+    if (!list || !list.length) return;
+    const k = w / 540;
+    const S = (v) => v * k;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = S(58) + 'px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const b = list[i];
+      b.t += dt;
+      if (b.t >= b.dur) {
+        list.splice(i, 1);
+        continue;
+      }
+      const u = b.t / b.dur;
+      const alpha = clamp(b.t / 0.06, 0, 1) * clamp((1 - u) / 0.25, 0, 1);
+      if (alpha <= 0.01) continue;
+      const pop = easeOutBack(clamp(b.t / 0.18, 0, 1));
+      const x = (b.x + b.vx * b.t) * w;
+      const y = (b.y + b.vy * b.t) * h;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(x, y);
+      ctx.rotate(b.rot * (0.4 + u * 1.4));
+      ctx.scale(pop * (1.1 - 0.25 * u), pop * (1.1 - 0.25 * u));
+      ctx.fillText(b.emoji, 0, 0);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  /** Полоска прогресса ролика сверху: тянущийся неон и светящийся бегунок, как в коротких видео. */
+  _drawProgress(ctx, w, h) {
+    const sec = this._elapsed ? this._elapsed() : 0;
+    // Ролик короткий: полоска заполняется за первые 30 секунд и пульсирует на событиях
+    const u = clamp(sec / 30, 0, 1);
+    const k = w / 540;
+    const S = (v) => v * k;
+    const barH = S(7);
+    const y = S(10);
+    ctx.save();
+    ctx.fillStyle = 'rgba(10, 7, 12, 0.38)';
+    roundRect(ctx, S(14), y, w - S(28), barH, barH / 2);
+    ctx.fill();
+    const fullW = w - S(28);
+    const fw = Math.max(barH, fullW * u);
+    const g = ctx.createLinearGradient(S(14), 0, S(14) + fullW, 0);
+    g.addColorStop(0, '#00f2ea');
+    g.addColorStop(0.55, '#ffe600');
+    g.addColorStop(1, '#ff4d6d');
+    ctx.fillStyle = g;
+    roundRect(ctx, S(14), y, fw, barH, barH / 2);
+    ctx.fill();
+    // Светящийся бегунок на конце полоски
+    const hx = S(14) + fw;
+    ctx.shadowColor = '#ffffff';
+    ctx.shadowBlur = S(10);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(hx, y + barH / 2, barH * 0.75, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   }
 

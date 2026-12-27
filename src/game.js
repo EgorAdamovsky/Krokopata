@@ -100,6 +100,9 @@ const _qteObjA = new THREE.Object3D();
 const _qteObjB = new THREE.Object3D();
 // Точка на крокодиле, на которую наводится камера оператора
 const _opAim = new THREE.Vector3();
+// Пасть спящего крокодила для позы в селфи-режиме
+const _selfieMouth = new THREE.Vector3();
+const SELFIE_POSE_COUNT = 3;
 
 function clearKeys(keys) {
   keys.w = false;
@@ -187,6 +190,11 @@ export class Game {
       crosshair: document.getElementById('crosshair'),
       aimHint: document.getElementById('aimHint'),
       qteOverlay: document.getElementById('qteOverlay'),
+      selfieHud: document.getElementById('selfieHud'),
+      selfieTitle: document.getElementById('selfieTitle'),
+      selfiePoses: document.getElementById('selfiePoses'),
+      selfieBarFill: document.getElementById('selfieBarFill'),
+      selfieHint: document.getElementById('selfieHint'),
       qteRing: document.getElementById('qteRing'),
       qteKey: document.getElementById('qteKey'),
       qteLabel: document.getElementById('qteLabel'),
@@ -273,7 +281,15 @@ export class Game {
     this.deathStreak = 0;
     this.bossDef = null;
     this.eggs = [];
+    this.eggNest = null;
+    this.eggNestPos = null;
+    this.eggCollectCd = 0;
+    this._eggWakeShown = false;
     this.selfieFlash = 0;
+    // Селфи-режим: герой крадётся к спящему, встаёт в позу и ждёт кадр
+    this.selfiePose = null;
+    this.selfieActive = null;
+    this.selfiePoseIdx = 0;
     this.shift = 1;
     this.score = 0;
     this.shiftStartScore = 0;
@@ -707,85 +723,124 @@ export class Game {
   // ============================================================
 
   clearEggs() {
-    for (const e of this.eggs || []) {
-      if (e.group && e.group.parent) e.group.parent.remove(e.group);
-      e.egg?.geometry?.dispose();
-      e.egg?.material?.dispose();
-      e.ring?.geometry?.dispose();
-      e.ring?.material?.dispose();
+    const nest = this.eggNest;
+    if (nest && nest.group) {
+      if (nest.group.parent) nest.group.parent.remove(nest.group);
+      nest.group.traverse((o) => {
+        o.geometry?.dispose?.();
+        if (Array.isArray(o.material)) for (const m of o.material) m.dispose?.();
+        else o.material?.dispose?.();
+      });
     }
+    this.eggNest = null;
     this.eggs = [];
     this.eggsTotal = 0;
+    this.eggCollectCd = 0;
+    this._eggWakeShown = false;
   }
 
-  randomEggPoint(out) {
-    for (let i = 0; i < 80; i++) {
-      const a = rand(0, Math.PI * 2);
-      const r = rand(3.0, 16.0);
-      const x = Math.sin(a) * r;
-      const z = Math.cos(a) * r;
-      if (Math.hypot(x - POOL.x, z - POOL.z) < POOL.r + 2.6) continue;
-      if (Math.hypot(x - this.player.x, z - this.player.z) < 2.8) continue;
-      let bad = false;
-      for (const c of this.crocs) {
-        if (!c.inPool && Math.hypot(c.x - x, c.z - z) < 2.0) { bad = true; break; }
-      }
-      if (bad) continue;
-      for (const pile of this.poops) {
-        if (pile.alive && Math.hypot(pile.x - x, pile.z - z) < 1.3) { bad = true; break; }
-      }
-      if (bad) continue;
-      for (const e of this.eggs) {
-        if (e.alive && Math.hypot(e.x - x, e.z - z) < 2.4) { bad = true; break; }
-      }
-      if (bad) continue;
-      out.x = x;
-      out.z = z;
-      return true;
-    }
-    return false;
+  /** Место гнезда: на суше в северной половине вольера, каждый забег чуть в стороне. */
+  pickEggNest() {
+    const k = ((this.shift - 1 + (this.streak || 0)) % 4 + 4) % 4;
+    const side = k % 2 === 0 ? 1 : -1;
+    const a = side * (0.62 + 0.16 * Math.floor(k / 2));
+    const R = 13.4 + (k % 2) * 0.7;
+    return { x: Math.sin(a) * R, z: Math.cos(a) * R, a };
+  }
+
+  /** Точка охранника по бокам гнезда. */
+  eggGuardPoint(nest, side, out) {
+    const px = Math.cos(nest.a) * side;
+    const pz = -Math.sin(nest.a) * side;
+    out.x = nest.x + px * 2.6;
+    out.z = nest.z + pz * 2.6;
+    return out;
   }
 
   spawnEggs() {
     this.clearEggs();
     if (this.gameMode !== 'eggs') return;
+    const nestPos = this.eggNestPos || (this.eggNestPos = this.pickEggNest());
+    const nx = nestPos.x;
+    const nz = nestPos.z;
     const count = Math.min(3 + this.shift + Math.floor((this.streak || 0) / 2), 8);
-    const pt = { x: 0, z: 0 };
+    const group = new THREE.Group();
+    group.position.set(nx, 0, nz);
+
+    // Песчаный холмик и венок из веток вокруг кладки
+    const moundMat = new THREE.MeshStandardMaterial({ color: 0x8a6a3c, roughness: 0.95 });
+    const mound = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.52, 0.22, 14), moundMat);
+    mound.position.y = 0.11;
+    group.add(mound);
+    const rimMat = new THREE.MeshStandardMaterial({ color: 0x6b4a26, roughness: 0.9 });
+    const twigGeo = new THREE.CylinderGeometry(0.035, 0.05, 1.0, 5);
+    for (let i = 0; i < 14; i++) {
+      const ang = (i / 14) * Math.PI * 2;
+      const twig = new THREE.Mesh(twigGeo, rimMat);
+      twig.position.set(Math.sin(ang) * 0.96, 0.24, Math.cos(ang) * 0.96);
+      twig.rotation.set(Math.PI / 2 - 0.12, ang, 0);
+      twig.scale.set(0.9, 1 + (i % 3) * 0.25, 0.9);
+      group.add(twig);
+    }
+    // Золотое кольцо-метка вокруг гнезда, чтобы его было видно издалека
+    const nestRing = new THREE.Mesh(
+      new THREE.RingGeometry(1.5, 1.68, 40),
+      new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.45, side: THREE.DoubleSide })
+    );
+    nestRing.rotation.x = -Math.PI / 2;
+    nestRing.position.y = 0.05;
+    group.add(nestRing);
+
+    const eggMat = new THREE.MeshStandardMaterial({
+      color: 0xfff1d0,
+      roughness: 0.55,
+      metalness: 0.05,
+      emissive: 0xffc24a,
+      emissiveIntensity: 0.28,
+    });
+    const spotMat = new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 0.8 });
+
     for (let i = 0; i < count; i++) {
-      if (!this.randomEggPoint(pt)) break;
-      const x = pt.x;
-      const z = pt.z;
-      const group = new THREE.Group();
-      group.position.set(x, 0, z);
-      const eggMat = new THREE.MeshStandardMaterial({
-        color: 0xfff1d0,
-        roughness: 0.55,
-        metalness: 0.05,
-        emissive: 0xffc24a,
-        emissiveIntensity: 0.28,
-      });
-      const egg = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 10), eggMat);
+      const ang = i * 2.39996 + 0.6;
+      const rr = 0.2 + 0.54 * Math.sqrt((i + 0.35) / count);
+      const lx = Math.sin(ang) * rr;
+      const lz = Math.cos(ang) * rr;
+      const eg = new THREE.Group();
+      eg.position.set(lx, 0.2 + (i % 3 === 2 ? 0.06 : 0), lz);
+      const egg = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 10), eggMat);
       egg.scale.set(0.82, 1.12, 0.82);
-      egg.position.y = 0.27;
-      group.add(egg);
+      egg.position.y = 0.22;
+      eg.add(egg);
       // Пятнышки, чтобы яйцо читалось как яйцо, а не как шарик
-      const spotMat = new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 0.8 });
-      for (const [sx, sy, sz, sr] of [[0.13, 0.34, 0.14, 0.055], [-0.12, 0.25, 0.15, 0.045], [0.02, 0.4, -0.15, 0.04], [-0.14, 0.36, -0.1, 0.035]]) {
+      for (const [sx, sy, sz, sr] of [[0.12, 0.3, 0.13, 0.05], [-0.11, 0.23, 0.14, 0.04], [0.02, 0.36, -0.14, 0.035], [-0.12, 0.32, -0.09, 0.03]]) {
         const spot = new THREE.Mesh(new THREE.SphereGeometry(sr, 6, 5), spotMat);
         spot.position.set(sx, sy, sz);
-        group.add(spot);
+        eg.add(spot);
       }
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(0.36, 0.48, 24),
-        new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.75, side: THREE.DoubleSide })
+        new THREE.RingGeometry(0.3, 0.4, 20),
+        new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.65, side: THREE.DoubleSide })
       );
       ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.04;
-      group.add(ring);
-      this.scene.add(group);
-      this.eggs.push({ x, z, group, egg, ring, alive: true, t: rand(0, 6), ph: rand(0, Math.PI * 2) });
+      ring.position.y = -0.13;
+      eg.add(ring);
+      group.add(eg);
+      this.eggs.push({
+        x: nx + lx,
+        z: nz + lz,
+        group: eg,
+        egg,
+        ring,
+        alive: true,
+        t: rand(0, 6),
+        ph: rand(0, Math.PI * 2),
+      });
     }
+    this.scene.add(group);
+    this.eggNest = { x: nx, z: nz, r: 1.65, group, ring: nestRing };
     this.eggsTotal = this.eggs.length;
+    this.eggCollectCd = 0;
+    this._eggWakeShown = false;
   }
 
   eggsLeft() {
@@ -797,19 +852,53 @@ export class Game {
   updateEggs(dt, time) {
     if (!this.eggs.length) return;
     const p = this.player;
+    if (this.eggCollectCd > 0) this.eggCollectCd = Math.max(0, this.eggCollectCd - dt);
+    const nest = this.eggNest;
+    if (nest && nest.ring) {
+      const np = 1 + Math.sin(time * 2.4) * 0.06;
+      nest.ring.scale.set(np, np, 1);
+      nest.ring.material.opacity = 0.34 + 0.2 * Math.sin(time * 2.4);
+    }
+    const canGrab = this.mode === 'playing' && this.gameMode === 'eggs' && !this.endPending && this.eggCollectCd <= 0;
+    let best = null;
+    let bestD = Infinity;
     for (const e of this.eggs) {
       if (!e.alive) continue;
       e.t += dt;
-      e.group.position.y = 0;
-      e.egg.position.y = 0.27 + Math.sin(e.t * 2.6 + e.ph) * 0.055;
-      e.egg.rotation.y += dt * 1.3;
-      const pulse = 1 + Math.sin(e.t * 4.2 + e.ph) * 0.12;
+      e.egg.position.y = 0.22 + Math.sin(e.t * 2.6 + e.ph) * 0.05;
+      e.egg.rotation.y += dt * 1.1;
+      const pulse = 1 + Math.sin(e.t * 4.2 + e.ph) * 0.1;
       e.ring.scale.set(pulse, pulse, 1);
-      e.ring.material.opacity = 0.55 + 0.25 * Math.sin(e.t * 4.2 + e.ph);
-      if (this.mode === 'playing' && this.gameMode === 'eggs' && !this.endPending) {
-        if (Math.hypot(p.x - e.x, p.z - e.z) < 1.2) this.collectEgg(e);
+      e.ring.material.opacity = 0.42 + 0.25 * Math.sin(e.t * 4.2 + e.ph);
+      if (!canGrab) continue;
+      const d = Math.hypot(p.x - e.x, p.z - e.z);
+      if (d < 1.15 && d < bestD) {
+        best = e;
+        bestD = d;
       }
     }
+    // Яйца берутся по одному: между хватками короткая пауза
+    if (best) this.collectEgg(best);
+  }
+
+  /** Шум у гнезда: спящая охрана и соседние крокодилы просыпаются и идут в погоню. */
+  eggNoise(pos, radius) {
+    let woke = false;
+    for (const c of this.crocs) {
+      if (c.inPool || c.state !== 'idle' || !c.isTargetable()) continue;
+      if (Math.hypot(c.x - pos.x, c.z - pos.z) > radius) continue;
+      if (c.stir()) woke = true;
+    }
+    if (woke) {
+      this.sound.play('hiss', { vol: 0.5, rate: rand(1.0, 1.15), minGap: 120 });
+      if (!this._eggWakeShown) {
+        this._eggWakeShown = true;
+        const P = TEXTS.modes.popups;
+        this.popup(new THREE.Vector3(pos.x, 1.7, pos.z), P.eggWake, 'fear', P.eggWakeSub);
+        this.pushChat(P.eggWake, true);
+      }
+    }
+    return woke;
   }
 
   collectEgg(e) {
@@ -817,13 +906,15 @@ export class Game {
     e.alive = false;
     const pos = new THREE.Vector3(e.x, 0.55, e.z);
     e.group.parent?.remove(e.group);
-    e.egg.geometry.dispose();
-    e.egg.material.dispose();
-    e.ring.geometry.dispose();
-    e.ring.material.dispose();
+    e.group.traverse((o) => {
+      o.geometry?.dispose?.();
+      o.material?.dispose?.();
+    });
+    this.eggCollectCd = 0.55;
+    const taken = this.stats.eggs || 0;
     const pts = (150 + this.shift * 20) * Math.max(1, this.registerCombo());
     this.score += pts;
-    this.stats.eggs = (this.stats.eggs || 0) + 1;
+    this.stats.eggs = taken + 1;
     this.punchScore();
     const P = TEXTS.modes.popups;
     this.popup(pos, P.egg, 'crit', P.eggSub(pts));
@@ -833,66 +924,182 @@ export class Game {
     this.trauma = Math.min(1, this.trauma + 0.12);
     this.clipPulse(0.45, '#ffe066', 'egg');
     this.pushChat(P.egg, false);
+    // Каждое следующее яйцо шумит сильнее: охрана гнезда просыпается
+    this.eggNoise(pos, Math.min(9.5, 2.4 + taken * 0.95));
   }
 
   // ============================================================
   //  РЕЖИМ «СЕЛФИ С КРОКОДИЛОМ»: держи спящего в прицеле и не шуми
   // ============================================================
 
-  updateSelfie(dt) {
-    if (this.gameMode !== 'selfie') return;
+  updateSelfie(dt, time) {
+    if (this.gameMode !== 'selfie') {
+      if (this.selfiePose) this.endSelfiePose();
+      this.selfieActive = null;
+      return;
+    }
     const p = this.player;
-    let active = null;
+    const clock = typeof time === 'number' ? time : 0;
+    // Кого можно сфотографировать: спящий крокодил рядом и в поле зрения
+    let near = null;
+    let nearD = Infinity;
     for (const c of this.crocs) {
-      if (c.selfieDone) continue;
-      let ok =
-        c.isSleeping() &&
-        !c.inPool &&
-        !this.qte &&
-        !this.attackHeld &&
-        this.swingT < 0 &&
-        !(p.digT >= 0) &&
-        !(p.poopDigT >= 0) &&
-        (p.speedFactor || 0) < 0.24 &&
-        Math.hypot(c.x - p.x, c.z - p.z) <= SELFIE_RANGE;
-      if (ok) {
+      if (c.selfieDone || c.inPool || !c.isSleeping()) continue;
+      const d = Math.hypot(c.x - p.x, c.z - p.z);
+      if (d > SELFIE_RANGE || d >= nearD) continue;
+      if (!this.selfiePose) {
         const yawTo = Math.atan2(-(c.x - p.x), -(c.z - p.z));
-        if (Math.abs(wrapAngle(yawTo - p.yaw)) > 0.45) ok = false;
+        if (Math.abs(wrapAngle(yawTo - p.yaw)) > 0.62) continue;
       }
-      if (ok) {
-        active = c;
-        break;
+      near = c;
+      nearD = d;
+    }
+    const calm =
+      !this.qte &&
+      !this.attackHeld &&
+      this.swingT < 0 &&
+      !(p.digT >= 0) &&
+      !(p.poopDigT >= 0) &&
+      (p.speedFactor || 0) < 0.34;
+    if (!this.selfiePose) {
+      if (!near || !calm) {
+        this.selfieActive = null;
+        return;
+      }
+      // Герой подошёл к спящему: начинается съёмка, он сам встаёт в позу у морды
+      this.selfiePose = {
+        croc: near,
+        t: 0,
+        pose: ((this.selfiePoseIdx % SELFIE_POSE_COUNT) + SELFIE_POSE_COUNT) % SELFIE_POSE_COUNT,
+        side: Math.random() < 0.5 ? 1 : -1,
+      };
+      this.buildSelfieHud();
+      this.sound.play('dodge', { vol: 0.3, rate: 1.4, minGap: 120 });
+      this.clipPulse(0.3, '#ffffff', 'selfiePose');
+    }
+    const sp = this.selfiePose;
+    const c = sp.croc;
+    const d = Math.hypot(c.x - p.x, c.z - p.z);
+    if (c.selfieDone || !c.isSleeping() || !calm || d > SELFIE_RANGE + 0.9) {
+      this.endSelfiePose();
+      return;
+    }
+    this.selfieActive = c;
+    sp.t += dt;
+    // Герой сам подходит вплотную к морде и разворачивается к ней, чтобы встать в позу
+    const mouth = c.getMouthWorld(_selfieMouth);
+    let mdx = mouth.x - c.x;
+    let mdz = mouth.z - c.z;
+    const mdl = Math.hypot(mdx, mdz) || 1;
+    mdx /= mdl;
+    mdz /= mdl;
+    const standOff = sp.pose === 1 ? 0.86 : 0.74;
+    const ax = mouth.x + mdx * standOff;
+    const az = mouth.z + mdz * standOff;
+    const k = 1 - Math.exp(-dt * 8);
+    p.x += (ax - p.x) * k;
+    p.z += (az - p.z) * k;
+    p.vx = 0;
+    p.vz = 0;
+    const wantYaw = Math.atan2(-(mouth.x - p.x), -(mouth.z - p.z));
+    p.yaw += wrapAngle(wantYaw - p.yaw) * (1 - Math.exp(-dt * 9));
+    p.speedFactor += (0 - (p.speedFactor || 0)) * k;
+    // Пасть спящего приоткрывается, когда герой суёт в неё голову
+    c.mouthOverride = sp.pose === 1 ? 0.88 : null;
+    // Позу можно менять на ходу, пока идёт отсчёт кадра
+    if (sp.pose !== this.selfiePoseIdx) sp.pose = this.selfiePoseIdx;
+    this.updateSelfieHud(sp, clock);
+    // Кадр делается сам, когда герой достоял в позе
+    if (sp.t >= SELFIE_HOLD) this.completeSelfie(c);
+  }
+
+  buildSelfieHud() {
+    const d = this.dom;
+    if (!d.selfiePoses || d.selfiePoses.children.length === SELFIE_POSE_COUNT) return;
+    const P = TEXTS.modes.selfiePoses;
+    d.selfiePoses.replaceChildren();
+    for (let i = 0; i < SELFIE_POSE_COUNT; i++) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'selfie-pose';
+      btn.dataset.pose = String(i);
+      btn.textContent = `${i + 1}. ${P.names[i]}`;
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.setSelfiePose(i);
+      });
+      d.selfiePoses.appendChild(btn);
+    }
+    if (d.selfieTitle) d.selfieTitle.textContent = P.title;
+    if (d.selfieHint) d.selfieHint.textContent = P.hint;
+  }
+
+  updateSelfieHud(sp, time = 0) {
+    const d = this.dom;
+    if (d.selfieHud) d.selfieHud.classList.remove('hidden');
+    if (d.selfiePoses) {
+      for (const btn of d.selfiePoses.children) {
+        btn.classList.toggle('is-active', Number(btn.dataset.pose) === sp.pose);
       }
     }
-    this.selfieActive = active;
-    for (const c of this.crocs) {
-      if (c.selfieDone) continue;
-      if (c === active) {
-        c.selfieT = Math.min(SELFIE_HOLD, (c.selfieT || 0) + dt);
-        if (c.selfieT >= SELFIE_HOLD) this.completeSelfie(c);
-      } else if (c.selfieT > 0) {
-        c.selfieT = Math.max(0, c.selfieT - dt * 2.4);
-      }
+    if (d.selfieBarFill) {
+      const k = clamp(sp.t / SELFIE_HOLD, 0, 1);
+      d.selfieBarFill.style.width = `${Math.round(k * 100)}%`;
+      d.selfieBarFill.parentElement?.classList.toggle('is-near', k > 0.72);
     }
+  }
+
+  setSelfiePose(i) {
+    const idx = ((i % SELFIE_POSE_COUNT) + SELFIE_POSE_COUNT) % SELFIE_POSE_COUNT;
+    if (idx === this.selfiePoseIdx) return;
+    this.selfiePoseIdx = idx;
+    if (this.selfiePose) {
+      this.selfiePose.pose = idx;
+      // Смена позы чуть сбрасывает отсчёт, чтобы успеть встать красиво
+      this.selfiePose.t = Math.min(this.selfiePose.t, 0.35);
+      this.sound.play('dodge', { vol: 0.28, rate: 1.3 + idx * 0.1, minGap: 70 });
+    }
+  }
+
+  cycleSelfiePose(dir) {
+    this.setSelfiePose(this.selfiePoseIdx + Math.sign(dir || 1));
+  }
+
+  endSelfiePose() {
+    const sp = this.selfiePose;
+    if (sp && sp.croc) sp.croc.mouthOverride = null;
+    this.selfiePose = null;
+    this.selfieActive = null;
+    if (this.dom.selfieHud) this.dom.selfieHud.classList.add('hidden');
+    if (this.mode === 'playing' && this.gameMode === 'selfie') this.showFirstPersonView();
   }
 
   completeSelfie(c) {
     if (!c || c.selfieDone) return;
+    const sp = this.selfiePose;
+    const poseIdx = sp && sp.croc === c ? sp.pose : this.selfiePoseIdx;
+    c.mouthOverride = null;
     c.selfieDone = true;
     const face = c.getFaceWorld(new THREE.Vector3());
-    const pts = 300 + this.shift * 30;
+    const P = TEXTS.modes.popups;
+    const poseName = TEXTS.modes.selfiePoses.names[poseIdx] || '';
+    // Опасная поза «голова в пасть» даёт больше хайпа
+    const poseBonus = poseIdx === 1 ? 150 : poseIdx === 2 ? 70 : 40;
+    const pts = 300 + this.shift * 30 + poseBonus;
     this.score += pts;
     this.stats.selfies = (this.stats.selfies || 0) + 1;
     this.punchScore();
-    const P = TEXTS.modes.popups;
-    this.popup(new THREE.Vector3(c.x, 2.25 * c.worldScale + 0.5, c.z), P.selfie, 'crit', P.selfieSub(pts));
+    this.popup(new THREE.Vector3(c.x, 2.25 * c.worldScale + 0.5, c.z), P.selfie, 'crit', `${poseName} +${pts}`);
     this.fx.ring(face, 0xffffff, 1.25, 0.26);
     this.fx.critBurst(face, this.camera.position);
+    this.sound.play('snap', { vol: 0.85, rate: 1.25, minGap: 0 });
     this.sound.play('dodge', { vol: 0.7, rate: 1.75, minGap: 0 });
     this.trauma = Math.min(1, this.trauma + 0.08);
     this.selfieFlash = 1;
     this.clipPulse(0.55, '#ffffff', 'selfie');
-    this.pushChat(P.selfie, true);
+    this.pushChat(`${P.selfie} ${poseName}`, true);
+    this.endSelfiePose();
   }
 
   /** Общее состояние цели для HUD и условия победы. */
@@ -972,8 +1179,18 @@ export class Game {
     const bossDef = demo ? null : this.bossForShift(n, gm);
     this.bossDef = bossDef;
     const count = bossDef && gm === 'boss' ? 1 : Math.min(4 + n + Math.floor(streak / 2), 11);
+    // Режим яиц: первые два крокодила — охрана гнезда, они дремлют у кладки
+    const guardNest = !demo && gm === 'eggs' ? this.eggNestPos || (this.eggNestPos = this.pickEggNest()) : null;
     let points;
-    if (demo || n === 1) {
+    if (guardNest) {
+      const g1 = this.eggGuardPoint(guardNest, 1, {});
+      const g2 = this.eggGuardPoint(guardNest, -1, {});
+      points = [
+        { x: g1.x, z: g1.z, guard: true },
+        { x: g2.x, z: g2.z, guard: true },
+        ...shuffled(SPAWN_POINTS),
+      ].slice(0, count);
+    } else if (demo || n === 1) {
       points = SPAWN_POINTS.slice(0, count);
     } else {
       points = shuffled(SPAWN_POINTS).slice(0, count);
@@ -998,6 +1215,17 @@ export class Game {
       onLungeMiss: (c) => this.handleLungeMiss(c),
       onLunge: (c) => this.handleLunge(c),
       onStir: (c) => this.handleStir(c),
+      onEnrage: (c) => {
+        if (this.mode !== 'playing') return;
+        const P = TEXTS.popups;
+        const face = c.getFaceWorld(new THREE.Vector3());
+        this.popup(face, P.bossRage, 'fear', P.bossRageSub);
+        this.pushChat(P.bossRageToast, true);
+        this.fx.ring(face, 0xff5d47, 2.4, 0.4);
+        this.sound.play('hiss', { vol: 0.8, rate: 0.78, minGap: 0 });
+        this.trauma = Math.min(1, this.trauma + 0.45);
+        this.clipPulse(0.7, '#ff5d47', 'crit');
+      },
     };
 
     for (let i = 0; i < count; i++) {
@@ -1008,7 +1236,10 @@ export class Game {
         ? baseHp + 2 + Math.ceil(((def && def.hpBonus) || 3) / 2) + Math.min(4, Math.floor(streak / 2))
         : baseHp;
       const name = isBoss && def ? def.name : names[i % names.length];
-      const yaw = Math.atan2(ARENA.playerStart.x - p.x, ARENA.playerStart.z - p.z) + rand(-0.25, 0.25);
+      const isGuard = !!p.guard;
+      const yaw = isGuard && guardNest
+        ? Math.atan2(p.x - guardNest.x, p.z - guardNest.z) + rand(-0.2, 0.2)
+        : Math.atan2(ARENA.playerStart.x - p.x, ARENA.playerStart.z - p.z) + rand(-0.25, 0.25);
       const fast = !!(def && def.chase > 1.1);
 
       const croc = new Crocodile(this.scene, {
@@ -1035,7 +1266,10 @@ export class Game {
         biteDamage: Math.min(62, (30 + (lvl - 1) * 1.6) * (def ? def.bite || 1 : 1)),
         aggroRadius: Math.min(11.5, 8.2 + (lvl - 1) * 0.25),
         night: this.night,
-        openMouth: this.night ? false : i === 1 || isBoss ? false : i === 0 ? true : undefined,
+        isGuard,
+        armor: !!(def && def.armor),
+        sleepy: isGuard ? true : undefined,
+        openMouth: isGuard ? false : this.night ? false : i === 1 || isBoss ? false : i === 0 ? true : undefined,
         hooks,
       });
 
@@ -1387,9 +1621,32 @@ export class Game {
       }
 
       if (code === 'Space') {
-        // Свободного рывка нет, а QTE теперь только на ЛКМ: Пробел в игре ничего не делает
-        if (this.mode === 'playing') e.preventDefault();
+        // Свободного рывка нет, а QTE теперь только на ЛКМ: Пробел в игре ничего не делает,
+        // кроме селфи-режима: там он мгновенно делает кадр
+        if (this.mode === 'playing') {
+          e.preventDefault();
+          if (this.gameMode === 'selfie' && this.selfiePose) this.completeSelfie(this.selfiePose.croc);
+        }
         return;
+      }
+
+      // Селфи-режим: пока герой позирует, Q/E и 1-3 переключают позу
+      if (this.mode === 'playing' && this.gameMode === 'selfie' && this.selfiePose) {
+        if (code === 'KeyQ') {
+          e.preventDefault();
+          this.cycleSelfiePose(-1);
+          return;
+        }
+        if (code === 'KeyE') {
+          e.preventDefault();
+          this.cycleSelfiePose(1);
+          return;
+        }
+        if (code === 'Digit1' || code === 'Digit2' || code === 'Digit3') {
+          e.preventDefault();
+          this.setSelfiePose(Number(code.slice(5)) - 1);
+          return;
+        }
       }
 
       if (code === 'Escape') {
@@ -1668,6 +1925,8 @@ export class Game {
     this.viewmodel.setPoopLoaded(false);
     this.clearPoops();
     this.clearEggs();
+    this.eggNestPos = gm === 'eggs' ? this.pickEggNest() : null;
+    if (this.selfiePose) this.endSelfiePose();
     this.selfieActive = null;
     this.selfieFlash = 0;
     this.resetTikTok();
@@ -1823,6 +2082,7 @@ export class Game {
     this.ending = null;
     this.streak = 0;
     this.clearEggs();
+    if (this.selfiePose) this.endSelfiePose();
     this.selfieActive = null;
     if (this.world.setWeather) this.world.setWeather('sunset');
     else if (this.world.setNight) this.world.setNight(false);
@@ -1868,6 +2128,7 @@ export class Game {
     // Победа без гибели продлевает серию: следующая смена станет сложнее
     this.streak = (this.streak || 0) + 1;
     this.clearEggs();
+    if (this.selfiePose) this.endSelfiePose();
     this.selfieActive = null;
     this.clipPulse(0.95, '#50fa7b', 'win');
     // Если в момент победы другая пасть была в прыжке, QTE снимаем: иначе полоса и слоу-мо остались бы поверх финала
@@ -1981,6 +2242,7 @@ export class Game {
     this.deathStreak = this.streak || 0;
     this.streak = 0;
     this.clearEggs();
+    if (this.selfiePose) this.endSelfiePose();
     this.selfieActive = null;
     this.clipPulse(1.0, '#ff4d6d', 'death');
     this.operatorShutUp();
@@ -2011,6 +2273,9 @@ export class Game {
     this.hitSlow = 0;
     this.deathRollSign = Math.random() < 0.5 ? 1 : -1;
     this.deathOrbitSide = Math.random() < 0.5 ? 1 : -1;
+    // Степень разрывания тела (0..1) и крокодилы, которые подходят рвать героя
+    this.deathTear = 0;
+    this.deathFeeders = [];
     this.pendingGameoverSound = 0.42;
     // Ближайший крокодил в момент гибели: от него камера отъезжает по дуге, чтобы не лезть в текстуры
     let nearCroc = null;
@@ -2052,6 +2317,27 @@ export class Game {
     }
     this.deathBiteT = -1;
     this.deathEater = null;
+    // Двое-трое ближайших сухопутных крокодилов (кроме того, что погнался за оператором)
+    // остаются у тела и рвут героя на части после приземления
+    if (land.length > 1) {
+      const p = this.player;
+      const cand = land
+        .filter((c) => c !== this.deathEater)
+        .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
+      const pick = cand.slice(0, Math.min(3, cand.length));
+      for (const c of pick) {
+        c._deathFeed = true;
+        c._deathBit = false;
+        // Ночная соня тоже проснётся на запах крови
+        c.sleepy = false;
+        c.baskOpen = false;
+        c.attackCooldown = rand(0.25, 0.7);
+        if (c.state !== 'chase' && c.state !== 'windup' && c.state !== 'lunge' && c.state !== 'recover') {
+          c.setState('chase');
+        }
+        this.deathFeeders.push(c);
+      }
+    }
     this._deathChat = 0;
     this._eaterBit = false;
     this._prevFriendPhase = '';
@@ -2119,25 +2405,55 @@ export class Game {
       p.vx = 0;
       p.vz = 0;
     }
+    // После приземления крокодилы набрасываются на тело: разрывание нарастает само,
+    // а каждый укус (ниже в updateDyingCrocs) рывком продвигает его вперёд
+    if (this.deathT > landAt + 0.25) {
+      const feed = clamp((this.deathT - landAt - 0.25) / 3.0, 0, 1) * 0.86;
+      if (feed > this.deathTear) this.deathTear = feed;
+    }
   }
 
-  /** Крокодилы во время гибели: один (если есть) гонится за оператором, остальные замирают. */
+  /** Крокодилы во время гибели: один гонится за оператором, остальные подходят рвать тело. */
   updateDyingCrocs(dt) {
     if (dt <= 0) return;
     const f = this.friend;
     const e = this.deathFriendEaten ? this.deathEater : null;
     const chasing = !!e && this.deathBiteT < 0;
-    if (e && f) {
-      this._deathTarget.x = f.x;
-      this._deathTarget.z = f.z;
-    }
+    const p = this.player;
+    const landAt = HIT_T * HIT_LAND_AT;
+    const feedOn = this.deathT > landAt * 0.72;
+    if (!this._deathFeedTarget) this._deathFeedTarget = new THREE.Vector3();
     for (const c of this.crocs) {
       if (c === e) {
         // До укуса едак гонится за оператором, после укуса доедает и остаётся мордой к нему
+        if (f) {
+          this._deathTarget.x = f.x;
+          this._deathTarget.z = f.z;
+        }
         c.update(dt, { playerPos: this._deathTarget, playerActive: chasing, playerSneaking: false });
         c.clampLand(false);
+      } else if (c._deathFeed && feedOn) {
+        // Подходит к телу, встаёт мордой и с выпадом вцепляется в него
+        this._deathFeedTarget.x = p.x;
+        this._deathFeedTarget.z = p.z;
+        c.update(dt, { playerPos: this._deathFeedTarget, playerActive: true, playerSneaking: false });
+        c.clampLand(false);
+        const bitNow = c.state === 'lunge' && c.biteResolved;
+        if (bitNow && !c._deathBit) {
+          // Укус по телу: рывок, кровь, песок, тряска камеры и тело рвут дальше
+          const mouth = c.getMouthWorld(new THREE.Vector3());
+          const dx = p.x - c.x;
+          const dz = p.z - c.z;
+          const dl = Math.hypot(dx, dz) || 1;
+          this.fx.bloodBurst(mouth, new THREE.Vector3(dx / dl, 0.75, dz / dl), 16);
+          this.fx.sandPuff(new THREE.Vector3(p.x, 0.07, p.z), 6);
+          this.sound.play('snap', { vol: 0.85, rate: rand(0.82, 1.02), minGap: 120 });
+          this.trauma = Math.min(1, this.trauma + 0.35);
+          this.deathTear = Math.min(1, this.deathTear + 0.16);
+        }
+        c._deathBit = bitNow;
       } else {
-        c.update(dt, { playerPos: this.player, playerActive: false, playerSneaking: false });
+        c.update(dt, { playerPos: p, playerActive: false, playerSneaking: false });
       }
     }
     if (!chasing || !f) return;
@@ -2169,6 +2485,12 @@ export class Game {
     }
     this._eaterBit = false;
     this.deathEater = null;
+    for (const c of this.deathFeeders || []) {
+      c._deathFeed = false;
+      c._deathBit = false;
+      if (c.state === 'windup' || c.state === 'recover') c.setState('idle');
+    }
+    this.deathFeeders = [];
   }
 
   showGameOver() {
@@ -2884,7 +3206,19 @@ export class Game {
             ? { x: this.deathEater.x, z: this.deathEater.z }
             : null,
       });
+      // Селфи-режим: пока герой позирует, герой виден, лопата убрана, а камера — фотоаппарат
+      if (mode === 'playing' && this.gameMode === 'selfie') {
+        if (this.selfiePose) {
+          if (this.avatar) this.avatar.group.visible = true;
+          this.viewmodel.setVisible(false);
+          this.updateSelfieCamera(dt, time);
+        } else {
+          if (this.avatar) this.avatar.group.visible = false;
+          this.viewmodel.setVisible(true);
+        }
+      }
     }
+    const posing = mode === 'playing' && this.gameMode === 'selfie' && !!this.selfiePose;
     if (this.avatar) {
       const rightDot = (p.leanDirX || 0) * Math.cos(p.yaw) - (p.leanDirZ || 0) * Math.sin(p.yaw);
       // QTE-уворот: модель героя догоняет новую точку за 0.22 с, а на контратаке проигрывает замах и удар
@@ -2922,6 +3256,10 @@ export class Game {
         dead: mode === 'dying' || mode === 'gameover' || mode === 'clip',
         deathT: this.deathT,
         deathSide: this.deathRollSign,
+        tearK: this.deathTear || 0,
+        selfieK: posing ? 1 : 0,
+        selfiePose: posing ? this.selfiePose.pose : 0,
+        selfieT: posing ? this.selfiePose.t : 0,
       };
       if (ending) {
         // Финал смены: модель героя бежит к забору по своему пути, пока оператор снимает его отходя
@@ -3040,6 +3378,12 @@ export class Game {
     if (this.qte) {
       this.attackHeld = false;
       return this.tryQte() ? 'qte' : null;
+    }
+    // Селфи-режим: кнопка действия (ЛКМ или тап) делает кадр, пока герой позирует
+    if (this.gameMode === 'selfie' && this.selfiePose) {
+      this.attackHeld = false;
+      this.completeSelfie(this.selfiePose.croc);
+      return 'selfie';
     }
     const p = this.player;
     const loaded = p.sandLoaded || this.pooped;
@@ -3276,6 +3620,20 @@ export class Game {
     });
     const impact = target.getImpactWorld(new THREE.Vector3());
 
+    if (result.blocked) {
+      // Броня босса: обычный бонк отскочил, нужен крит или говно
+      const PB = TEXTS.popups;
+      this.fx.bonkBurst(impact, this.camera.position);
+      this.fx.ring(impact, 0xbfd4ff, 1.5, 0.3);
+      this.popup(impact, PB.armorBlock, 'bonk', PB.armorBlockSub);
+      this.clipPulse(0.35, '#bfd4ff', 'bonk');
+      this.viewmodel.onHit(false);
+      this.sound.play('bonk', { vol: 0.75, rate: 1.25, minGap: 0 });
+      this.trauma = Math.min(1, this.trauma + 0.35);
+      this.pushChat(PB.armorBlockToast, false);
+      return;
+    }
+
     const mult = this.registerCombo();
     const base = result.chased ? SHOVEL.chaseScore : sneak ? NIGHT.sneakScore : crit ? SHOVEL.critScore : stink ? POOP.hitScore : SHOVEL.score;
     const pts = base * mult;
@@ -3503,7 +3861,8 @@ export class Game {
 
   resolveSandInMouth(c, isPoop = false) {
     const mouth = c.getMouthWorld(new THREE.Vector3());
-    c.sandInMouth();
+    // Босса один бросок в пасть не нейтрализует: только злит и ненадолго сбивает с толку
+    const res = c.sandInMouth(isPoop, { stun: isPoop ? POOP.stun * 0.45 : 0.42 });
     this.hideTutorial();
 
     const mult = this.registerCombo();
@@ -3525,14 +3884,16 @@ export class Game {
 
     let sub = `+${formatScore(pts)}${mult > 1 ? `  ×${mult}` : ''}`;
     if (isPoop) sub += TEXTS.popups.poopFaceTag;
-    if (c.isBoss) sub += TEXTS.popups.bossDownTag;
+    if (c.isBoss) sub += res.fled ? TEXTS.popups.bossDownTag : TEXTS.popups.bossResistTag;
     this.popup(mouth, isPoop ? pick(POOP_WORDS) : pick(SAND_WORDS), isPoop ? 'poop' : 'sand', sub);
     this.clipPulse(isPoop ? 0.9 : 0.72, isPoop ? '#d9a25c' : '#00f2ea', isPoop ? 'poop' : 'sand');
 
     this.sound.play('sandHit', { vol: 1.0, minGap: 0, rate: isPoop ? 0.7 : 1 });
     this.trauma = Math.min(1, this.trauma + (isPoop ? 0.42 : 0.3));
     this.fovPunch += isPoop ? 4.4 : 3.2;
-    this.pushChat(isPoop ? TEXTS.popups.poopFaceToast : TEXTS.popups.sandFaceToast, true);
+    this.pushChat(c.isBoss && !res.fled
+      ? TEXTS.popups.bossResistToast
+      : isPoop ? TEXTS.popups.poopFaceToast : TEXTS.popups.sandFaceToast, true);
     if (mult >= 4) this.operatorSay('combo');
     else this.operatorSay(isPoop ? 'poop' : 'sand');
     this.hitStop = Math.max(this.hitStop, isPoop ? 0.09 : 0.06);
@@ -3562,13 +3923,14 @@ export class Game {
       const pt = TEXTS.popups;
       let sub = `+${formatScore(pts)}${mult > 1 ? `  ×${mult}` : ''}${pt.faceTag}`;
       if (res.fled) sub += pt.stinkTag;
+      if (c.isBoss && !res.fled) sub += pt.bossResistTag;
       this.popup(face, pick(POOP_WORDS), 'poop', sub);
       this.clipPulse(0.6, '#d9a25c', 'poop');
       this.trauma = Math.min(1, this.trauma + 0.26);
       this.fovPunch += 3.2;
       this.hitStop = Math.max(this.hitStop, 0.055);
       this.sound.play('sandHit', { vol: 0.9, rate: 0.78, minGap: 0 });
-      this.pushChat(res.fled ? pt.stinkToast : pt.poopFaceToast2, true);
+      this.pushChat(res.fled ? pt.stinkToast : c.isBoss ? pt.bossResistToast : pt.poopFaceToast2, true);
       this.operatorSay(mult >= 4 ? 'combo' : 'poop');
       if (res.fled) {
         if (!this.night) this.alertNearby(c, 7, 0.28);
@@ -4332,6 +4694,39 @@ export class Game {
     }
   }
 
+  /** Камера селфи-режима: фотоаппарат со стороны кадрирует героя в позе и спящего крокодила. */
+  updateSelfieCamera(dt, time) {
+    const sp = this.selfiePose;
+    if (!sp) return;
+    const p = this.player;
+    const c = sp.croc;
+    const cam = this.camera;
+    const mouth = c.getMouthWorld(_selfieMouth);
+    let mdx = mouth.x - c.x;
+    let mdz = mouth.z - c.z;
+    const mdl = Math.hypot(mdx, mdz) || 1;
+    mdx /= mdl;
+    mdz /= mdl;
+    const mx = (p.x + mouth.x) * 0.5 + mdx * 0.1;
+    const mz = (p.z + mouth.z) * 0.5 + mdz * 0.1;
+    const side = sp.side || 1;
+    const close = sp.pose === 1 ? 0.55 : 0;
+    const dist = 2.9 - close + Math.sin(time * 0.45) * 0.05;
+    const back = 0.35 - close * 0.5;
+    cam.position.set(
+      mx - mdz * side * dist + mdx * back + Math.sin(time * 0.55) * 0.05,
+      (sp.pose === 1 ? 1.02 : 1.14) + Math.sin(time * 0.7) * 0.02,
+      mz + mdx * side * dist + mdz * back + Math.cos(time * 0.47) * 0.05
+    );
+    const lookY = sp.pose === 1 ? Math.min(1.08, Math.max(0.78, mouth.y + 0.3)) : 1.0;
+    cam.rotation.order = 'YXZ';
+    cam.lookAt(mx, lookY, mz);
+    cam.rotateZ(side * 0.035 + Math.sin(time * 0.6) * 0.012);
+    const wantFov = sp.pose === 1 ? 36 : 42;
+    cam.fov += (wantFov - cam.fov) * (1 - Math.exp(-(dt || 0.016) * 6));
+    cam.updateProjectionMatrix();
+  }
+
   updateCamera(realDt, time, dying = false) {
     const p = this.player;
     const cam = this.camera;
@@ -4925,10 +5320,11 @@ export class Game {
     const P = TEXTS.modes.popups;
     let modeText = info.rule || '';
     if (gm === 'selfie') {
-      const c = this.selfieActive;
-      if (c) {
-        const n = clamp(Math.round(((c.selfieT || 0) / SELFIE_HOLD) * 8), 0, 8);
-        modeText = `🤳 ${P.selfieAim} ${'▰'.repeat(n)}${'▱'.repeat(8 - n)}`;
+      const sp = this.selfiePose;
+      if (sp) {
+        const n = clamp(Math.round((sp.t / SELFIE_HOLD) * 8), 0, 8);
+        const poseName = TEXTS.modes.selfiePoses.names[sp.pose] || '';
+        modeText = `🤳 ${poseName} ${'▰'.repeat(n)}${'▱'.repeat(8 - n)}`;
       }
     } else if (gm === 'boss' && this.bossDef) {
       modeText = `👑 ${this.bossDef.name}: ${this.bossDef.trait}`;
@@ -5352,8 +5748,8 @@ export class Game {
         this._prevFriendPhase = fp;
       }
       // После укуса другу хватает пары секунд на песке, дольше ждать нечего
-      if (this.deathBiteT >= 0 && this.deathDur > this.deathBiteT + DEATH.fallT + 2.0) {
-        this.deathDur = this.deathBiteT + DEATH.fallT + 2.0;
+      if (this.deathBiteT >= 0 && this.deathDur > this.deathBiteT + DEATH.fallT + 2.4) {
+        this.deathDur = this.deathBiteT + DEATH.fallT + 2.4;
       }
       // Затемнение в конце записи и обрыв на экране «ТЕБЯ СЪЕЛИ»
       if (this.recorder) {
@@ -5466,7 +5862,7 @@ export class Game {
       this.updateProjectiles(simDt);
       this.updatePoops(simDt, time);
       this.updateEggs(simDt, time);
-      this.updateSelfie(simDt);
+      this.updateSelfie(simDt, time);
       if (this.mode !== 'playing') return;
 
       // Условие победы зависит от режима: бассейн, все яйца или все селфи

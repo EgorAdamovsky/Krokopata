@@ -892,5 +892,7 @@ export function voiceMeta(key, lang = 'ru') {
   }
   const old = VOICE_RU_LEGACY[key];
   if (old) return { ...old };
-  return null;
+  // Новые реплики оператора записаны в MP3 и лежат в VOICE: для русского
+  // сначала берём старый WAV, если его нет - общий MP3-набор
+  return { ...base };
 }

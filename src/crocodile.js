@@ -60,6 +60,9 @@ export class Crocodile {
     this.id = opts.id;
     this.name = opts.name;
     this.isBoss = !!opts.isBoss;
+    this.isGuard = !!opts.isGuard;
+    // Броня (Билли Гавиаллингтон): обычный бонк не проходит, только крит или говно
+    this.armor = !!opts.armor;
     this.hooks = opts.hooks || {};
     this.color = opts.color ?? 0x537d3a;
 
@@ -81,7 +84,7 @@ export class Crocodile {
     this.scuteRows = opts.scuteRows ?? (Math.random() < 0.5 ? 1 : 2);
     this.fangScale = opts.fangScale ?? rand(0.8, 1.3);
     this.night = !!opts.night;
-    this.sleepy = !!opts.night && !this.isBoss;
+    this.sleepy = opts.sleepy !== undefined ? !!opts.sleepy : !!opts.night && !this.isBoss;
     this.stirTime = opts.stirTime ?? NIGHT.stirTime;
 
     this.x = opts.x;
@@ -123,6 +126,12 @@ export class Crocodile {
     this.stunTime = 0.36;
     this.stunOpen = false;
     this.stinkTime = 0;
+    // Говно на шкуре: сколько секунд крокодил ходит перепачканным и трясёт головой
+    this.poopT = 0;
+    this._poopShown = false;
+    this.poopSplats = [];
+    this.poopMat = null;
+    this.headShakeT = 0;
     this.attackCooldown = rand(0.35, 0.75);
     this.biteResolved = false;
 
@@ -139,6 +148,9 @@ export class Crocodile {
     this.rageT = 0;
     this.rageDur = 2.6;
     this.defeated = false;
+    // Вторая фаза босса: на половине здоровья звереет и ускоряется
+    this.enraged = false;
+    this.enrageAt = this.isBoss ? Math.max(1, Math.ceil(this.maxHp * 0.5)) : 0;
 
     this.swimAngle = 0;
     this.swimRadius = POOL.r - 2.2;
@@ -475,6 +487,37 @@ export class Crocodile {
       delete this.mats[key];
     }
 
+    // --- Говно на шкуре: блямбы на морде, челюсти, спине и боках ---
+    // Появляются, когда в крокодила попали говном, и держатся, пока он не смоется в бассейне.
+    this.poopMat = new THREE.MeshStandardMaterial({ color: 0x5c3d18, roughness: 0.96, metalness: 0, flatShading: true });
+    this.poopSplats = [];
+    const addSplat = (parent, x, y, z, sx, sy, sz, rx = 0, ry = 0, rz = 0) => {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(1, 7, 5), this.poopMat);
+      m.position.set(x, y, z);
+      m.scale.set(sx, sy, sz);
+      m.rotation.set(rx, ry, rz);
+      m.visible = false;
+      parent.add(m);
+      this.poopSplats.push(m);
+    };
+    // Морда: большая лепёшка на носу, потёки на щеке, кончике морды и по бокам
+    addSplat(this.headPivot, 0.02, 0.17, 0.6, 0.26, 0.065, 0.3);
+    addSplat(this.headPivot, 0.2, 0.1, 0.86, 0.13, 0.05, 0.17, 0.2, 0, -0.3);
+    addSplat(this.headPivot, -0.15, 0.06, 1.1, 0.1, 0.045, 0.12, 0, 0, 0.25);
+    addSplat(this.headPivot, -0.31, 0.06, 0.34, 0.075, 0.17, 0.2, 0, 0, 0.2);
+    addSplat(this.headPivot, 0.27, -0.03, 0.3, 0.1, 0.13, 0.17, 0, 0, -0.25);
+    addSplat(this.headPivot, -0.06, 0.13, 0.34, 0.1, 0.045, 0.12);
+    // Челюсть
+    addSplat(this.jawPivot, 0.05, -0.02, 0.46, 0.14, 0.04, 0.2, 0.12, 0, 0.1);
+    addSplat(this.jawPivot, -0.16, -0.03, 0.22, 0.09, 0.04, 0.14, 0, 0, 0.2);
+    // Спина и бока
+    addSplat(this.bodySegs[0], 0.12, 1.09, 0.0, 0.19, 0.055, 0.21, 0, 0.3, 0.12);
+    addSplat(this.bodySegs[1], -0.2, 1.07, 0.0, 0.16, 0.055, 0.2, 0, 0, -0.3);
+    addSplat(this.bodySegs[1], 0.0, 1.08, -0.18, 0.1, 0.045, 0.13);
+    addSplat(this.bodySegs[2], 0.28, 1.02, 0.02, 0.14, 0.06, 0.19, 0, 0, 0.35);
+    addSplat(this.bodySegs[2], -0.1, 1.09, 0.12, 0.1, 0.045, 0.12);
+    addSplat(this.bodySegs[3], 0.18, 1.05, -0.04, 0.11, 0.05, 0.14, 0, 0, 0.2);
+
     // --- Красное кольцо-телеграф под крокодилом ---
     this.alertRing = new THREE.Group();
     const fill = new THREE.Mesh(new THREE.CircleGeometry(1.2, 26), M.ringFill);
@@ -634,6 +677,19 @@ export class Crocodile {
 
   takeShovelHit(dirX, dirZ, opts = {}) {
     const crit = !!opts.crit;
+    const stink = !!opts.stink;
+    // Броня: обычный бонк отскакивает без урона, пробивают только криты и говно
+    if (this.armor && !crit && !stink) {
+      this.flash = 0.6;
+      this.squash = 0.5;
+      this.hitWhip = 0.4;
+      this.hitSide = Math.random() < 0.5 ? 1 : -1;
+      this.hopTime = HOP_DUR;
+      this.hopAmp = -0.08;
+      this.knockX += dirX * 1.2;
+      this.knockZ += dirZ * 1.2;
+      return { fled: false, chased: false, hpLeft: this.hp, dmg: 0, crit: false, stink: false, blocked: true };
+    }
     this.flash = crit ? 1.5 : 1;
     // Лопата бьёт сверху вниз: крокодила вдавливает в песок, он расплющивается и отпружинивает
     this.squash = crit ? 2.1 : 1.5;
@@ -650,12 +706,24 @@ export class Crocodile {
     const dmg = opts.dmg ?? (crit ? 2 : 1);
     const wasFleeing = this.state === 'flee';
     this.hp = Math.max(0, this.hp - dmg);
-    const stink = !!opts.stink;
+    if (this.isBoss && !wasFleeing && !this.enraged && this.hp > 0 && this.hp <= this.enrageAt) {
+      // Вторая фаза: босс звереет, ускоряется и бьёт злее
+      this.enraged = true;
+      this.chaseSpeed *= 1.18;
+      this.lungeSpeed *= 1.12;
+      this.windupTime = Math.max(0.5, this.windupTime * 0.84);
+      this.turnSpeed *= 1.1;
+      this.hooks.onEnrage?.(this);
+    }
     if (wasFleeing) {
       // Догнал убегающего: он спотыкается, замирает с открытой пастью, а потом снова рвётся к воде
       this.stunOpen = true;
       this.stunTime = opts.stunTime ?? (crit ? SHOVEL.chaseCritStun : SHOVEL.chaseStun);
       this.stinkTime = stink ? this.stunTime : 0;
+      if (stink) {
+        this.poopSplat(20);
+        this.headShakeT = Math.max(this.headShakeT, this.stunTime + 0.5);
+      }
       this.defeated = true;
       this.rageT = 0;
       this.setState('stunned');
@@ -670,23 +738,44 @@ export class Crocodile {
     this.defeated = false;
     this.rageT = this.rageDur;
     this.stunOpen = crit || stink;
-    this.stunTime = opts.stunTime ?? (crit ? 0.95 : 0.36);
+    this.stunTime = opts.stunTime ?? (crit ? 0.95 : (stink ? 1.1 : 0.36));
+    if (stink) {
+      this.stinkTime = this.stunTime;
+      this.poopSplat(20);
+      this.headShakeT = Math.max(this.headShakeT, this.stunTime + 0.5);
+    }
     this.setState('stunned');
     return { fled: false, hpLeft: this.hp, dmg, crit, stink };
   }
 
-  sandInMouth() {
-    if (this.inPool || this.state === 'flee' || this.state === 'dive') return false;
+  sandInMouth(isPoop = false, opts = {}) {
+    if (this.inPool || this.state === 'flee' || this.state === 'dive') return { fled: false, boss: false };
     this.flash = 1.35;
     this.squash = 1.15;
     this.hitWhip = 0.9;
     this.hopTime = HOP_DUR;
     this.hopAmp = 0.3;
-    const kb = this.isBoss ? 0.7 : 1.0;
+    const kb = this.isBoss ? 0.5 : 1.0;
     this.knockX -= Math.sin(this.yaw) * 4.8 * kb;
     this.knockZ -= Math.cos(this.yaw) * 4.8 * kb;
+    if (isPoop) {
+      this.poopSplat(20);
+      this.headShakeT = Math.max(this.headShakeT, 1.2);
+    }
+    if (this.isBoss) {
+      // Босс не сдаётся от одного броска: песок или говно в пасть только злит,
+      // ненадолго вырубает и заставляет трясти головой, а атака при этом сбивается
+      this.defeated = false;
+      this.rageT = this.rageDur;
+      this.stunOpen = false;
+      this.stunTime = opts.stun ?? (isPoop ? 0.6 : 0.42);
+      this.stinkTime = isPoop ? this.stunTime : 0;
+      this.headShakeT = Math.max(this.headShakeT, this.stunTime + 0.5);
+      this.setState('stunned');
+      return { fled: false, boss: true };
+    }
     this.startFlee();
-    return true;
+    return { fled: true, boss: false };
   }
 
   /**
@@ -697,15 +786,21 @@ export class Crocodile {
     if (this.inPool || this.state === 'flee' || this.state === 'dive') return { hit: false, fled: false, hpLeft: this.hp };
     const stink = !!opts.stink;
     const dmg = opts.dmg ?? 0;
+    const bossKb = this.isBoss ? 0.45 : 1;
     this.flash = stink ? 1.25 : 0.55;
     this.squash = stink ? 1.25 : 0.7;
     this.hitWhip = stink ? 1.15 : 0.4;
     this.hitSide = Math.random() < 0.5 ? 1 : -1;
     this.hopTime = HOP_DUR;
     this.hopAmp = stink ? 0.24 : 0.1;
-    this.stunOpen = stink;
-    this.knockX += dirX * (stink ? 4.4 : 2.2);
-    this.knockZ += dirZ * (stink ? 4.4 : 2.2);
+    // Босс не замирает с распахнутой пастью от одного броска
+    this.stunOpen = stink && !this.isBoss;
+    this.knockX += dirX * (stink ? 4.4 : 2.2) * bossKb;
+    this.knockZ += dirZ * (stink ? 4.4 : 2.2) * bossKb;
+    if (stink) {
+      this.poopSplat(20);
+      this.headShakeT = Math.max(this.headShakeT, 1.4);
+    }
 
     this.hp = Math.max(0, this.hp - dmg);
     if (this.hp <= 0) {
@@ -713,12 +808,15 @@ export class Crocodile {
       return { hit: true, fled: true, hpLeft: 0 };
     }
 
-    // Получил по морде и остался жив: злится
+    // Получил по морде и остался жив: злится. Атака сбивается, а босс ещё и
+    // выходит из оглушения заметно быстрее обычного крокодила
     this.rageT = this.rageDur;
-    this.stunTime = opts.stun ?? (stink ? 1.2 : 0.42);
+    let stun = opts.stun ?? (stink ? 1.2 : 0.42);
+    if (this.isBoss) stun = Math.max(0.3, stun * 0.45);
+    this.stunTime = stun;
     this.stinkTime = stink ? this.stunTime : 0;
     this.setState('stunned');
-    return { hit: true, fled: false, hpLeft: this.hp };
+    return { hit: true, fled: false, hpLeft: this.hp, boss: this.isBoss };
   }
 
   getMouthWorld(out) {
@@ -795,6 +893,19 @@ export class Crocodile {
     this.setState('dive');
   }
 
+  /** Показать или скрыть говно на шкуре. */
+  _showPoop(show) {
+    this._poopShown = show;
+    if (!this.poopSplats) return;
+    for (const m of this.poopSplats) m.visible = show;
+  }
+
+  /** Перепачкать крокодила говном: блямбы на шкуре видны несколько секунд. */
+  poopSplat(dur = 18) {
+    this.poopT = Math.max(this.poopT, dur);
+    if (!this._poopShown) this._showPoop(true);
+  }
+
   enterSwim(angleFromCenter) {
     this.inPool = true;
     this.hp = 0;
@@ -802,6 +913,10 @@ export class Crocodile {
     this.stunOpen = false;
     this.defeated = false;
     this.rageT = 0;
+    // В воде говно смывается
+    this.poopT = 0;
+    this.headShakeT = 0;
+    this._showPoop(false);
     this.knockX = 0;
     this.knockZ = 0;
     this.swimAngle = angleFromCenter;
@@ -831,6 +946,11 @@ export class Crocodile {
     if (this.hopTime > 0) this.hopTime = Math.max(0, this.hopTime - dt);
     if (this.stinkTime > 0) this.stinkTime = Math.max(0, this.stinkTime - dt);
     if (this.rageT > 0) this.rageT = Math.max(0, this.rageT - dt);
+    if (this.headShakeT > 0) this.headShakeT = Math.max(0, this.headShakeT - dt);
+    if (this.poopT > 0) {
+      this.poopT = Math.max(0, this.poopT - dt);
+      if (this.poopT === 0) this._showPoop(false);
+    }
 
     switch (this.state) {
       case 'idle': {
@@ -1273,7 +1393,8 @@ export class Crocodile {
     const nightEye = this.night ? (sleeping ? 0.05 : state === 'idle' ? 0.55 : 1.15) : 0;
     this.mats.eye.emissiveIntensity = 0.55 + this.eyeGlow * 1.15 + nightEye;
 
-    // Пасть
+    // Пасть (селфи-режим может приоткрыть её для позы «голова в пасть»)
+    if (typeof this.mouthOverride === 'number') this.mouthTarget = this.mouthOverride;
     const mouthSpeed = state === 'lunge' ? 38 : state === 'recover' ? 9 : 11;
     this.mouthOpen += (this.mouthTarget - this.mouthOpen) * (1 - Math.exp(-dt * mouthSpeed));
     let jawAngle = this.mouthOpen;
@@ -1438,7 +1559,7 @@ export class Crocodile {
     if (state === 'windup') hx -= 0.46 * rear;
     if (state === 'lunge') hx += 0.3 * lungeArc;
     if (state === 'recover') hx += -0.2 + 0.11 * Math.sin(this.animTime * 9.5) - 0.05 * recK;
-    if (state === 'stunned') hx += -0.1 + 0.07 * Math.sin(this.animTime * 14 + 1) + (this.stinkTime > 0 ? 0.05 * Math.sin(this.stateTime * 17) : 0);
+    if (state === 'stunned') hx += -0.1 + 0.07 * Math.sin(this.animTime * 14 + 1) + (this.stinkTime > 0 ? 0.09 * Math.sin(this.stateTime * 23) : 0);
     if (isDive) hx += -0.14 * Math.sin(diveK * Math.PI) + 0.1 * diveK;
     if (raging && state !== 'stunned') {
       // Набычился: голова опущена, рога вперёд
@@ -1470,7 +1591,13 @@ export class Crocodile {
     if (state === 'stunned') {
       const fadeY = Math.max(0, 1 - stunK);
       hy += Math.sin(this.stateTime * 20) * 0.22 * fadeY;
-      if (this.stinkTime > 0) hy += Math.sin(this.stateTime * 31) * 0.1 * fadeY;
+      // Перепачканный говном мотает головой из стороны в сторону, как отбиваясь от вони
+      if (this.stinkTime > 0) hy += Math.sin(this.stateTime * 42) * 0.42 * fadeY;
+    }
+    // Остаточная тряска головой после того, как очухался
+    if (this.headShakeT > 0 && state !== 'stunned') {
+      const hk = Math.min(1, this.headShakeT / 0.5);
+      hy += Math.sin(this.animTime * 44) * 0.3 * hk;
     }
     if (state === 'windup') {
       hy = hy * 0.25 + Math.sin(this.animTime * 38) * 0.03 * windK;
@@ -1486,6 +1613,10 @@ export class Crocodile {
     if (state === 'stunned') {
       const fadeZ = Math.max(0, 1 - stunK);
       hz += Math.sin(this.stateTime * 17) * 0.12 * fadeZ + Math.sin(this.stateTime * 23) * 0.06 * fadeZ;
+      if (this.stinkTime > 0) hz += Math.sin(this.stateTime * 38) * 0.14 * fadeZ;
+    }
+    if (this.headShakeT > 0 && state !== 'stunned') {
+      hz += Math.sin(this.animTime * 39) * 0.1 * Math.min(1, this.headShakeT / 0.5);
     }
     if (state === 'windup') hz += Math.sin(this.animTime * 40) * 0.03 * windK;
     if (state === 'lunge') hz += Math.sin(lungeK * Math.PI) * -0.13 * this.hitSide;

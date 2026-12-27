@@ -102,6 +102,14 @@
         <div class="qte__bar" id="qteBar" aria-hidden="true"><i class="qte__zone" id="qteZone"></i><i class="qte__mark" id="qteMark"></i></div>
       </div>
 
+      <!-- Селфи-режим: выбор позы и полоска кадра -->
+      <div id="selfieHud" class="selfie-hud hidden" aria-live="polite">
+        <div id="selfieTitle" class="selfie-hud__title"></div>
+        <div id="selfiePoses" class="selfie-hud__poses"></div>
+        <div class="selfie-hud__bar"><i id="selfieBarFill"></i></div>
+        <div id="selfieHint" class="selfie-hud__hint"></div>
+      </div>
+
       <button id="musicBtn" class="mute-btn mute-btn--music" type="button" data-title="a11y.musicTitle" data-aria-label="a11y.musicBtn">🎵</button>
       <button id="muteBtn" class="mute-btn" type="button" data-title="a11y.muteTitle" data-aria-label="a11y.muteBtn">🔊</button>
 

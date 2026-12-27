@@ -29,9 +29,9 @@ export const DEATH = {
   catchDist: 4.3,  // крокодил подобрался, друг замирает и оборачивается
   chaseSpeed: 7.4, // скорость крокодила, который погнался за оператором
   fallT: 0.55,     // телефон падает на песок
-  fadeT: 0.6,      // затемнение в конце записи
-  escapeEnd: 4.4,  // конец записи, если друг убежал
-  eatenEnd: 7.0,   // конец записи, если друга съели (обычно обрывается раньше, после укуса)
+  fadeT: 0.85,     // затемнение в конце записи
+  escapeEnd: 5.6,  // конец записи, если друг убежал: успевает показать, как героя рвут
+  eatenEnd: 8.2,   // конец записи, если друга съели (обычно обрывается раньше, после укуса)
 };
 // Уворот в QTE (реальное время): резкий уход в бок, короткая задержка в низком выпаде
 // и подъём. Общая с game.js длительность, чтобы сброс совпадал с анимацией.
@@ -531,6 +531,11 @@ export function createFriend(scene) {
       this.selfieK = 0;
       this.aimK = 0;
       this.fearK = 0;
+      // Сглаженная точка взгляда и крен камеры: без рывков на поворотах
+      this.camX = null;
+      this.camY = null;
+      this.camZ = null;
+      this.camRoll = 0;
       // После гибели телефон мог остаться лежать на песке: возвращаем его в руку
       this._deathInit = false;
       this._fallSet = false;
@@ -1003,29 +1008,30 @@ export function createFriend(scene) {
       const ak = clamp(this.aimK, 0, 1);
       const fear = clamp(this.fearK, 0, 1);
       // Когда герой лезет наверх, оператор чуть поднимает телефон, чтобы видеть его поверх жерди
-      const bounce = Math.abs(Math.sin(this.phase)) * 0.05 * this.moveK;
+      const bounce = Math.abs(Math.sin(this.phase)) * 0.03 * this.moveK;
       camera.position.set(
-        CAM_HOME.x + selfie * 0.12 + Math.sin(time * 2.3) * 0.012,
-        CAM_HOME.y + clamp(lift * 0.26, 0, 0.45) + selfie * 0.24 + bounce + Math.sin(time * 1.9) * 0.008,
+        CAM_HOME.x + selfie * 0.12 + Math.sin(time * 0.9) * 0.006,
+        CAM_HOME.y + clamp(lift * 0.26, 0, 0.45) + selfie * 0.24 + bounce + Math.sin(time * 1.4) * 0.004,
         CAM_HOME.z - selfie * 0.66,
       );
       const lead = info.dead ? 0.3 : climbing ? 0.02 : BEHIND_LEAD + (FRONT_LEAD - BEHIND_LEAD) * fk;
-      // Рука дрожит: медленный дрейф, мелкая дрожь и быстрая тряска, когда рядом пасть
-      const shake = 1 + ak * 0.9 + fear * 0.8;
+      // Камера стабильнее: лёгкий дрейф в покое, дрожь усиливается только у пасти
+      const shake = 0.22 + ak * 0.55 + fear * 0.5;
       let lookX = p.x + fwdX * lead
-        + Math.sin(time * 7.1) * 0.04 * shake + Math.sin(time * 12.7 + 1.3) * 0.014 * shake
-        + Math.sin(time * 23.3 + 0.4) * 0.01 * ak
-        + clamp(this.vx, -6, 6) * 0.03;
+        + Math.sin(time * 1.1) * 0.016 + Math.sin(time * 2.7 + 1.3) * 0.008 * (0.4 + ak)
+        + Math.sin(time * 7.1) * 0.012 * shake + Math.sin(time * 12.7 + 1.3) * 0.004 * shake
+        + Math.sin(time * 23.3 + 0.4) * 0.004 * ak
+        + clamp(this.vx, -6, 6) * 0.012;
       let lookY = 1.06 - cr * 0.38 + lift * 1.02
-        + Math.sin(time * 8.3 + 0.7) * 0.032 * shake + Math.sin(time * 15.1) * 0.011 * shake;
+        + Math.sin(time * 1.3 + 0.7) * 0.012 + Math.sin(time * 8.3 + 0.7) * 0.01 * shake + Math.sin(time * 15.1) * 0.003 * shake;
       let lookZ = p.z + fwdZ * lead
-        + Math.sin(time * 6.1 + 2.1) * 0.04 * shake
-        + Math.sin(time * 24.7 + 1.9) * 0.01 * ak
-        + clamp(this.vz, -6, 6) * 0.03;
+        + Math.sin(time * 1.4 + 2.1) * 0.016 + Math.sin(time * 2.9 + 2.1) * 0.008 * (0.4 + ak)
+        + Math.sin(time * 6.1 + 2.1) * 0.01 * shake + Math.sin(time * 24.7 + 1.9) * 0.004 * ak
+        + clamp(this.vz, -6, 6) * 0.012;
       if (aim && ak > 0.01) {
-        lookX = mix(lookX, aim.x + Math.sin(time * 21.1) * 0.05 * ak, ak);
-        lookY = mix(lookY, aim.y + Math.sin(time * 18.3 + 0.6) * 0.035 * ak, ak);
-        lookZ = mix(lookZ, aim.z + Math.sin(time * 19.7 + 1.2) * 0.05 * ak, ak);
+        lookX = mix(lookX, aim.x + Math.sin(time * 21.1) * 0.03 * ak, ak);
+        lookY = mix(lookY, aim.y + Math.sin(time * 18.3 + 0.6) * 0.02 * ak, ak);
+        lookZ = mix(lookZ, aim.z + Math.sin(time * 19.7 + 1.2) * 0.03 * ak, ak);
       }
       if (selfie > 0.01) {
         // Селфи: взгляд уходит между лицом оператора и героем, оба в кадре
@@ -1036,15 +1042,27 @@ export function createFriend(scene) {
         lookY = mix(lookY, faceY, selfie * 0.4);
         lookZ = mix(lookZ, faceZ, selfie * 0.42);
       }
-      camera.lookAt(lookX, lookY, lookZ);
-      // Наклон от шагов и бега, на наведении и селфи чуть сильнее
-      camera.rotateZ(
-        Math.sin(time * 1.7) * 0.016 * (1 + ak) +
-        Math.sin(this.phase) * 0.035 * this.moveK +
-        clamp(speed / 8, 0, 1) * 0.02 +
-        Math.sin(time * 13.1) * 0.008 * ak +
-        selfie * Math.sin(time * 2.1) * 0.03,
-      );
+      // Плавное слежение: точка взгляда догоняется без рывков на поворотах и смене ракурса
+      if (this.camX === null) {
+        this.camX = lookX;
+        this.camY = lookY;
+        this.camZ = lookZ;
+      } else {
+        const followK = 1 - Math.exp(-stepDt * (7.5 + ak * 7 + selfie * 2));
+        this.camX += (lookX - this.camX) * followK;
+        this.camY += (lookY - this.camY) * followK;
+        this.camZ += (lookZ - this.camZ) * followK;
+      }
+      camera.lookAt(this.camX, this.camY, this.camZ);
+      // Наклон мягкий, сглаженный: без дрожи от каждого шага
+      const wantRoll =
+        Math.sin(time * 1.1) * 0.007 * (1 + ak) +
+        Math.sin(this.phase) * 0.02 * this.moveK +
+        clamp(speed / 8, 0, 1) * 0.01 +
+        Math.sin(time * 13.1) * 0.003 * ak +
+        selfie * Math.sin(time * 1.6) * 0.02;
+      this.camRoll += (wantRoll - this.camRoll) * (1 - Math.exp(-stepDt * 6));
+      camera.rotateZ(this.camRoll);
       // Зум: покой и селфи шире, на крокодиле и броске камера подъезжает ближе
       const wantFov = mix(FRIEND_FOV + selfie * 10 + fear * 6, 43, ak * 0.85);
       if (Math.abs(camera.fov - wantFov) > 0.02) {
@@ -1214,6 +1232,14 @@ export function createAvatar(scene) {
   const armL = makeArm(-1, hoodie, hoodieDark, skin, hoodieDark);
   const armR = makeArm(1, hoodie, hoodieDark, gloveMat, gloveDark);
   upper.add(armL.shoulder, armR.shoulder);
+  // Исходные места крепления конечностей: при разрывании тела они отъезжают в стороны
+  const AV_BASE = {
+    armL: armL.shoulder.position.clone(),
+    armR: armR.shoulder.position.clone(),
+    legL: legL.hip.position.clone(),
+    legR: legR.hip.position.clone(),
+    head: head.position.clone(),
+  };
 
   // Лопата героя: та же широкая сапёрная, что и у игрока от первого лица.
   // Отдельный узел в корпусе: начало координат на середине черенка, штык смотрит в +Y,
@@ -1287,6 +1313,16 @@ export function createAvatar(scene) {
   mergeRigidTree(root);
   scene.add(root);
 
+  // Лужа крови под телом: появляется после падения и растёт, пока крокодилы рвут героя
+  const bloodPool = new THREE.Mesh(
+    new THREE.CircleGeometry(0.6, 20),
+    new THREE.MeshBasicMaterial({ color: 0x6a0c0a, transparent: true, opacity: 0.82, depthWrite: false })
+  );
+  bloodPool.rotation.x = -Math.PI / 2;
+  bloodPool.position.y = 0.028;
+  bloodPool.visible = false;
+  scene.add(bloodPool);
+
   let moveK = 0;
   let carryCurA = 0;
   let armLZ = -0.1;
@@ -1299,6 +1335,8 @@ export function createAvatar(scene) {
   // Боевая стойка «лопата наготове» и победный подъём лопаты (только для трейлера)
   let readyCur = 0;
   let cheerCur = 0;
+  // Селфи-режим: плавный вход в позу у спящего крокодила
+  let selfieCur = 0;
   // Поза левой руки «схватился за живот»: перебивает хват за черенок во время укуса
   const _bellyS = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.95, 0, 0.68, 'XYZ'));
   const _bellyE = new THREE.Quaternion().setFromEuler(new THREE.Euler(1.7, 0, 0, 'XYZ'));
@@ -1388,6 +1426,7 @@ export function createAvatar(scene) {
       clutchCur = 0;
       readyCur = 0;
       cheerCur = 0;
+      selfieCur = 0;
       // YXZ: сначала поворот по направлению героя, затем кувырок вокруг его поперечной оси
       root.rotation.order = 'YXZ';
       dmg1.visible = false;
@@ -1405,6 +1444,13 @@ export function createAvatar(scene) {
       legR.hip.rotation.z = 0;
       root.position.set(0, 0, 0);
       root.rotation.set(0, 0, 0);
+      armL.shoulder.position.copy(AV_BASE.armL);
+      armR.shoulder.position.copy(AV_BASE.armR);
+      legL.hip.position.copy(AV_BASE.legL);
+      legR.hip.position.copy(AV_BASE.legR);
+      head.position.copy(AV_BASE.head);
+      bloodPool.visible = false;
+      bloodPool.scale.setScalar(1);
     },
 
     update(dt, time, st) {
@@ -1456,6 +1502,12 @@ export function createAvatar(scene) {
         const outK = sstep(QTE_DODGE_T - 0.2, QTE_DODGE_T - 0.02, td);
         dodgeK = inK * (1 - outK);
       }
+      // Боковой кувырок-«бочка»: полный оборот вокруг оси «вперёд» за время уворота,
+      // с поджатыми ногами и подъёмом центра тяжести, чтобы тело не прошло сквозь песок
+      const dodgeT = hasQteDodge ? clamp(st.qteDodgeT / QTE_DODGE_T, 0, 1) : 0;
+      const dodgeRollK = hasQteDodge ? easeInOut(clamp((dodgeT - 0.02) / 0.86, 0, 1)) : 0;
+      const dodgeRoll = -dodgeDir * Math.PI * 2 * dodgeRollK;
+      const dodgeTuck = hasQteDodge ? Math.sin(Math.PI * dodgeT) : 0;
       // Контратака QTE: модель доворачивается к пасти и делает короткий шаг вперёд
       const qteAim = climbing ? 0 : st.qteAim || 0;
       const qteCounter = !climbing && !!st.qteCounter && st.swingT >= 0;
@@ -1504,12 +1556,14 @@ export function createAvatar(scene) {
       // Уворот: широкий боковой выпад — ноги расставлены, нога со стороны ухода
       // подгибается под тело, противоположная выпрямляется и отталкивается.
       const dodgeLeadL = dodgeDir < 0;
-      legL.hip.rotation.z = -0.32 * dodgeK;
-      legR.hip.rotation.z = 0.32 * dodgeK;
-      legL.knee.rotation.x += (dodgeLeadL ? -0.5 : 0.3) * dodgeK;
-      legR.knee.rotation.x += (dodgeLeadL ? 0.3 : -0.5) * dodgeK;
-      legL.hip.rotation.x += (dodgeLeadL ? 0.18 : -0.04) * dodgeK;
-      legR.hip.rotation.x += (dodgeLeadL ? -0.04 : 0.18) * dodgeK;
+      legL.hip.rotation.z = -0.14 * dodgeK;
+      legR.hip.rotation.z = 0.14 * dodgeK;
+      legL.knee.rotation.x += (dodgeLeadL ? -0.35 : 0.2) * dodgeK;
+      legR.knee.rotation.x += (dodgeLeadL ? 0.2 : -0.35) * dodgeK;
+      legL.hip.rotation.x += (dodgeLeadL ? 0.18 : -0.04) * dodgeK + 1.2 * dodgeTuck;
+      legR.hip.rotation.x += (dodgeLeadL ? -0.04 : 0.18) * dodgeK + 1.2 * dodgeTuck;
+      legL.knee.rotation.x -= 1.55 * dodgeTuck;
+      legR.knee.rotation.x -= 1.55 * dodgeTuck;
 
       // Укус: удар отбрасывает героя спиной вперёд кубарем. Сначала резкий толчок с
       // поджатыми от боли ногами, затем высокий полёт с двумя оборотами назад,
@@ -1531,11 +1585,13 @@ export function createAvatar(scene) {
         // Толчок: первые мгновения герой резко складывается от боли
         // Уже в нулевой момент (стоп-кадр удара) герой заметно сложился, пик — к 0.11 с
         painK = Math.sin(Math.PI * clamp((t + 0.06) / 0.34, 0, 1));
-        // Полёт кубарем: полный оборот назад через голову по высокой дуге задом наперёд
+        // Отлёт спиной вперёд: тело откидывается почти горизонтально (без сальто),
+        // руки и ноги разлетаются, затем на приземлении герой группируется и встаёт
         flyK = clamp((t - 0.05) / (landT - 0.05), 0, 1);
-        tuckK = Math.pow(Math.sin(Math.PI * flyK), 0.8);
-        hitSpin = Math.PI * 2 * easeInOut(flyK);
-        hitArc = 1.02 * Math.pow(Math.sin(Math.PI * flyK), 0.85);
+        const settleK = easeInOut(clamp((t - landT) / (HIT_T - landT), 0, 1));
+        tuckK = 0.55 * Math.pow(Math.sin(Math.PI * flyK), 0.85) * (1 - settleK);
+        hitSpin = Math.PI * 0.58 * easeOut(flyK) * (1 - settleK);
+        hitArc = 0.82 * Math.pow(Math.sin(Math.PI * flyK), 0.9);
         // Приземление: глубоко садится на корточки, гасит удар и поднимается в стойку
         landK = t >= landT ? Math.sin(Math.PI * clamp((t - landT) / (HIT_T - landT), 0, 1)) : 0;
       }
@@ -1557,8 +1613,8 @@ export function createAvatar(scene) {
       legL.foot.rotation.x = flatL * (1 - 0.9 * airK) - 0.22 * airK;
       legR.foot.rotation.x = flatR * (1 - 0.9 * airK) - 0.22 * airK;
       // В боковом выпаде стопы разворачиваются и остаются носками к противнику
-      legL.foot.rotation.z = 0.4 * dodgeDir * dodgeK;
-      legR.foot.rotation.z = 0.4 * dodgeDir * dodgeK;
+      legL.foot.rotation.z = 0.15 * dodgeDir * dodgeK;
+      legR.foot.rotation.z = 0.15 * dodgeDir * dodgeK;
 
       // Корпус наклоняется вперёд на бегу, в приседе и на перелазе.
       // На замахе герой откидывается чуть назад, на ударе плашмя подаётся вперёд всем телом.
@@ -1633,6 +1689,7 @@ export function createAvatar(scene) {
         climbLean +
         throwLean +
         0.42 * dodgeK -
+        0.6 * dodgeTuck -
         0.6 * painK -
         1.05 * tuckK +
         0.25 * hitK -
@@ -1656,7 +1713,7 @@ export function createAvatar(scene) {
         hitShake * 0.3;
       head.rotation.x =
         0.06 * crEff - 0.04 * moveK + 0.3 * cTuck + 0.2 * cOver + 0.12 * cLand +
-        0.1 * dodgeK + 0.38 * painK - 0.5 * tuckK - 0.12 * landK - 0.25 * hitK + 0.07 * rk - 0.28 * vk +
+        0.1 * dodgeK + 0.4 * dodgeTuck + 0.38 * painK - 0.5 * tuckK - 0.12 * landK - 0.25 * hitK + 0.07 * rk - 0.28 * vk +
         0.05 * Math.sin(time * 3.1) * vk + 0.04 * Math.sin(time * 1.3) * idle;
       // В покое герой оглядывается: медленный обзор по сторонам плюс быстрый любопытный доворот
       head.rotation.y =
@@ -1875,12 +1932,96 @@ export function createAvatar(scene) {
       // Крен корпуса: уворот QTE в сторону шага (сильный) или короткий наклон p.leanT
       let wantTilt;
       if (hasQteDodge) {
-        wantTilt = -dodgeDir * 0.46 * dodgeK;
+        wantTilt = -dodgeDir * 0.12 * dodgeK;
       } else {
         const oldDodge = st.dodgeT > 0 ? clamp(st.dodgeT / 0.22, 0, 1) : 0;
         wantTilt = (st.dodgeSide || 1) * 0.38 * oldDodge;
       }
       tiltZ += (wantTilt - tiltZ) * (1 - Math.exp(-stepDt * 26));
+
+      // Селфи-режим: герой позирует перед камерой у морды спящего крокодила.
+      // Позы: 0 — «сикс-севен», 1 — «голова в пасть», 2 — «мир с лопатой»
+      const selfieTgt = st.selfieK ? clamp(st.selfieK, 0, 1) : 0;
+      selfieCur += (selfieTgt - selfieCur) * (1 - Math.exp(-stepDt * 9));
+      if (Math.abs(selfieCur - selfieTgt) < 0.002) selfieCur = selfieTgt;
+      const sk = selfieCur;
+      if (sk > 0.002) {
+        const sp = (st.selfiePose | 0) % 3;
+        const look = 0.5 - 0.5 * Math.cos(time * 2.2);
+        const sway = Math.sin(time * 2.1) * 0.05;
+        const lerpA = (a, b, k) => a + (b - a) * k;
+        if (sp === 0) {
+          // «Сикс-севен»: вес на одну ногу, корпус с наклоном, руки-весы на разной высоте
+          upper.rotation.x = lerpA(upper.rotation.x, -0.06 + 0.07 * look, sk);
+          upper.rotation.y = lerpA(upper.rotation.y, -0.28, sk);
+          upper.rotation.z = lerpA(upper.rotation.z, 0.2 + sway, sk);
+          head.rotation.x = lerpA(head.rotation.x, 0.08, sk);
+          head.rotation.y = lerpA(head.rotation.y, 0.22, sk);
+          head.rotation.z = lerpA(head.rotation.z, -0.14 - sway * 0.6, sk);
+          legL.hip.rotation.x = lerpA(legL.hip.rotation.x, 0.1, sk);
+          legR.hip.rotation.x = lerpA(legR.hip.rotation.x, -0.06, sk);
+          legR.hip.rotation.z = lerpA(legR.hip.rotation.z, 0.18, sk);
+          legR.knee.rotation.x = lerpA(legR.knee.rotation.x, -0.62, sk);
+          _avEuler.set(-1.05 + 0.12 * look, 0.1, -0.75, 'XYZ');
+          _avProcS.setFromEuler(_avEuler);
+          _avEuler.set(1.35, 0, 0, 'XYZ');
+          _avProcE.setFromEuler(_avEuler);
+          armL.shoulder.quaternion.slerp(_avProcS, sk);
+          armL.elbow.quaternion.slerp(_avProcE, sk);
+          armL.wrist.quaternion.slerp(_avIdQ, sk);
+          _avEuler.set(-0.55 - 0.12 * look, -0.15, 0.5, 'XYZ');
+          _avProcS.setFromEuler(_avEuler);
+          _avEuler.set(1.1, 0, 0, 'XYZ');
+          _avProcE.setFromEuler(_avEuler);
+          armR.shoulder.quaternion.slerp(_avProcS, sk);
+          armR.elbow.quaternion.slerp(_avProcE, sk);
+          armR.wrist.quaternion.slerp(_avIdQ, sk);
+          shovel.visible = false;
+        } else if (sp === 1) {
+          // «Голова в пасть»: герой наклоняется вперёд, руки за спиной, голова у раскрытой пасти
+          upper.rotation.x = lerpA(upper.rotation.x, -0.92, sk);
+          upper.rotation.y = lerpA(upper.rotation.y, 0, sk);
+          upper.rotation.z = lerpA(upper.rotation.z, sway * 0.35, sk);
+          head.rotation.x = lerpA(head.rotation.x, -0.28, sk);
+          head.rotation.y = lerpA(head.rotation.y, 0, sk);
+          head.rotation.z = lerpA(head.rotation.z, 0.06, sk);
+          legL.hip.rotation.x = lerpA(legL.hip.rotation.x, 0.22, sk);
+          legR.hip.rotation.x = lerpA(legR.hip.rotation.x, 0.16, sk);
+          legL.knee.rotation.x = lerpA(legL.knee.rotation.x, -0.34, sk);
+          legR.knee.rotation.x = lerpA(legR.knee.rotation.x, -0.3, sk);
+          _avEuler.set(0.85, 0.1, -0.32, 'XYZ');
+          _avProcS.setFromEuler(_avEuler);
+          _avEuler.set(0.25, 0, 0, 'XYZ');
+          _avProcE.setFromEuler(_avEuler);
+          armL.shoulder.quaternion.slerp(_avProcS, sk);
+          armL.elbow.quaternion.slerp(_avProcE, sk);
+          armL.wrist.quaternion.slerp(_avIdQ, sk);
+          _avEuler.set(0.8, -0.1, 0.34, 'XYZ');
+          _avProcS.setFromEuler(_avEuler);
+          _avProcE.set(0.25, 0, 0, 'XYZ');
+          armR.shoulder.quaternion.slerp(_avProcS, sk);
+          armR.elbow.quaternion.slerp(_avProcE, sk);
+          armR.wrist.quaternion.slerp(_avIdQ, sk);
+          shovel.visible = false;
+        } else {
+          // «Мир с лопатой»: лопата на плече, левая рука поднята знаком V, лёгкий крен
+          upper.rotation.x = lerpA(upper.rotation.x, -0.04, sk);
+          upper.rotation.y = lerpA(upper.rotation.y, 0.14, sk);
+          upper.rotation.z = lerpA(upper.rotation.z, -0.12 + sway * 0.6, sk);
+          head.rotation.x = lerpA(head.rotation.x, -0.04, sk);
+          head.rotation.y = lerpA(head.rotation.y, -0.12, sk);
+          head.rotation.z = lerpA(head.rotation.z, 0.12 + sway * 0.5, sk);
+          legL.hip.rotation.z = lerpA(legL.hip.rotation.z, -0.08, sk);
+          legR.hip.rotation.z = lerpA(legR.hip.rotation.z, 0.08, sk);
+          _avEuler.set(-2.15, 0.25, -0.42, 'XYZ');
+          _avProcS.setFromEuler(_avEuler);
+          _avEuler.set(1.5, 0, 0, 'XYZ');
+          _avProcE.setFromEuler(_avEuler);
+          armL.shoulder.quaternion.slerp(_avProcS, sk);
+          armL.elbow.quaternion.slerp(_avProcE, sk);
+          armL.wrist.quaternion.slerp(_avIdQ, sk);
+        }
+      }
 
       // Смерть: смертельный укус отбрасывает героя спиной назад кубарем. Координаты
       // берём прямо у игрока (в dying его двигает updateDeathFlight по той же дуге
@@ -1892,11 +2033,11 @@ export function createAvatar(scene) {
         const dt0 = st.deathT || 0;
         const landT = HIT_T * HIT_LAND_AT;
         const flyT = clamp(dt0 / landT, 0, 1);
-        // Кувырок назад: полный оборот и приземление плашмя на спину (2.5π ≡ π/2)
-        const spin = Math.PI * 2.5 * easeInOut(flyT);
+        // Героя отбрасывает спиной вперёд и опрокидывает на спину (π/2), без сальто
+        const spin = Math.PI * 0.5 * easeOut(flyT);
         // Центр тяжести летит по дуге от стойки (0.9 м) к песку (0.2 м — толщина спины),
-        // а модель вращается вокруг него, поэтому голова не уходит в песок на кувырке
-        const flightY = 0.9 + (0.2 - 0.9) * flyT + 0.75 * Math.sin(Math.PI * flyT);
+        // а модель вращается вокруг него, поэтому голова не уходит в песок
+        const flightY = 0.9 + (0.2 - 0.9) * flyT + 0.52 * Math.sin(Math.PI * flyT);
         const after = Math.max(0, dt0 - landT);
         const layK = easeInOut(clamp(after / 0.25, 0, 1));
         const bounce = after > 0 ? Math.abs(Math.sin(after * 17)) * 0.07 * Math.exp(-after * 8) : 0;
@@ -1932,7 +2073,43 @@ export function createAvatar(scene) {
           head.rotation.x = lm(head.rotation.x, 0.2);
           head.rotation.z = lm(head.rotation.z, deathSide * 0.25);
         }
+        // Разрывание: крокодилы растаскивают героя — руки, ноги и голова отъезжают в стороны
+        const tear = clamp(st.tearK || 0, 0, 1);
+        const tSeg = (a, b) => easeInOut(clamp((tear - a) / (b - a), 0, 1));
+        const tArmL = tSeg(0.06, 0.4);
+        const tArmR = tSeg(0.26, 0.6);
+        const tLegs = tSeg(0.46, 0.78);
+        const tHead = tSeg(0.68, 0.98);
+        const sd = deathSide || 1;
+        if (tear > 0.002) {
+          armL.shoulder.position.set(AV_BASE.armL.x - 0.62 * tArmL, AV_BASE.armL.y - 0.14 * tArmL, AV_BASE.armL.z);
+          armR.shoulder.position.set(AV_BASE.armR.x + 0.56 * tArmR * (sd > 0 ? 1.05 : 0.85), AV_BASE.armR.y - 0.16 * tArmR, AV_BASE.armR.z);
+          legL.hip.position.set(AV_BASE.legL.x - 0.36 * tLegs * (sd > 0 ? 1.1 : 0.8), AV_BASE.legL.y - 0.3 * tLegs, AV_BASE.legL.z);
+          legR.hip.position.set(AV_BASE.legR.x + 0.36 * tLegs * (sd > 0 ? 0.8 : 1.1), AV_BASE.legR.y - 0.24 * tLegs, AV_BASE.legR.z);
+          head.position.set(AV_BASE.head.x + 0.2 * sd * tHead, AV_BASE.head.y + 0.52 * tHead, AV_BASE.head.z);
+          _avEuler.set(0.2 * tArmL, 0.3 * tArmL, 0.7 * tArmL, 'XYZ');
+          _avProcS.setFromEuler(_avEuler);
+          armL.shoulder.quaternion.multiply(_avProcS);
+          _avEuler.set(0.15 * tArmR, -0.25 * tArmR, -0.6 * tArmR, 'XYZ');
+          _avProcS.setFromEuler(_avEuler);
+          armR.shoulder.quaternion.multiply(_avProcS);
+          legL.hip.rotation.z -= 0.5 * tLegs;
+          legR.hip.rotation.z += 0.5 * tLegs;
+          head.rotation.z += sd * 0.9 * tHead;
+          head.rotation.y += sd * 0.5 * tHead;
+        }
+        // Лужа крови: растекается после падения и растёт по мере того, как героя рвут
+        const poolK = easeOut(clamp((dt0 - landT) / 0.5, 0, 1));
+        bloodPool.visible = dt0 > landT * 0.7;
+        bloodPool.position.set(st.x, 0.028, st.z);
+        bloodPool.scale.setScalar(0.35 + 0.85 * poolK + 0.75 * tear);
       } else {
+        bloodPool.visible = false;
+        armL.shoulder.position.copy(AV_BASE.armL);
+        armR.shoulder.position.copy(AV_BASE.armR);
+        legL.hip.position.copy(AV_BASE.legL);
+        legR.hip.position.copy(AV_BASE.legR);
+        head.position.copy(AV_BASE.head);
         const bob = Math.abs(Math.sin(phase)) * 0.045 * moveK;
         const lift = st.lift || 0;
         const bx = Math.sin(st.yaw);
@@ -1965,12 +2142,18 @@ export function createAvatar(scene) {
         const yawR = st.yaw + rootYawClimb + qteAim + 0.18 * hitShake + dodgeDir * 0.42 * dodgeK;
         const rollR = tiltZ + rootRollClimb + 0.07 * Math.sin(time * 0.72 + 0.3) * idle + 0.2 * hitShake;
         if (st.hitT >= 0) {
-          // Отлёт от укуса: центр тяжести идёт за игроком (st.x/st.z), а модель кувыркается
-          // вокруг него по высокой дуге. Так герой реально летит от пасти спиной вперёд
-          // и приземляется в точку, куда его отбросило, не уходя головой в песок.
+          // Отлёт от укуса: центр тяжести идёт за игроком (st.x/st.z), а модель
+          // откидывается назад вокруг него по дуге, не уходя головой в песок.
           const centerY = 0.9 + pyBase + hitArc;
           root.rotation.set(hitSpin, yawR, rollR);
           _avDeathOff.set(0, 0.9, 0).applyEuler(_avEuler.set(hitSpin, yawR, rollR, 'YXZ'));
+          root.position.set(px - _avDeathOff.x, centerY - _avDeathOff.y, pz - _avDeathOff.z);
+        } else if (dodgeTuck > 0.001 || dodgeRollK > 0.001) {
+          // Кувырок в бок: вращение вокруг центра тяжести с подъёмом на середине оборота
+          const rollD = rollR + dodgeRoll;
+          const centerY = 0.9 + pyBase + 0.42 * dodgeTuck;
+          root.rotation.set(0, yawR, rollD);
+          _avDeathOff.set(0, 0.9, 0).applyEuler(_avEuler.set(0, yawR, rollD, 'YXZ'));
           root.position.set(px - _avDeathOff.x, centerY - _avDeathOff.y, pz - _avDeathOff.z);
         } else {
           root.position.set(px, pyBase, pz);
