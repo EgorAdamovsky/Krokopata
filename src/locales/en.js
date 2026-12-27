@@ -52,7 +52,7 @@ export default {
       selfie: {
         chip: '🤳 SELFIE',
         name: 'SELFIE WITH A CROCODILE',
-        desc: 'Sneak up to a sleeper, strike a pose right at its jaws and take the shot: six poses — six-seven, head-in-jaws, peace-with-shovel, croc hug, double biceps and sweet dream.',
+        desc: 'Sneak up quietly (Shift) to a sleeper, strike a pose right at its jaws and take the shot: six poses — six-seven, head-in-jaws, peace-with-shovel, croc hug, double biceps and sweet dream. Wake it up — bonk it with the shovel and walk away: it falls asleep again.',
       },
       sand: {
         chip: '🏖️ SAND',
@@ -83,7 +83,7 @@ export default {
       selfie: {
         label: '🤳 Selfies with sleepers',
         word: 'selfies left',
-        rule: 'Approach a sleeper quietly, pick a pose (Q/E or 1–6) and take the shot (Space or LMB)',
+        rule: 'Sneak up to a sleeper on Shift, pick a pose (Q/E or 1–6) and take the shot (Space or LMB)',
       },
       sand: {
         label: '🏖️ Sand only',
@@ -117,16 +117,18 @@ export default {
       selfie: 'SELFIE!',
       selfieSub: (pts) => `+${pts}`,
       selfieAim: 'hold the shot',
+      selfieCalm: 'ASLEEP AGAIN',
+      selfieCalmSub: 'you can take the photo now',
       onlySand: 'SAND ONLY!',
       onlySandSub: 'the shovel does not hit',
       onlyPoop: 'POOP ONLY!',
       onlyPoopSub: 'scoop the poop',
       onlySelfie: 'SELFIE ONLY!',
-      onlySelfieSub: 'photos only',
+      onlySelfieSub: "don't hit sleepers — take a photo",
     },
     selfiePoses: {
       title: '🤳 POSE FOR THE SHOT',
-      hint: 'Q / E or 1–6 — switch pose · Space or LMB — take the shot',
+      hint: 'Q / E or 1–6 — switch pose · Space or LMB — take the shot · S — step back',
       names: [
         'Six-seven',
         'Head in jaws',

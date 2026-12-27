@@ -618,6 +618,26 @@ export class Crocodile {
     return true;
   }
 
+  /**
+   * Снова укладывается спать: герой убежал далеко, погоня прекращается.
+   * Нужно в режиме селфи, чтобы проснувшегося крокодила можно было сфотографировать позже.
+   */
+  calmDown() {
+    if (this.inPool || this.state === 'flee' || this.state === 'dive' || this.state === 'swim') return false;
+    this.hp = this.maxHp;
+    this.defeated = false;
+    this.rageT = 0;
+    this.stinkTime = 0;
+    this.stunTime = 0;
+    this.stunOpen = false;
+    this.biteResolved = false;
+    this.attackCooldown = 0;
+    this.baskTimer = rand(0.8, 1.6);
+    this.setState('idle');
+    this.stateTime = 0;
+    return true;
+  }
+
   /** Критическое окно: крокодил замахнулся или промахнулся и тяжело дышит. */
   isVulnerable() {
     return this.state === 'windup' || this.state === 'recover';
@@ -680,6 +700,8 @@ export class Crocodile {
   takeShovelHit(dirX, dirZ, opts = {}) {
     const crit = !!opts.crit;
     const stink = !!opts.stink;
+    // noFlee: не даём крокодилу сбежать в бассейн (режим селфи — его ещё надо сфотографировать)
+    const noFlee = !!opts.noFlee;
     // Броня: обычный бонк отскакивает без урона, пробивают только криты и говно
     if (this.armor && !crit && !stink) {
       this.flash = 0.6;
@@ -707,7 +729,7 @@ export class Crocodile {
 
     const dmg = opts.dmg ?? (crit ? 2 : 1);
     const wasFleeing = this.state === 'flee';
-    this.hp = Math.max(0, this.hp - dmg);
+    this.hp = Math.max(noFlee ? 1 : 0, this.hp - dmg);
     if (this.isBoss && !wasFleeing && !this.enraged && this.hp > 0 && this.hp <= this.enrageAt) {
       // Вторая фаза: босс звереет, ускоряется и бьёт злее
       this.enraged = true;

@@ -50,6 +50,8 @@ const MODE_KEY = 'krokopata.mode.v1';
 const GAME_MODES = ['normal', 'eggs', 'selfie', 'sand', 'poop', 'boss'];
 // Дистанция, с которой можно начать селфи-съёмку у спящего крокодила
 const SELFIE_RANGE = 3.7;
+// Дальше этой дистанции проснувшийся крокодил в селфи-режиме успокаивается и снова засыпает
+const SELFIE_CALM_DIST = 13.5;
 // Вступление первого ролика: тиктокер перелазит через южный забор вольера.
 // Точки по оси Z: снаружи, у забора, приземление внутри, старт игрока.
 const CLIMB = {
@@ -1155,6 +1157,16 @@ export class Game {
     }
     const p = this.player;
     const clock = typeof time === 'number' ? time : 0;
+    // Проснувшийся крокодил успокаивается, когда герой отошёл подальше: его снова можно сфотографировать
+    for (const c of this.crocs) {
+      if (c.selfieDone || c.inPool || c.isSleeping()) continue;
+      if (this.selfiePose && this.selfiePose.croc === c) continue;
+      if (Math.hypot(c.x - p.x, c.z - p.z) <= SELFIE_CALM_DIST) continue;
+      if (c.calmDown && c.calmDown()) {
+        const PS = TEXTS.modes.popups;
+        this.popup(new THREE.Vector3(c.x, 2.25 * c.worldScale + 0.5, c.z), PS.selfieCalm, 'dodge', PS.selfieCalmSub);
+      }
+    }
     // Кого можно сфотографировать: спящий крокодил рядом и в поле зрения
     let near = null;
     let nearD = Infinity;
@@ -1165,17 +1177,30 @@ export class Game {
       if (!this.selfiePose) {
         const yawTo = Math.atan2(-(c.x - p.x), -(c.z - p.z));
         if (Math.abs(wrapAngle(yawTo - p.yaw)) > 0.62) continue;
+        // Поза начинается только со стороны морды, а не из-за хвоста:
+        // иначе герой автоходом проходил бы сквозь тело крокодила
+        const mw = c.getMouthWorld(_selfieMouth);
+        const fdx = mw.x - c.x;
+        const fdz = mw.z - c.z;
+        const fl = Math.hypot(fdx, fdz) || 1;
+        const pdx = p.x - mw.x;
+        const pdz = p.z - mw.z;
+        if ((pdx * fdx + pdz * fdz) / ((Math.hypot(pdx, pdz) || 1) * fl) < -0.35) continue;
       }
       near = c;
       nearD = d;
     }
+    // Тихий шаг (Shift) — это уже 0.41 от полной скорости, поэтому порог выше: красться можно,
+    // а вбежать в позу на полном ходу нельзя
     const calm =
       !this.qte &&
       !this.attackHeld &&
       this.swingT < 0 &&
       !(p.digT >= 0) &&
       !(p.poopDigT >= 0) &&
-      (p.speedFactor || 0) < 0.34;
+      p.hitT < 0 &&
+      !this.keys.s &&
+      (p.speedFactor || 0) < 0.5;
     if (!this.selfiePose) {
       if (!near || !calm) {
         this.selfieActive = null;
@@ -1208,7 +1233,8 @@ export class Game {
     const sp = this.selfiePose;
     const c = sp.croc;
     const d = Math.hypot(c.x - p.x, c.z - p.z);
-    if (c.selfieDone || !c.isSleeping() || !calm || d > SELFIE_RANGE + 0.9) {
+    // Поза держится, пока крокодил спит; S — отойти и выйти из позы (клавиши движения в позе не дёргают героя)
+    if (c.selfieDone || !c.isSleeping() || d > SELFIE_RANGE + 0.9 || p.hitT >= 0 || this.qte || this.keys.s) {
       this.endSelfiePose();
       return;
     }
@@ -3861,9 +3887,11 @@ export class Game {
     const target = this.getAimedCroc('shovel');
     if (!target) return;
 
-    // В режимах «только песок», «только говно» и «селфи» лопата не наносит урона:
-    // вместо бонка показываем, чем именно нужно работать
-    if (this.gameMode === 'sand' || this.gameMode === 'poop' || this.gameMode === 'selfie') {
+    // В «только песок» и «только говно» лопата не бьёт, а в селфи нельзя бить спящего
+    // (его надо фотографировать). Зато проснувшегося крокодила в селфи можно огреть лопатой,
+    // чтобы отогнать: до бассейна он не убежит, а когда герой отойдёт, снова уснёт.
+    const selfieSleep = this.gameMode === 'selfie' && target.isSleeping();
+    if (this.gameMode === 'sand' || this.gameMode === 'poop' || selfieSleep) {
       const impact = target.getImpactWorld(new THREE.Vector3());
       const which = this.gameMode === 'sand' ? 'onlySand' : this.gameMode === 'poop' ? 'onlyPoop' : 'onlySelfie';
       this.modeBlocked(which, impact);
@@ -3889,6 +3917,7 @@ export class Game {
       dmg,
       stink,
       stunTime: stink ? POOP.stun : undefined,
+      noFlee: this.gameMode === 'selfie',
     });
     const impact = target.getImpactWorld(new THREE.Vector3());
 
@@ -3995,8 +4024,9 @@ export class Game {
     }
 
     if (this.night) {
-      // Тихий удар слышен только вблизи, громкий хлопок будит соседей
-      this.emitNoise(target.x, target.z, sneak ? NIGHT.noiseSneakBonk : NIGHT.noiseBonk, target);
+      // Тихий удар слышен только вблизи, громкий хлопок будит соседей.
+      // В селфи-режиме удар по проснувшемуся не поднимает на уши остальных спящих
+      if (this.gameMode !== 'selfie') this.emitNoise(target.x, target.z, sneak ? NIGHT.noiseSneakBonk : NIGHT.noiseBonk, target);
     } else if (result.fled || result.chased) {
       this.alertNearby(target, isCrit ? 9 : 7.5, isCrit ? 0.45 : 0.36);
     } else if (heavy) {
@@ -4824,8 +4854,10 @@ export class Game {
       if (this.comboTimer <= 0) this.combo = 0;
     }
 
-    // Во время QTE и пока герой летит кубарем после укуса, игрок ничего не контролирует
-    const locked = !!this.qte || (p.hitT >= 0 && p.hitT < HIT_T * 0.9);
+    // Во время QTE, полёта кубарем после укуса и селфи-позы игрок ничего не контролирует:
+    // в позе герой стоит у морды сам, а выйти из неё можно клавишей S
+    const posing = this.gameMode === 'selfie' && !!this.selfiePose;
+    const locked = !!this.qte || (p.hitT >= 0 && p.hitT < HIT_T * 0.9) || posing;
     const ix = locked ? 0 : (this.keys.d ? 1 : 0) - (this.keys.a ? 1 : 0);
     const iz = locked ? 0 : (this.keys.w ? 1 : 0) - (this.keys.s ? 1 : 0);
     const sy = Math.sin(p.yaw);
@@ -4840,7 +4872,7 @@ export class Game {
 
     const prevX = p.x;
     const prevZ = p.z;
-    const sneaking = !!this.keys.sneak;
+    const sneaking = !!this.keys.sneak && !posing;
     const moveSpeed = sneaking ? NIGHT.sneakSpeed : 4.6;
     // Приседание плавное: камера и лопата опускаются вместе с игроком
     p.crouch += ((sneaking ? 1 : 0) - p.crouch) * (1 - Math.exp(-dt * NIGHT.crouchLerp));
@@ -4899,7 +4931,8 @@ export class Game {
     const ctx = {
       playerPos: this.player,
       playerActive,
-      playerSneaking: !!this.keys.sneak,
+      // В селфи-позе герой замирает у пасти, поэтому считается тихим, даже если Shift отпущен
+      playerSneaking: !!this.keys.sneak || (this.gameMode === 'selfie' && !!this.selfiePose),
       allowAggro: this.crocGrace <= 0,
       crocs: this.crocs,
     };
