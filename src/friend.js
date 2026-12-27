@@ -1451,6 +1451,9 @@ export function createAvatar(scene) {
         const outK = sstep(QTE_DODGE_T - 0.2, QTE_DODGE_T - 0.02, td);
         dodgeK = inK * (1 - outK);
       }
+      // Контратака QTE: модель доворачивается к пасти и делает короткий шаг вперёд
+      const qteAim = climbing ? 0 : st.qteAim || 0;
+      const qteCounter = !climbing && !!st.qteCounter && st.swingT >= 0;
       const climbT = climbing ? Math.sin(Math.PI * cu) : 0;
       climbCur += (climbT - climbCur) * (1 - Math.exp(-stepDt * 24));
       if (Math.abs(climbCur - climbT) < 0.002) climbCur = climbT;
@@ -1556,6 +1559,7 @@ export function createAvatar(scene) {
       // На замахе герой откидывается чуть назад, на ударе плашмя подаётся вперёд всем телом.
       let swingLean = 0;
       let swingTwist = 0;
+      const swingAmp = st.qteCounter ? 1.5 : 1;
       if (!climbing && st.swingT >= 0) {
         const t = st.swingT;
         const tWind = SHOVEL.hitTime - 0.09;
@@ -1580,6 +1584,9 @@ export function createAvatar(scene) {
           swingLean = -0.21 * (1 - w);
           swingTwist = 0.165 * (1 - w);
         }
+        // Контратака бьёт шире и злее обычного взмаха: корпус вкладывается в удар всем весом
+        swingLean *= swingAmp;
+        swingTwist *= swingAmp;
       }
       // Бросок груза: короткий замах с поворотом плеч и хлёсткий выброс лопаты вперёд
       let throwTwist = 0;
@@ -1902,6 +1909,16 @@ export function createAvatar(scene) {
         // В боковом выпаде вес уходит в сторону уворота, а не только в крен
         px += Math.cos(st.yaw) * dodgeDir * 0.12 * dodgeK;
         pz -= Math.sin(st.yaw) * dodgeDir * 0.12 * dodgeK;
+        // Контратака: короткий выпад к пасти на замахе и лёгкий дожим на проводке
+        if (qteCounter) {
+          const t = st.swingT;
+          const inK = clamp(t / SHOVEL.hitTime, 0, 1);
+          const outK = clamp((t - SHOVEL.hitTime) / Math.max(0.001, SHOVEL.duration - SHOVEL.hitTime), 0, 1);
+          const ctrStep = 0.62 * easeOut(inK) * (1 - 0.45 * easeInOut(outK));
+          const fy = st.yaw + qteAim;
+          px -= Math.sin(fy) * ctrStep;
+          pz -= Math.cos(fy) * ctrStep;
+        }
         const hop = Math.abs(hitShake) * 0.08 + Math.max(0, Math.sin(time * 2.3)) * 0.025 * fidget;
         // В боковом выпаде корпус заваливается, поэтому приподнимаем модель, чтобы нога не ушла в песок
         const rollLift = 0.11 * Math.abs(Math.sin(tiltZ));
@@ -1923,7 +1940,7 @@ export function createAvatar(scene) {
         root.position.set(px, py, pz);
         root.rotation.set(
           hitSpin,
-          st.yaw + rootYawClimb + 0.18 * hitShake + dodgeDir * 0.42 * dodgeK,
+          st.yaw + rootYawClimb + qteAim + 0.18 * hitShake + dodgeDir * 0.42 * dodgeK,
           tiltZ + rootRollClimb + 0.07 * Math.sin(time * 0.72 + 0.3) * idle + 0.2 * hitShake
         );
       }

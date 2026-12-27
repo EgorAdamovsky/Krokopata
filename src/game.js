@@ -194,6 +194,7 @@ export class Game {
       qteBar: document.getElementById('qteBar'),
       qteZone: document.getElementById('qteZone'),
       qteMark: document.getElementById('qteMark'),
+      impactFx: document.getElementById('impactFx'),
       crocLabels: document.getElementById('crocLabels'),
       popups: document.getElementById('popups'),
       tiktokOverlay: document.getElementById('tiktokOverlay'),
@@ -308,6 +309,8 @@ export class Game {
     this.qteSwingT = -1;
     this.qteDodgeT = -1;
     this.qteDodgeDir = 1;
+    // Доворот модели героя к пасти на время контратаки (радианы, плавно)
+    this.qteAimCur = 0;
     this.noiseT = 0;
     this.qte = null;
     this.counterT = 0;
@@ -1622,6 +1625,7 @@ export class Game {
     this.qteSlideT = -1;
     this.qteSwingT = -1;
     this.qteDodgeT = -1;
+    this.qteAimCur = 0;
     this.clearQte();
     this.attackHeld = false;
     clearKeys(this.keys);
@@ -2868,6 +2872,8 @@ export class Game {
         dodgeSide: rightDot >= 0 ? 1 : -1,
         qteDodgeT: this.qteDodgeT,
         qteDodgeDir: this.qteDodgeDir,
+        qteCounter: this.qteSwingT >= 0,
+        qteAim: this.qteAimCur || 0,
         damage: p.bites || 0,
         hitT: p.hitT >= 0 ? p.hitT : -1,
         hitFromX: p.hitFromX,
@@ -3585,8 +3591,14 @@ export class Game {
   handleLunge(croc) {
     if (this.mode !== 'playing') return;
     if (this.slowmoCd > 0) return;
-    const d = Math.hypot(croc.x - this.player.x, croc.z - this.player.z);
+    const p = this.player;
+    const d = Math.hypot(croc.x - p.x, croc.z - p.z);
     if (d > SLOWMO.triggerDist + (croc.isBoss ? 2 : 0)) return;
+    // QTE только если выпад реально грозит герою: если он успел отойти в сторону или
+    // отбежать, пока крокодил замахивался, крокодил просто кусает пустоту — без слоу-мо,
+    // смены камеры и «уворота» от пасти, которая до героя не достаёт
+    if (p.hitT >= 0 || p.invuln > 0) return;
+    if (!croc.willLungeBite(p.x, p.z)) return;
     this.slowmoT = SLOWMO.duration;
     this.slowmoCd = SLOWMO.cooldown;
     if (this.app) this.app.classList.add('is-slowmo');
@@ -3623,6 +3635,7 @@ export class Game {
     q.t = 0;
     q.lock = 0;
     q.earlyT = 0;
+    q.stage = 'bar';
     const el = d.qteOverlay;
     const phase2 = q.phase === 2;
     el.classList.remove('is-success', 'is-fail', 'is-urgent', 'is-early', 'is-locked', 'is-live');
@@ -3652,6 +3665,10 @@ export class Game {
       z0: SLOWMO.dodge.zone[0],
       z1: SLOWMO.dodge.zone[1],
       side: Math.random() < 0.5 ? -1 : 1,
+      // Стадия: 'bar' — крутится полоса, 'swing' — герой заносит лопату, 'hold' — удар
+      // уже нанесён и кадр держится, 'miss' — вторая фаза провалена, 'failed' — первая
+      stage: 'bar',
+      hitT: -1,
       finishing: 0,
       // Провал первой фазы: крокодил уже доводит бросок, а герой остаётся в кадре
       // и полностью проигрывает укус с кувырком, прежде чем вернётся первый взгляд
@@ -3692,6 +3709,8 @@ export class Game {
     this.qteSlideT = -1;
     this.qteSwingT = -1;
     this.qteDodgeT = -1;
+    this.qteAimCur = 0;
+    if (this.dom && this.dom.impactFx) this.dom.impactFx.classList.remove('is-on');
     // После QTE обычное слоу-мо быстро отпускает, чтобы не затягивать паузу
     if (this.slowmoT > 0.2) this.slowmoT = 0.2;
     if (this.app) this.app.classList.remove('is-qte');
@@ -3720,7 +3739,27 @@ export class Game {
       if ((q.bitten && p.hitT < 0) || (!q.bitten && lungeOver) || q.failedT > 2.4) this.clearQte();
       return;
     }
-    if (q.finishing > 0) {
+    if (q.stage === 'swing') {
+      // Герой заносит лопату; удар и весь импакт случаются ровно в момент касания штыка
+      this.slowmoT = Math.max(this.slowmoT, 0.45);
+      if (this.qteSwingT < 0 || this.qteSwingT >= SHOVEL.hitTime) {
+        this.applyCounterImpact(q);
+        q.stage = 'hold';
+        q.hitT = 0;
+        q.finishing = SLOWMO.counterHold;
+      }
+      return;
+    }
+    if (q.stage === 'hold') {
+      // Кадр удара держится: крокодил отлетает в лёгком замедлении, камера догорает
+      q.hitT += realDt;
+      this.slowmoT = Math.max(this.slowmoT, 0.45);
+      q.finishing -= realDt;
+      if (q.finishing <= 0) this.clearQte();
+      return;
+    }
+    if (q.stage === 'miss') {
+      // Вторая фаза упущена: короткая пауза с полосой и возврат в игру
       q.finishing -= realDt;
       if (q.finishing <= 0) this.clearQte();
       return;
@@ -3766,6 +3805,7 @@ export class Game {
       q.failedT = 0;
       q.bitten = this.player.hitT >= 0;
     } else {
+      q.stage = 'miss';
       q.finishing = SLOWMO.dodgeHold;
     }
     el.classList.remove('is-live', 'is-urgent', 'is-early', 'is-locked', 'is-success', 'is-phase2');
@@ -3780,7 +3820,7 @@ export class Game {
   /** Первая фаза пройдена: герой уходит с линии укуса, полоса переключается на контратаку. */
   qteDodgeSuccess() {
     const q = this.qte;
-    if (!q || q.finishing > 0 || q.failed || q.phase !== 1) return false;
+    if (!q || q.stage !== 'bar' || q.failed || q.phase !== 1) return false;
     const croc = q.croc;
     if (!croc || croc.state !== 'lunge' || croc.inPool) {
       this.clearQte();
@@ -3827,18 +3867,19 @@ export class Game {
     return true;
   }
 
-  /** Вторая фаза QTE пройдена: контратака лопатой с бонусом и комбо. */
+  /** Вторая фаза QTE пройдена: герой заносит лопату. Сам удар и весь импакт — в момент
+   *  касания штыка (applyCounterImpact), поэтому вспышка и полёт не идут впереди замаха. */
   qteSuccess() {
     const q = this.qte;
-    if (!q || q.finishing > 0 || q.failed) return false;
+    if (!q || q.stage !== 'bar' || q.failed) return false;
     const croc = q.croc;
     if (!croc || croc.state !== 'lunge' || croc.inPool) {
       this.clearQte();
       return false;
     }
     const d = this.dom;
-    // Чуть дольше держим вид со стороны, чтобы успела проиграться анимация контратаки
-    q.finishing = SLOWMO.counterHold;
+    q.stage = 'swing';
+    q.hitT = -1;
     d.qteOverlay.classList.add('is-success');
     d.qteOverlay.classList.remove('is-live', 'is-urgent', 'is-locked', 'is-early', 'is-fail');
     d.qteLabel.textContent = TEXTS.qte.counter;
@@ -3846,18 +3887,45 @@ export class Game {
     d.qteSub.textContent = TEXTS.qte.clean;
 
     const p = this.player;
-    // Герой уже шагнул в сторону в первой фазе; теперь короткая неуязвимость и замах лопатой
+    // Герой уже шагнул в сторону в первой фазе; теперь замах лопатой и короткая неуязвимость
     this.qteSwingT = 0;
     this.qteDodgeT = -1;
-    p.invuln = Math.max(p.invuln, 1.05);
+    p.invuln = Math.max(p.invuln, 2.0);
     p.vx = 0;
     p.vz = 0;
     p.digT = -1;
     p.digProgress = 0;
     p.poopDigT = -1;
     p.poopProgress = 0;
-    this.fx.sandPuff(new THREE.Vector3(p.x, 0.07, p.z), 6);
+    // Слоу-мо живёт до конца удара и удержания кадра
+    this.slowmoT = Math.max(this.slowmoT, SLOWMO.counterHitStop + SLOWMO.counterHold + 0.25);
+    this.sound.play('swing', { vol: 0.85, rate: 0.62, minGap: 0 });
+    return true;
+  }
 
+  /** Вспышка удара в экранных координатах точки попадания: белый кадр, звезда и кольцо. */
+  impactFlash(worldPos) {
+    const el = this.dom && this.dom.impactFx;
+    if (!el) return;
+    const cam = this.camera;
+    cam.updateMatrixWorld();
+    _qteCamPos.copy(worldPos).project(cam);
+    const x = clamp(_qteCamPos.x * 0.5 + 0.5, 0.08, 0.92);
+    const y = clamp(-_qteCamPos.y * 0.5 + 0.5, 0.1, 0.9);
+    el.style.setProperty('--x', `${(x * 100).toFixed(1)}%`);
+    el.style.setProperty('--y', `${(y * 100).toFixed(1)}%`);
+    el.classList.remove('is-on');
+    void el.offsetWidth;
+    el.classList.add('is-on');
+  }
+
+  /** Момент удара контратаки: штык коснулся пасти. Стоп-кадр, вспышка, ударная волна,
+   *  крокодил отлетает, камера наезжает и вздрагивает. */
+  applyCounterImpact(q) {
+    const croc = q && q.croc;
+    const p = this.player;
+    if (!croc) return;
+    const impact = croc.getImpactWorld(new THREE.Vector3());
     let dirX = croc.x - p.x;
     let dirZ = croc.z - p.z;
     const dl = Math.hypot(dirX, dirZ) || 1;
@@ -3867,8 +3935,9 @@ export class Game {
       crit: true,
       dmg: SLOWMO.counterDamage,
       stunTime: SLOWMO.counterStun,
+      knock: SLOWMO.counterKnock,
     });
-    const impact = croc.getImpactWorld(new THREE.Vector3());
+
     const mult = this.registerCombo();
     const pts = SLOWMO.qteBonus * mult;
     this.score += pts;
@@ -3877,23 +3946,41 @@ export class Game {
     this.hideTutorial();
     this.punchScore();
 
+    // Импакт как в аниме: вспышка со звездой в точке касания, кольца, песок и искры
     this.fx.critBurst(impact, this.camera.position);
-    this.fx.ring(impact, 0xfff3b0, 2.45, 0.44);
-    this.fx.sandPuff(new THREE.Vector3(croc.x, 0.07, croc.z), 8);
+    this.fx.burst([0xffffff, 0xfff3b0, 0xffd166], impact, {
+      count: 16,
+      speed: 13.5,
+      speedMin: 5.5,
+      up: 5.5,
+      upVar: 3.2,
+      size: [0.035, 0.085],
+      life: [0.3, 0.6],
+      gravity: 5.0,
+      drag: 1.1,
+      bounce: false,
+      spread: 0.5,
+    });
+    this.fx.ring(impact, 0xfff6c8, 3.6, 0.46);
+    this.fx.ring(impact, 0xffd166, 2.1, 0.34);
+    this.fx.ring(impact, 0xffffff, 1.3, 0.22);
+    this.fx.sandBurst(impact, { count: 18, power: 5.4 });
+    this.fx.sandPuff(new THREE.Vector3(croc.x, 0.07, croc.z), 12);
+    this.impactFlash(impact);
     const sub = `+${formatScore(pts)}${mult > 1 ? `  ×${mult}` : ''}  ${TEXTS.qte.counterBonus}`;
     if (result.fled) this.popup(impact, pick(FLEE_WORDS), 'fear', sub);
     else this.popup(impact, pick(COUNTER_WORDS), 'crit', sub);
 
     this.viewmodel.onHit(true);
     this.viewmodel.onDodge();
-    this.sound.play('dodge', { vol: 0.8, rate: 1.15, minGap: 0 });
-    this.sound.play('bonk', { vol: 1.0, rate: 0.74, minGap: 0 });
+    this.sound.play('bonk', { vol: 1.0, rate: 0.68, minGap: 0 });
+    this.sound.synthCounterBoom({ vol: 1 });
     if (result.fled) this.sound.play('grunt', { vol: 0.9, rate: rand(1.28, 1.4), minGap: 0 });
     else this.sound.play('hiss', { vol: 0.42, rate: rand(0.86, 0.96), minGap: 120 });
-    this.trauma = Math.min(1, this.trauma + 1.0);
-    this.fovPunch += 18;
-    this.hitStop = Math.max(this.hitStop, 0.13);
-    this.counterT = 0.5;
+    this.trauma = 1;
+    this.fovPunch += 22;
+    this.hitStop = Math.max(this.hitStop, SLOWMO.counterHitStop);
+    this.counterT = 0.6;
     this.pushChat(TEXTS.qte.counterToast, true);
     this.operatorSay('counter');
 
@@ -3904,7 +3991,6 @@ export class Game {
     } else {
       this.alertNearby(croc, 8, 0.3);
     }
-    return true;
   }
 
   handleBite(croc, damage) {
@@ -4011,7 +4097,7 @@ export class Game {
   tryQte() {
     if (this.mode !== 'playing') return false;
     const q = this.qte;
-    if (!q || q.finishing > 0 || q.failed) return false;
+    if (!q || q.stage !== 'bar' || q.failed) return false;
     if (q.lock > 0) return false;
     const p = (q.t - q.delay) / q.window;
     // Рано: бегунок ещё не дошёл до зоны. Короткий лок ввода, фаза не провалена
@@ -4336,23 +4422,27 @@ export class Game {
       rollTarget = 0.045 * side + Math.sin(ot * 1.6) * 0.02;
       if (qPhase2) {
         // Вторая фаза: камера перелетает на противоположную сторону, встаёт за плечом героя
-        // и доворачивает на удар; радиус чуть больше, чтобы в кадр попали и герой, и пасть
+        // и доворачивает на удар; радиус чуть больше, чтобы в кадр попали и герой, и пасть.
+        // На добивающем ударе камера подъезжает к пасти и доворачивается на точку попадания.
+        const finK = q.stage === 'swing' ? easeOut(clamp(this.qteSwingT / SHOVEL.hitTime, 0, 1)) : q.stage === 'hold' ? 1 : 0;
         const orbit2 = baseA - side * (0.76 + Math.sin(ot * 1.9) * 0.24);
-        const r2 = 4.15 + Math.sin(ot * 1.5) * 0.24;
+        const r2 = (4.15 + Math.sin(ot * 1.5) * 0.24) * (1 - 0.24 * finK);
         _qteCamPos2.set(
           midX + Math.sin(orbit2) * r2,
-          1.56 + 0.1 * Math.sin(ot * 2.2),
+          1.56 + 0.1 * Math.sin(ot * 2.2) - 0.12 * finK,
           midZ + Math.cos(orbit2) * r2
         );
+        const lookD = Math.min(dist * 0.42, 1.95);
+        const lookFin = lookD + (dist * 0.66 - lookD) * finK;
         _qteCamLook2.set(
-          p.x + dx * Math.min(dist * 0.42, 1.95),
-          1.0 + 0.05 * Math.sin(ot * 2.5),
-          p.z + dz * Math.min(dist * 0.42, 1.95)
+          p.x + dx * lookFin,
+          1.0 + 0.05 * Math.sin(ot * 2.5) - 0.08 * finK,
+          p.z + dz * lookFin
         );
         const kp = easeInOut(clamp(this.qteCamPhaseK, 0, 1));
         _qteCamPos.lerp(_qteCamPos2, kp);
         _qteCamLook.lerp(_qteCamLook2, kp);
-        rollTarget = lerp(rollTarget, side * 0.07 + Math.sin(ot * 2.1) * 0.025, kp);
+        rollTarget = lerp(rollTarget, side * (0.07 + 0.06 * finK) + Math.sin(ot * 2.1) * 0.025, kp);
       }
     }
     if (this.qteCamK > 0 && !dying) {
@@ -4370,13 +4460,34 @@ export class Game {
         _qteCamPos.z * 2 - _qteCamLook.z
       );
       cam.quaternion.copy(_qteObjA.quaternion).slerp(_qteObjB.quaternion, k);
-      // Голландский наклон меняет знак во второй фазе, поле зрения чуть уже на ударе
+      // Голландский наклон меняет знак во второй фазе, поле зрения сужается на замахе
+      // и резко прыгает на ударе, как будто камера ловит импакт в упор
       const kp = easeInOut(clamp(this.qteCamPhaseK, 0, 1));
       cam.rotateZ(rollTarget * k);
-      const wantFov = lerp(cam.fov, lerp(55, 52, kp), k);
+      let wantBase = lerp(55, 52, kp);
+      if (q) {
+        const finK = q.stage === 'swing' ? easeOut(clamp(this.qteSwingT / SHOVEL.hitTime, 0, 1)) : q.stage === 'hold' ? 1 : 0;
+        if (finK > 0) wantBase = lerp(wantBase, 43, kp * finK);
+        if (q.hitT >= 0) {
+          const punch = clamp(q.hitT / 0.04, 0, 1) * (1 - easeInOut(clamp((q.hitT - 0.1) / 0.42, 0, 1)));
+          wantBase -= 6 * kp * punch;
+        }
+      }
+      const wantFov = lerp(cam.fov, wantBase, k);
       if (Math.abs(cam.fov - wantFov) > 0.01) {
         cam.fov = wantFov;
         cam.updateProjectionMatrix();
+      }
+      // Удар: камеру встряхивает и доворачивает, как от толчка в кадре
+      if (q && q.hitT >= 0) {
+        const ht = q.hitT;
+        const kick = clamp(ht / 0.04, 0, 1) * (1 - easeInOut(clamp((ht - 0.08) / 0.4, 0, 1)));
+        if (kick > 0.001) {
+          cam.position.x += Math.sin(time * 97.0) * 0.12 * kick;
+          cam.position.y += Math.sin(time * 81.0 + 1.1) * 0.09 * kick;
+          cam.rotateZ(Math.sin(time * 103.0) * 0.055 * kick * (q.side || 1));
+          cam.rotateX(Math.sin(time * 71.0 + 0.4) * 0.03 * kick);
+        }
       }
     }
   }
@@ -5256,22 +5367,43 @@ export class Game {
     }
     if (this.qteSwingT >= 0) {
       this.qteSwingT += realDt;
-      if (this.qteSwingT >= SHOVEL.duration) this.qteSwingT = -1;
+      // На добивающем ударе таймер не гасим, пока держится кадр: иначе модель
+      // в середине удержания срывалась бы из выпада обратно в стойку
+      const qHold = !!(this.qte && (this.qte.stage === 'swing' || this.qte.stage === 'hold'));
+      if (this.qteSwingT >= SHOVEL.duration && !qHold) this.qteSwingT = -1;
     }
     if (this.throwT >= 0) {
       this.throwT += realDt;
       if (this.throwT >= 0.5) this.throwT = -1;
     }
     this.updateQte(realDt);
+    // Контратака: пока герой бьёт, модель разворачивается к пасти, чтобы удар пришёлся в неё
+    // На удержании кадра доворот заморожен: крокодил уже отлетает, а герой остаётся
+    // в боевой стойке на месте удара, не разворачиваясь вслед за ним
+    const holdAim = !!(this.qte && this.qte.stage === 'hold');
+    let aimTarget = 0;
+    if (!holdAim && this.qte && !this.qte.failed && this.qte.phase === 2 && this.qte.croc && this.qte.croc.state === 'lunge' && !this.qte.croc.inPool) {
+      const cp = this.qte.croc;
+      aimTarget = clamp(wrapAngle(Math.atan2(-(cp.x - this.player.x), -(cp.z - this.player.z)) - this.player.yaw), -0.85, 0.85);
+    }
+    if (!holdAim) {
+      this.qteAimCur += (aimTarget - this.qteAimCur) * (1 - Math.exp(-realDt * 16));
+      if (Math.abs(this.qteAimCur - aimTarget) < 0.001) this.qteAimCur = aimTarget;
+    }
     // Супер-слоу-мо: пока открыто окно уворота, мир почти замирает, камера подъезжает ближе
     const qFailed = !!(this.qte && this.qte.failed);
-    const superActive = slowActive && !qFailed && !!this.qte && this.qte.finishing <= 0 && !!this.qte.croc && this.qte.croc.state === 'lunge';
+    const qFinisher = !!(this.qte && (this.qte.stage === 'swing' || this.qte.stage === 'hold'));
+    const superActive = slowActive && !qFailed && !!this.qte && !qFinisher && !!this.qte.croc && this.qte.croc.state === 'lunge';
     this.superZoom += ((superActive ? 1 : 0) - this.superZoom) * (1 - Math.exp(-realDt * 20));
     if (this.app) this.app.classList.toggle('is-super', superActive);
 
     // После провала уворота мир идёт в обычном темпе: крокодил успевает куснуть,
-    // а кувырок героя в кадре QTE проигрывается целиком, без растянутого слоу-мо
-    let simDt = realDt * (qFailed ? 1 : slowActive ? (superActive ? SLOWMO.superScale : SLOWMO.scale) : 1);
+    // а кувырок героя в кадре QTE проигрывается целиком, без растянутого слоу-мо.
+    // На добивающем ударе мир в лёгком замедлении: крокодил красиво отлетает в кадре.
+    let worldScale = 1;
+    if (slowActive) worldScale = superActive ? SLOWMO.superScale : SLOWMO.scale;
+    if (qFinisher) worldScale = slowActive ? SLOWMO.finishScale : 1;
+    let simDt = realDt * (qFailed ? 1 : worldScale);
     // Короткое замедление в момент укуса: полёт кубарем читается целиком, даже в первом лице
     if (this.hitSlow > 0) simDt *= 0.38;
     if (this.hitStop > 0) {

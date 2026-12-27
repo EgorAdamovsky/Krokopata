@@ -599,6 +599,39 @@ export class Crocodile {
     this.setState('flee');
   }
 
+  /**
+   * Достанет ли начатый выпад до точки (px, pz): считается по тем же правилам, что и
+   * настоящий бросок (торможение у тела, дальность пасти, угол). Нужно, чтобы QTE
+   * не запускалось, когда герой уже отошёл и крокодил кусает пустоту.
+   */
+  willLungeBite(px, pz) {
+    let x = this.x;
+    let z = this.z;
+    const fx = Math.sin(this.yaw);
+    const fz = Math.cos(this.yaw);
+    const contact = 1.92 * this.worldScale;
+    const reach = 2.35 * this.worldScale;
+    const steps = 20;
+    const dt = this.lungeDur / steps;
+    for (let i = 0; i < steps; i += 1) {
+      // Как в update(): stateTime прибавляется до шага, поэтому берём правый конец отрезка
+      const k = clamp(((i + 1) * dt) / this.lungeDur, 0, 1);
+      const burst = 1 + 0.8 * Math.exp(-k * 8);
+      let step = this.lungeSpeed * burst * (1 - 0.34 * k) * dt;
+      const ddx = px - x;
+      const ddz = pz - z;
+      const d0 = Math.hypot(ddx, ddz) || 1;
+      const facing = (ddx * fx + ddz * fz) / d0;
+      if (facing > 0.05) step = clamp((d0 - contact) / facing, 0, step);
+      x += fx * step;
+      z += fz * step;
+      const d = Math.hypot(px - x, pz - z);
+      const f = d > 0.001 ? ((px - x) * fx + (pz - z) * fz) / d : 1;
+      if (d < reach && f > 0.18) return true;
+    }
+    return false;
+  }
+
   takeShovelHit(dirX, dirZ, opts = {}) {
     const crit = !!opts.crit;
     this.flash = crit ? 1.5 : 1;
@@ -609,7 +642,8 @@ export class Crocodile {
     this.hopTime = HOP_DUR;
     this.hopAmp = crit ? -0.34 : -0.18;
 
-    const kb = (this.isBoss ? 0.72 : 1) * (crit ? 6.4 : 3.0);
+    // knock — сила отлёта: у контратаки в QTE она своя, заметно мощнее обычного крита
+    const kb = (this.isBoss ? 0.72 : 1) * (crit ? opts.knock ?? 6.4 : 3.0);
     this.knockX += dirX * kb;
     this.knockZ += dirZ * kb;
 

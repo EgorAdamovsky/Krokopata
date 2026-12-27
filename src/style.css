@@ -289,6 +289,93 @@ button {
   filter: none;
 }
 
+/* Аниме-импакт контратаки: белый кадр, звезда в точке удара и ударная волна.
+   Точка попадания задаётся из game.js через --x/--y (экранные проценты). */
+.impact-fx {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  pointer-events: none;
+  overflow: hidden;
+  --x: 50%;
+  --y: 50%;
+}
+
+.impact-fx i {
+  position: absolute;
+  display: block;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.impact-fx i:nth-child(1) {
+  inset: 0;
+  background: radial-gradient(
+    circle at var(--x) var(--y),
+    rgba(255, 255, 255, 0.98) 0%,
+    rgba(255, 247, 205, 0.92) 16%,
+    rgba(255, 214, 110, 0.42) 42%,
+    rgba(255, 255, 255, 0) 74%
+  );
+  mix-blend-mode: screen;
+}
+
+.impact-fx i:nth-child(2) {
+  left: var(--x);
+  top: var(--y);
+  width: 46vmin;
+  height: 46vmin;
+  margin: -23vmin 0 0 -23vmin;
+  background: radial-gradient(circle, #ffffff 0 20%, #fff3b0 36%, rgba(255, 196, 86, 0.92) 56%, rgba(255, 120, 60, 0) 72%);
+  clip-path: polygon(
+    50% 0%, 57% 37%, 82% 18%, 63% 43%, 100% 50%, 63% 57%, 82% 82%, 57% 63%,
+    50% 100%, 43% 63%, 18% 82%, 37% 57%, 0% 50%, 37% 43%, 18% 18%, 43% 37%
+  );
+  filter: drop-shadow(0 0 2.2vmin rgba(255, 226, 140, 0.85));
+}
+
+.impact-fx i:nth-child(3) {
+  left: var(--x);
+  top: var(--y);
+  width: 22vmin;
+  height: 22vmin;
+  margin: -11vmin 0 0 -11vmin;
+  border-radius: 50%;
+  border: 0.7vmin solid rgba(255, 246, 200, 0.95);
+  box-shadow: 0 0 2.6vmin rgba(255, 214, 110, 0.8), inset 0 0 1.6vmin rgba(255, 255, 255, 0.55);
+}
+
+.impact-fx.is-on i:nth-child(1) {
+  animation: impact-flash 0.26s ease-out forwards;
+}
+
+.impact-fx.is-on i:nth-child(2) {
+  animation: impact-star 0.4s cubic-bezier(0.12, 0.85, 0.28, 1) forwards;
+}
+
+.impact-fx.is-on i:nth-child(3) {
+  animation: impact-ring 0.52s cubic-bezier(0.14, 0.72, 0.24, 1) forwards;
+}
+
+@keyframes impact-flash {
+  0% { opacity: 0; }
+  8% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes impact-star {
+  0% { opacity: 0; transform: scale(0.15) rotate(-32deg); }
+  14% { opacity: 1; transform: scale(1.18) rotate(4deg); }
+  42% { opacity: 1; transform: scale(1.0) rotate(12deg); }
+  100% { opacity: 0; transform: scale(1.8) rotate(28deg); }
+}
+
+@keyframes impact-ring {
+  0% { opacity: 0; transform: scale(0.2); }
+  10% { opacity: 1; }
+  100% { opacity: 0; transform: scale(3.3); }
+}
+
 /* Ночной стелс-индикатор */
 .stealth-hud {
   position: absolute;

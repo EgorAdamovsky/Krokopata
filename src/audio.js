@@ -461,6 +461,23 @@ export class AudioManager {
     noise.stop(now + 0.5);
   }
 
+  /**
+   * Импакт контратаки: низкий подземный «бум» с падением высоты, хлёсткий треск
+   * сверху и короткий звон, как в аниме-ударе. Вызывается в момент касания штыка.
+   */
+  synthCounterBoom(opts = {}) {
+    const s = this._synthStart(opts);
+    if (!s) return;
+    const { ctx, out, vol } = s;
+    // Саб-бум: низкий тон, уходящий вниз, с быстрой атакой и длинным хвостом
+    this._toneSweep(ctx, out, { from: 150, to: 34, dur: 0.42, vol: vol * 0.75, delay: 0 });
+    this._toneSweep(ctx, out, { from: 74, to: 28, dur: 0.55, vol: vol * 0.5, delay: 0.02 });
+    // Хлёсткий треск по морде: широкий шумовой щелчок с падением частоты
+    this._noiseBurst(ctx, out, { dur: 0.16, freq: 3400, sweepTo: 380, q: 0.7, vol: vol * 0.62, attack: 0.004, curve: 1.6 });
+    // Звонкий призвук удара: короткий тон вверху с затуханием
+    this._toneSweep(ctx, out, { from: 1320, to: 640, dur: 0.18, vol: vol * 0.16, type: 'triangle', delay: 0.01 });
+  }
+
   /** Короткий шумовой всплеск с фильтром: основа шагов, песка и скрежета. */
   _noiseBurst(ctx, out, opts = {}) {
     const { dur = 0.1, freq = 900, q = 0.8, type = 'bandpass', vol = 0.3, sweepTo = 0, attack = 0.008, delay = 0, curve = 1 } = opts;
