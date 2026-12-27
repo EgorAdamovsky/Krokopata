@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Crocodile } from './crocodile.js';
 import { PoopPile } from './poop.js';
-import { DEATH } from './friend.js';
+import { DEATH, HIT_T, HIT_LAND_AT, QTE_DODGE_T, KNOCK_V, KNOCK_DECEL } from './friend.js';
 import { Trailer } from './trailer.js';
 import { TEXTS, SHOVEL_ICO } from './texts.js';
 import { speechLang } from './i18n.js';
@@ -325,6 +325,12 @@ export class Game {
     this.hitStop = 0;
     this.fovPunch = 0;
     this.hurtFlash = 0;
+    // Укус: короткое замедление мира, отдача камеры от первого лица и её крен
+    this.hitSlow = 0;
+    this.hurtCamT = 0;
+    this.hurtCamX = 0;
+    this.hurtCamZ = 0;
+    this.hurtCamSide = 1;
     this.endPending = false;
     this.endDelay = 0;
     // Финальный забег героя и оператора к забору после победы в смене
@@ -1628,6 +1634,11 @@ export class Game {
     this.hitStop = 0;
     this.fovPunch = 0;
     this.hurtFlash = 0;
+    this.hitSlow = 0;
+    this.hurtCamT = 0;
+    this.hurtCamX = 0;
+    this.hurtCamZ = 0;
+    this.hurtCamSide = 1;
     this.combo = 0;
     this.comboTimer = 0;
     this.maxCombo = 0;
@@ -2329,6 +2340,8 @@ export class Game {
     this.superZoom = 0;
     this.trauma = 0;
     this.fovPunch = 0;
+    this.hitSlow = 0;
+    this.hurtCamT = 0;
     if (this.app) {
       this.app.classList.remove('is-slowmo');
       this.app.classList.remove('is-super');
@@ -2857,6 +2870,8 @@ export class Game {
         qteDodgeDir: this.qteDodgeDir,
         damage: p.bites || 0,
         hitT: p.hitT >= 0 ? p.hitT : -1,
+        hitFromX: p.hitFromX,
+        hitFromZ: p.hitFromZ,
         lift: climb ? climb.lift : 0,
         climb: climb ? climb.climb : -1,
         dead: mode === 'dying' || mode === 'gameover' || mode === 'clip',
@@ -3786,7 +3801,9 @@ export class Game {
     this.qteDodgeT = 0;
     this.qteDodgeDir = q.side;
     p.invuln = Math.max(p.invuln, SLOWMO.dodgeInvuln);
-    p.leanT = 0.24;
+    // Наклон и присед уворота теперь целиком в анимации модели (qteDodgeT),
+    // старый короткий leanT только складывался бы с ней вторым креном
+    p.leanT = 0;
     p.leanDirX = rx * q.side;
     p.leanDirZ = rz * q.side;
     p.vx = 0;
@@ -3923,25 +3940,38 @@ export class Game {
     p.poopDigT = -1;
     p.poopProgress = 0;
     this.viewmodel.onHurt();
-    this.trauma = Math.min(1, this.trauma + 0.85);
-    this.fovPunch += 7;
-    this.hitStop = Math.max(this.hitStop, 0.095);
+    // Удар чувствуется всем телом: сильная тряска, рывок FOV, стоп-кадр и короткое
+    // замедление, чтобы полёт кубарем успел прочитаться и в первом лице, и со стороны
+    this.trauma = Math.min(1, this.trauma + 0.95);
+    this.fovPunch += 11;
+    this.hitStop = Math.max(this.hitStop, 0.11);
+    this.hitSlow = 0.2;
+    this.hurtCamT = 0.62;
 
     let dx = p.x - croc.x;
     let dz = p.z - croc.z;
     const dl = Math.hypot(dx, dz) || 1;
     dx /= dl;
     dz /= dl;
-    // Сочный, но без жести импакт: кровь летит из пасти в сторону героя, песок и кольцо поменьше
-    this.fx.ring(mouth, 0xff4b3b, 1.2, 0.26);
-    this.fx.sandBurst(mouth, { count: 8, power: 3.0 });
+    // Сочный, но без жести импакт: кровь летит из пасти в сторону героя, песок и кольцо
+    this.fx.ring(mouth, 0xff4b3b, 1.35, 0.3);
+    this.fx.sandBurst(mouth, { count: 10, power: 3.4 });
     this.fx.bloodBurst(mouth, new THREE.Vector3(dx, 0.65, dz), p.bites >= 3 ? 16 : 13);
     this.popup(this.frontPopupPos(2.2), TEXTS.popups.bite, 'hurt', TEXTS.popups.damage(damage));
     this.sound.play('hurt', { vol: 1, minGap: 0 });
-    p.x += dx * 1.25;
-    p.z += dz * 1.25;
-    p.vx = dx * 3;
-    p.vz = dz * 3;
+    // Отлёт: герой не переставляется рывком, а летит спиной назад с затухающей скоростью.
+    // Модель со стороны стартует с места укуса и приземляется туда, куда отбросило игрока,
+    // а камера от первого лица едет вместе с игроком — без телепорта в момент удара.
+    p.hitFromX = p.x;
+    p.hitFromZ = p.z;
+    const rgtX = Math.cos(p.yaw);
+    const rgtZ = -Math.sin(p.yaw);
+    // Камеру от первого лица кренит в сторону, противоположную удару
+    this.hurtCamX = dx;
+    this.hurtCamZ = dz;
+    this.hurtCamSide = dx * rgtX + dz * rgtZ >= 0 ? -1 : 1;
+    p.vx = dx * KNOCK_V;
+    p.vz = dz * KNOCK_V;
     p.leanT = 0;
     p.bobPhase += 1.2;
     this.clampPlayer();
@@ -4010,8 +4040,17 @@ export class Game {
     if (p.invuln > 0) p.invuln = Math.max(0, p.invuln - dt);
     if (p.leanT > 0) p.leanT = Math.max(0, p.leanT - dt);
     if (p.hitT >= 0) {
+      const prevHit = p.hitT;
       p.hitT += dt;
-      if (p.hitT > 0.5) p.hitT = -1;
+      const landAt = HIT_T * HIT_LAND_AT;
+      if (prevHit < landAt && p.hitT >= landAt) {
+        // Приземление после полёта: облако песка, короткая встряска и глухой удар
+        this.fx.sandPuff(new THREE.Vector3(p.x, 0.07, p.z), 10);
+        this.fx.ring(new THREE.Vector3(p.x, 0.3, p.z), 0xe8c98a, 1.15, 0.24);
+        this.trauma = Math.min(1, this.trauma + 0.32);
+        this.sound.synthStep({ vol: 0.95, soft: true, rate: 0.72 });
+      }
+      if (p.hitT > HIT_T) p.hitT = -1;
     }
     if (p.sandCooldown > 0) p.sandCooldown = Math.max(0, p.sandCooldown - dt);
     if (this.comboTimer > 0) {
@@ -4019,8 +4058,8 @@ export class Game {
       if (this.comboTimer <= 0) this.combo = 0;
     }
 
-    // Во время QTE игрок ничего не контролирует: ни ходьбы, ни удара, ни броска
-    const locked = !!this.qte;
+    // Во время QTE и пока герой летит кубарем после укуса, игрок ничего не контролирует
+    const locked = !!this.qte || (p.hitT >= 0 && p.hitT < HIT_T * 0.9);
     const ix = locked ? 0 : (this.keys.d ? 1 : 0) - (this.keys.a ? 1 : 0);
     const iz = locked ? 0 : (this.keys.w ? 1 : 0) - (this.keys.s ? 1 : 0);
     const sy = Math.sin(p.yaw);
@@ -4041,8 +4080,10 @@ export class Game {
     p.crouch += ((sneaking ? 1 : 0) - p.crouch) * (1 - Math.exp(-dt * NIGHT.crouchLerp));
     if (Math.abs(p.crouch - (sneaking ? 1 : 0)) < 0.002) p.crouch = sneaking ? 1 : 0;
 
-    // Ходьба одна: рывка нет, позицию двигает только шаг и QTE-шаг в сторону в qteSuccess
-    const accel = 1 - Math.exp(-13 * dt);
+    // Ходьба одна: рывка нет, позицию двигает только шаг и QTE-шаг в сторону в qteSuccess.
+    // В полёте от укуса скорость затухает медленнее, чтобы героя ощутимо отбрасывало (~2 м).
+    const knockback = p.hitT >= 0 && p.hitT < HIT_T * HIT_LAND_AT;
+    const accel = 1 - Math.exp(-(knockback ? KNOCK_DECEL : 13) * dt);
     p.vx += (dirX * moveSpeed - p.vx) * accel;
     p.vz += (dirZ * moveSpeed - p.vz) * accel;
     if (Math.abs(p.vx) < 0.008) p.vx = 0;
@@ -4241,6 +4282,19 @@ export class Game {
     cam.rotation.y = yaw + Math.sin(time * 67.0 + 2.0) * 0.02 * s;
     cam.rotation.x = pitch + Math.sin(time * 73.0 + 1.1) * 0.02 * s;
     cam.rotation.z = roll + Math.sin(time * 59.0 + 0.4) * 0.045 * s;
+
+    // Укус: камеру от первого лица отбрасывает назад по линии удара, приседает и вскидывает
+    // голову, потом пружинисто возвращает на место — удар читается и без вида со стороны
+    if (this.hurtCamT > 0) {
+      const hk = clamp(this.hurtCamT / 0.62, 0, 1);
+      const hkk = hk * hk;
+      cam.position.x += this.hurtCamX * 0.5 * hkk;
+      cam.position.z += this.hurtCamZ * 0.5 * hkk;
+      cam.position.y -= 0.36 * hkk;
+      cam.rotation.x += 0.28 * hkk;
+      cam.rotation.y += this.hurtCamSide * 0.12 * hkk;
+      cam.rotation.z += this.hurtCamSide * 0.34 * hkk;
+    }
 
     // Вид от третьего лица включается ТОЛЬКО на QTE: камера встаёт сбоку от линии атаки,
     // чтобы было видно героя, замах лопаты и то, откуда летит пасть. Потом плавно возвращается.
@@ -5169,6 +5223,8 @@ export class Game {
     this.swayX *= swayDecay;
     this.swayY *= swayDecay;
     if (this.hurtFlash > 0) this.hurtFlash = Math.max(0, this.hurtFlash - realDt * 2.6);
+    if (this.hitSlow > 0) this.hitSlow = Math.max(0, this.hitSlow - realDt);
+    if (this.hurtCamT > 0) this.hurtCamT = Math.max(0, this.hurtCamT - realDt);
     this.fovPunch *= Math.exp(-realDt * 9);
     if (this.noiseT > 0) this.noiseT = Math.max(0, this.noiseT - realDt);
     if (this.slowmoCd > 0) this.slowmoCd = Math.max(0, this.slowmoCd - realDt);
@@ -5196,7 +5252,7 @@ export class Game {
     }
     if (this.qteDodgeT >= 0) {
       this.qteDodgeT += realDt;
-      if (this.qteDodgeT >= 0.42) this.qteDodgeT = -1;
+      if (this.qteDodgeT >= QTE_DODGE_T) this.qteDodgeT = -1;
     }
     if (this.qteSwingT >= 0) {
       this.qteSwingT += realDt;
@@ -5216,6 +5272,8 @@ export class Game {
     // После провала уворота мир идёт в обычном темпе: крокодил успевает куснуть,
     // а кувырок героя в кадре QTE проигрывается целиком, без растянутого слоу-мо
     let simDt = realDt * (qFailed ? 1 : slowActive ? (superActive ? SLOWMO.superScale : SLOWMO.scale) : 1);
+    // Короткое замедление в момент укуса: полёт кубарем читается целиком, даже в первом лице
+    if (this.hitSlow > 0) simDt *= 0.38;
     if (this.hitStop > 0) {
       this.hitStop -= realDt;
       simDt = 0;

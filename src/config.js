@@ -142,7 +142,7 @@ export const SLOWMO = {
   failHold: 0.42,
   dodgeHold: 0.4,
   counterHold: 0.72,
-  dodgeShift: 0.92,
+  dodgeShift: 1.15,
   dodgeInvuln: 1.6,
   qteBonus: 520,
   counterDamage: 1,
