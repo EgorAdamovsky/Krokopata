@@ -624,6 +624,16 @@ export class AudioManager {
     });
   }
 
+  /** Короткий звонкий тик: крокодил промахнулся, открылось окно крита. */
+  synthCritCue(opts = {}) {
+    const s = this._synthStart(opts);
+    if (!s) return;
+    const { ctx, out, vol } = s;
+    const rate = opts.rate ?? 1;
+    this._toneSweep(ctx, out, { from: 1180 * rate, to: 1760 * rate, dur: 0.09, vol: vol * 0.34, type: 'triangle' });
+    this._toneSweep(ctx, out, { from: 1760 * rate, to: 2340 * rate, dur: 0.11, vol: vol * 0.22, type: 'sine', delay: 0.055 });
+  }
+
   _applyLoopVolumes() {
     for (const loop of Object.values(this.loops)) {
       if (!loop.gain) continue;

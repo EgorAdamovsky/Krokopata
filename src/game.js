@@ -1212,6 +1212,14 @@ export class Game {
       onSnap: (c) => {
         if (this.mode === 'playing') this.sound.play('snap', { vol: 0.95, minGap: 0 });
       },
+      onRecover: (c) => {
+        if (this.mode !== 'playing') return;
+        // Тик только если промах рядом с игроком: далеко идущие крокодилы не спамят звуком
+        const p = this.player;
+        if (Math.hypot(c.x - p.x, c.z - p.z) > 8.5) return;
+        const grp = c.isBoss ? 0.7 : 1;
+        this.sound.synthCritCue({ vol: 0.62 * grp, rate: grp });
+      },
       onLungeMiss: (c) => this.handleLungeMiss(c),
       onLunge: (c) => this.handleLunge(c),
       onStir: (c) => this.handleStir(c),
@@ -1296,14 +1304,19 @@ export class Game {
       pips.push(pip);
     }
 
+    const critEl = document.createElement('div');
+    critEl.className = 'croc-label__crit';
+    critEl.textContent = TEXTS.hud.labels.crit;
+
     const statusEl = document.createElement('div');
     statusEl.className = 'croc-label__status';
 
-    el.append(nameEl, pipsEl, statusEl);
+    el.append(nameEl, pipsEl, critEl, statusEl);
     this.dom.crocLabels.appendChild(el);
 
     croc.labelEl = el;
     croc.labelPips = pips;
+    croc.labelCrit = critEl;
     croc.labelStatus = statusEl;
     croc.labelSig = '';
   }
@@ -4968,32 +4981,31 @@ export class Game {
     // На телефоне своя короткая подсказка: кнопка лопаты делает всё
     const digHint = this.mobile ? aim.digMobile : aim.dig;
 
-    // Подсказка у прицела только про действие: «БОНК!», «КРИТ!», «КОПАЮ…» и «ЧЕРПАЮ…» дублировали крестик и панель лопаты
+    // Подсказка у прицела всегда объясняет, что даст удар: окно крита подсвечивается,
+    // пустой пузырёк не показывается (скрыт в CSS через :empty)
+    const canHit = this.swingT < 0;
     let state = 'idle';
     let hint = '';
     if (scooping) {
       state = 'poop';
     } else if (pile) {
       state = 'poop';
-      hint = this.swingT < 0 ? aim.scoop : '';
+      hint = canHit ? aim.scoop : '';
+    } else if (shovelT && shovelT.isSleeping()) {
+      state = 'crit';
+      hint = canHit ? aim.sneak : '';
+    } else if (shovelT && shovelT.isVulnerable()) {
+      state = 'crit';
+      if (canHit) {
+        if (throwReady && shovelT.isMouthOpen()) hint = aim.crit(throwWord);
+        else if (poopLoaded) hint = aim.crit(aim.poop);
+        else hint = aim.critStrike;
+      }
     } else if (sandT && sandT.isMouthOpen()) {
-      if (shovelT === sandT && sandT.isVulnerable()) {
-        state = throwReady ? 'crit' : 'crit-wait';
-        hint = throwReady ? aim.crit(throwWord) : '';
-      } else {
-        state = throwReady ? 'mouth' : 'mouth-wait';
-        hint = throwReady ? throwWord : digging ? '' : digHint;
-      }
+      state = throwReady ? 'mouth' : 'mouth-wait';
+      hint = throwReady ? throwWord : digging ? '' : digHint;
     } else if (shovelT) {
-      if (shovelT.isSleeping()) {
-        state = 'crit';
-        hint = this.swingT < 0 ? aim.sneak : '';
-      } else if (shovelT.isVulnerable() || poopLoaded) {
-        state = 'crit';
-        hint = this.swingT < 0 && poopLoaded ? aim.poop : '';
-      } else {
-        state = 'hit';
-      }
+      state = 'hit';
     } else if (digging) {
       state = 'dig';
     } else if (!sandLoaded && !poopLoaded && !scooping && p.pitch < SAND.digPitch) {
@@ -5420,7 +5432,10 @@ export class Game {
         cls += ' is-sleep';
         status = label.sleep;
       }
-      const quiet = !c.isBoss && !status;
+      // Золотая плашка «КРИТ!»: явно показывает, что по этому крокодилу удар сейчас критический
+      const critNow = c.isVulnerable() || c.isSleeping();
+      if (critNow) cls += ' is-crit';
+      const quiet = !c.isBoss && !status && !critNow;
       const hurt = c.hp < c.maxHp;
       if (quiet) cls += hurt ? ' is-quiet is-hurt' : ' is-quiet';
       if (quiet && !hurt) {
@@ -5444,6 +5459,7 @@ export class Game {
       if (c.labelSig !== sig) {
         c.labelSig = sig;
         el.className = cls;
+        if (c.labelCrit) c.labelCrit.textContent = TEXTS.hud.labels.crit;
         c.labelStatus.textContent = status;
         for (let i = 0; i < c.labelPips.length; i++) {
           c.labelPips[i].classList.toggle('is-on', i < c.hp);

@@ -569,6 +569,8 @@ export class Crocodile {
       case 'recover':
         this.mouthTarget = 0.52;
         this.alertRing.visible = false;
+        // Окно крита открылось: звонкий тик и золотое кольцо подсказывают, что пора бить
+        this.hooks.onRecover?.(this);
         break;
       case 'stunned':
         this.biteResolved = true;
@@ -1680,20 +1682,51 @@ export class Crocodile {
       seg.rotation.x = tailX;
     }
 
-    // Кольцо-телеграф под крокодилом
-    if (state === 'windup') {
-      const k = clamp(this.stateTime / this.windupTime, 0, 1);
-      const pulse = 0.5 + 0.5 * Math.sin(this.stateTime * (22 + 38 * k));
+    // Кольцо-телеграф под крокодилом: красное на замахе, золотое в окне крита и у спящего
+    const showRing = state === 'windup' || state === 'recover' || sleeping;
+    if (showRing) {
+      const ringPos = (off) => {
+        this.alertRing.position.set(
+          this.x + Math.sin(this.yaw) * off * this.worldScale,
+          0.055,
+          this.z + Math.cos(this.yaw) * off * this.worldScale,
+        );
+      };
+      const bossK = this.isBoss ? 1.25 : 1;
+      const baseScale = Math.max(0.75, this.worldScale);
       this.alertRing.visible = true;
-      this.alertRing.position.set(
-        this.x + Math.sin(this.yaw) * 1.25 * this.worldScale,
-        0.055,
-        this.z + Math.cos(this.yaw) * 1.25 * this.worldScale,
-      );
-      const s = (0.8 + k * 0.5) * (this.isBoss ? 1.25 : 1) * Math.max(0.75, this.worldScale);
-      this.alertRing.scale.setScalar(s);
-      this.mats.ringFill.opacity = 0.1 + 0.13 * pulse + 0.08 * k;
-      this.mats.ringRim.opacity = 0.55 + 0.4 * pulse;
+      if (state === 'windup') {
+        const k = clamp(this.stateTime / this.windupTime, 0, 1);
+        const pulse = 0.5 + 0.5 * Math.sin(this.stateTime * (22 + 38 * k));
+        ringPos(1.25);
+        this.mats.ringRim.color.setHex(0xff3b2f);
+        this.mats.ringFill.color.setHex(0xff3b2f);
+        const s = (0.8 + k * 0.5) * bossK * baseScale;
+        this.alertRing.scale.setScalar(s);
+        this.mats.ringFill.opacity = 0.1 + 0.13 * pulse + 0.08 * k;
+        this.mats.ringRim.opacity = 0.55 + 0.4 * pulse;
+      } else if (state === 'recover') {
+        // Окно крита: золотое кольцо сжимается к концу окна, чтобы было видно, сколько ещё бить
+        const k = clamp(this.stateTime / this.recoverTime, 0, 1);
+        const pulse = 0.5 + 0.5 * Math.sin(this.stateTime * 16);
+        ringPos(1.25);
+        this.mats.ringRim.color.setHex(0xffd84a);
+        this.mats.ringFill.color.setHex(0xffd84a);
+        const s = (1.32 - 0.34 * k) * bossK * baseScale;
+        this.alertRing.scale.setScalar(s);
+        this.mats.ringFill.opacity = 0.1 + 0.12 * pulse;
+        this.mats.ringRim.opacity = 0.62 + 0.34 * pulse;
+      } else {
+        // Спящий: мягкое золотое кольцо, чтобы было видно, кого можно тихо критовать
+        const pulse = 0.5 + 0.5 * Math.sin(this.animTime * 2.4 + this.phase);
+        ringPos(1.05);
+        this.mats.ringRim.color.setHex(0xffe9a0);
+        this.mats.ringFill.color.setHex(0xffe9a0);
+        const s = (1.02 + 0.07 * pulse) * baseScale;
+        this.alertRing.scale.setScalar(s);
+        this.mats.ringFill.opacity = 0.03 + 0.04 * pulse;
+        this.mats.ringRim.opacity = 0.3 + 0.22 * pulse;
+      }
     } else {
       this.alertRing.visible = false;
     }

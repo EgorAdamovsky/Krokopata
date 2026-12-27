@@ -279,6 +279,7 @@ export default {
       digMobile: 'SHOVEL: SAND',
       scoop: 'SCOOP',
       crit: (word) => `CRIT / ${word}`,
+      critStrike: 'CRIT! STRIKE',
       sneak: 'STEALTH!',
       poop: 'POOP!',
       sand: 'SAND!',
@@ -292,6 +293,7 @@ export default {
       stunned: 'STUNNED',
       flee: 'RUNNING! CATCH IT!',
       sleep: 'SLEEPING · Z-z-z',
+      crit: 'CRIT! ⚡',
     },
   },
   announce: {

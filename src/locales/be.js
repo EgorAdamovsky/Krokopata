@@ -279,6 +279,7 @@ export default {
       digMobile: 'ЛАПАТА: ПЯСОК',
       scoop: 'ЧАРПНУЦЬ',
       crit: (word) => `КРЫТ / ${word}`,
+      critStrike: 'КРЫТ! БІ',
       sneak: 'ЦІХІ!',
       poop: 'ГАЎНО!',
       sand: 'ПЯСОК!',
@@ -292,6 +293,7 @@ export default {
       stunned: 'У НАКАУТЫ',
       flee: 'УЦЯКАЕ! ЛАВІ!',
       sleep: 'СПІЦЬ · Z-z-z',
+      crit: 'КРЫТ! ⚡',
     },
   },
   announce: {

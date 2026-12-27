@@ -428,6 +428,7 @@ const RU = {
       digMobile: 'ЛОПАТА: ПЕСОК',
       scoop: 'ЧЕРПНУТЬ',
       crit: (word) => `КРИТ / ${word}`,
+      critStrike: 'КРИТ! БЕЙ',
       sneak: 'ТИХИЙ!',
       poop: 'ГОВНО!',
       sand: 'ПЕСОК!',
@@ -441,6 +442,7 @@ const RU = {
       stunned: 'В АУТЕ',
       flee: 'УДИРАЕТ! ЛОВИ!',
       sleep: 'СПИТ · Z-z-z',
+      crit: 'КРИТ! ⚡',
     },
   },
 
