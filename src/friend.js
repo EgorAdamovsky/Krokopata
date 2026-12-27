@@ -817,38 +817,47 @@ export function createFriend(scene) {
       // Скриптовое движение: оператор повторяет путь, заданный игрой (перелаз следом за героем,
       // финальное убегание). Тогда позицию, разворот и скорость берём как есть, без поиска точки.
       const follow = info.follow || null;
+      // Точка, выбранная игрой (оператор сам выбирает ракурс у спящего крокодила):
+      // идёт туда обычным шагом, глядя на героя, без обхода сбоку и отбегания.
+      const spotInfo = !follow ? info.spot || null : null;
 
       // Куда встать: сзади-справа или впереди-справа. У забора или бассейна меняем сторону,
       // а если некуда совсем, аккуратно прижимаемся к арене.
       // От опасного крокодила рядом с героем или самим оператором он отбегает в сторону.
-      const danger = !follow ? info.danger || null : null;
+      const danger = !follow && !spotInfo ? info.danger || null : null;
       let evading = false;
       if (!follow) {
-        targetSpot(p.x, p.z, p.yaw, this.side, fk, frontAngle, _spot);
-        if (this.sideCooldown > 0) this.sideCooldown = Math.max(0, this.sideCooldown - stepDt);
-        if (!spotValid(_spot.x, _spot.z) && this.sideCooldown <= 0) {
-          targetSpot(p.x, p.z, p.yaw, -this.side, fk, frontAngle, _spot);
-          if (spotValid(_spot.x, _spot.z)) {
-            this.side = -this.side;
-            this.sideCooldown = 0.8;
-          } else {
-            targetSpot(p.x, p.z, p.yaw, this.side, fk, frontAngle, _spot);
-            clampToArena(_spot.x, _spot.z, _spot);
+        if (spotInfo) {
+          _spot.x = spotInfo.x;
+          _spot.z = spotInfo.z;
+          if (!spotValid(_spot.x, _spot.z)) clampToArena(_spot.x, _spot.z, _spot);
+        } else {
+          targetSpot(p.x, p.z, p.yaw, this.side, fk, frontAngle, _spot);
+          if (this.sideCooldown > 0) this.sideCooldown = Math.max(0, this.sideCooldown - stepDt);
+          if (!spotValid(_spot.x, _spot.z) && this.sideCooldown <= 0) {
+            targetSpot(p.x, p.z, p.yaw, -this.side, fk, frontAngle, _spot);
+            if (spotValid(_spot.x, _spot.z)) {
+              this.side = -this.side;
+              this.sideCooldown = 0.8;
+            } else {
+              targetSpot(p.x, p.z, p.yaw, this.side, fk, frontAngle, _spot);
+              clampToArena(_spot.x, _spot.z, _spot);
+            }
           }
-        }
-        if (danger) {
-          const tdx = _spot.x - danger.x;
-          const tdz = _spot.z - danger.z;
-          const td = Math.hypot(tdx, tdz) || 0.01;
-          const safe = 4.0;
-          if (td < safe) {
-            _spot.x = danger.x + (tdx / td) * safe;
-            _spot.z = danger.z + (tdz / td) * safe;
-            clampToArena(_spot.x, _spot.z, _spot);
-            evading = true;
+          if (danger) {
+            const tdx = _spot.x - danger.x;
+            const tdz = _spot.z - danger.z;
+            const td = Math.hypot(tdx, tdz) || 0.01;
+            const safe = 4.0;
+            if (td < safe) {
+              _spot.x = danger.x + (tdx / td) * safe;
+              _spot.z = danger.z + (tdz / td) * safe;
+              clampToArena(_spot.x, _spot.z, _spot);
+              evading = true;
+            }
+            const md = Math.hypot(this.x - danger.x, this.z - danger.z);
+            if (md < 4.4) evading = true;
           }
-          const md = Math.hypot(this.x - danger.x, this.z - danger.z);
-          if (md < 4.4) evading = true;
         }
       }
 

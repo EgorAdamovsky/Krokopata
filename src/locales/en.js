@@ -83,7 +83,7 @@ export default {
       selfie: {
         label: '🤳 Selfies with sleepers',
         word: 'selfies left',
-        rule: 'Sneak up to a sleeper on Shift, pick a pose (Q/E or 1–6) and take the shot (Space or LMB)',
+        rule: 'Sneak up to a sleeper on Shift, pick a pose (Q/E or 1–6): the operator picks the angle — take the shot (Space or LMB)',
       },
       sand: {
         label: '🏖️ Sand only',

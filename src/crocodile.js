@@ -68,6 +68,8 @@ export class Crocodile {
 
     this.maxHp = opts.hp;
     this.hp = opts.hp;
+    // Сфотографирован в селфи-режиме: больше никогда не просыпается
+    this.photoPacified = false;
     this.chaseSpeed = opts.chaseSpeed;
     this.fleeSpeed = opts.fleeSpeed;
     this.turnSpeed = opts.turnSpeed ?? 1.9;
@@ -596,7 +598,7 @@ export class Crocodile {
   }
 
   alert() {
-    if (this.state !== 'idle' || this.inPool) return;
+    if (this.photoPacified || this.state !== 'idle' || this.inPool) return;
     this.attackCooldown = rand(0.3, 0.6);
     this.setState('chase');
     this.hooks.onAggro?.(this);
@@ -609,7 +611,7 @@ export class Crocodile {
 
   /** Разбудить шумом: сначала просыпается, потом бросается в погоню. */
   stir() {
-    if (this.state !== 'idle' || this.inPool) return false;
+    if (this.photoPacified || this.state !== 'idle' || this.inPool) return false;
     this.baskOpen = false;
     this.baskTimer = rand(0.8, 1.6);
     this.mouthTarget = 0.02;
@@ -623,6 +625,29 @@ export class Crocodile {
    * Нужно в режиме селфи, чтобы проснувшегося крокодила можно было сфотографировать позже.
    */
   calmDown() {
+    if (this.photoPacified || this.inPool || this.state === 'flee' || this.state === 'dive' || this.state === 'swim') return false;
+    this.hp = this.maxHp;
+    this.defeated = false;
+    this.rageT = 0;
+    this.stinkTime = 0;
+    this.stunTime = 0;
+    this.stunOpen = false;
+    this.biteResolved = false;
+    this.attackCooldown = 0;
+    this.baskTimer = rand(0.8, 1.6);
+    this.setState('idle');
+    this.stateTime = 0;
+    return true;
+  }
+
+  /**
+   * Кадр сделан: крокодил остаётся спать навсегда — его больше не разбудить
+   * ни шагами, ни шумом, ни ударом. Нужно, чтобы селфи-режим не превращался
+   * в погоню сразу после фотографии.
+   */
+  pacifyPhoto() {
+    this.photoPacified = true;
+    if (this.state === 'idle' && !this.inPool) return true;
     if (this.inPool || this.state === 'flee' || this.state === 'dive' || this.state === 'swim') return false;
     this.hp = this.maxHp;
     this.defeated = false;
@@ -982,7 +1007,7 @@ export class Crocodile {
           // Ночь: спит, пасть закрыта, к игроку не поворачивается
           this.baskOpen = false;
           this.mouthTarget = 0.02;
-          if (playerActive && allowAggro && dist < this.aggroRadius && this.stateTime > 0.25) {
+          if (!this.photoPacified && playerActive && allowAggro && dist < this.aggroRadius && this.stateTime > 0.25) {
             const sneaking = !!ctx.playerSneaking;
             let wake = sneaking ? NIGHT.wakeSneak : NIGHT.wakeNormal;
             const facing = Math.cos(wrapAngle(targetYaw - this.yaw));
