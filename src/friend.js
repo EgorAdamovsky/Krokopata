@@ -1369,6 +1369,9 @@ export function createAvatar(scene) {
   const _avRailAxis = new THREE.Vector3();
   const _avIdQ = new THREE.Quaternion();
   const _avEuler = new THREE.Euler();
+  // Центр тяжести модели чуть выше таза: вокруг него крутим героя в полёте от укуса,
+  // чтобы при кувырке он не уходил головой в песок
+  const _avDeathOff = new THREE.Vector3();
 
   const avatar = {
     group: root,
@@ -1407,6 +1410,8 @@ export function createAvatar(scene) {
     update(dt, time, st) {
       // Модель всегда идёт в ногу с игроком, даже когда спрятана от первого лица
       const stepDt = clamp(dt, 0, 0.1);
+      // На смертельном укусе лопата выпадает из рук (см. ветку st.dead ниже)
+      shovel.visible = !st.dead;
       const crT = clamp(st.crouch || 0, 0, 1);
       const climbRaw = typeof st.climb === 'number' ? st.climb : -1;
       const climbing = climbRaw >= 0;
@@ -1526,10 +1531,10 @@ export function createAvatar(scene) {
         // Толчок: первые мгновения герой резко складывается от боли
         // Уже в нулевой момент (стоп-кадр удара) герой заметно сложился, пик — к 0.11 с
         painK = Math.sin(Math.PI * clamp((t + 0.06) / 0.34, 0, 1));
-        // Полёт кубарем: два полных оборота назад по высокой дуге задом наперёд
+        // Полёт кубарем: полный оборот назад через голову по высокой дуге задом наперёд
         flyK = clamp((t - 0.05) / (landT - 0.05), 0, 1);
         tuckK = Math.pow(Math.sin(Math.PI * flyK), 0.8);
-        hitSpin = Math.PI * 4 * easeInOut(flyK);
+        hitSpin = Math.PI * 2 * easeInOut(flyK);
         hitArc = 1.02 * Math.pow(Math.sin(Math.PI * flyK), 0.85);
         // Приземление: глубоко садится на корточки, гасит удар и поднимается в стойку
         landK = t >= landT ? Math.sin(Math.PI * clamp((t - landT) / (HIT_T - landT), 0, 1)) : 0;
@@ -1877,25 +1882,56 @@ export function createAvatar(scene) {
       }
       tiltZ += (wantTilt - tiltZ) * (1 - Math.exp(-stepDt * 26));
 
-      // Смерть: смертельный укус отбрасывает героя назад кубарем, он делает полтора оборота
-      // и остаётся лежать на спине
+      // Смерть: смертельный укус отбрасывает героя спиной назад кубарем. Координаты
+      // берём прямо у игрока (в dying его двигает updateDeathFlight по той же дуге
+      // отлёта, что и updatePlayer), поэтому модель летит от пасти и падает на песок,
+      // а не крутится на месте. Полёт 0.84 с, затем приземление на спину с коротким
+      // отскоком, лопата выпадает, руки и ноги раскидываются, голова запрокидывается.
       if (st.dead) {
         deathSide = st.deathSide || 1;
         const dt0 = st.deathT || 0;
-        const k = clamp(dt0 / 0.95, 0, 1);
-        const flyT = clamp(dt0 / 0.8, 0, 1);
-        const fly = easeOut(flyT);
-        // 2.5 оборота: полный кувырок назад и приземление плашмя на спину (угол 2.5π = лежит горизонтально)
-        const spin = Math.PI * 2.5 * easeOut(flyT);
-        const arc = 0.9 * Math.sin(Math.PI * flyT);
-        const bx = Math.sin(st.yaw);
-        const bz = Math.cos(st.yaw);
-        const D = 2.1;
-        // Как и при обычном укусе, полёт стартует с места укуса (hitFrom), а не с точки за спиной
-        const sx0 = typeof st.hitFromX === 'number' ? st.hitFromX : st.x - bx * D;
-        const sz0 = typeof st.hitFromZ === 'number' ? st.hitFromZ : st.z - bz * D;
-        root.position.set(sx0 + (st.x - sx0) * fly, 0.1 * easeInOut(k) + arc, sz0 + (st.z - sz0) * fly);
-        root.rotation.set(spin, st.yaw, deathSide * 0.14 * Math.sin(k * Math.PI));
+        const landT = HIT_T * HIT_LAND_AT;
+        const flyT = clamp(dt0 / landT, 0, 1);
+        // Кувырок назад: полный оборот и приземление плашмя на спину (2.5π ≡ π/2)
+        const spin = Math.PI * 2.5 * easeInOut(flyT);
+        // Центр тяжести летит по дуге от стойки (0.9 м) к песку (0.2 м — толщина спины),
+        // а модель вращается вокруг него, поэтому голова не уходит в песок на кувырке
+        const flightY = 0.9 + (0.2 - 0.9) * flyT + 0.75 * Math.sin(Math.PI * flyT);
+        const after = Math.max(0, dt0 - landT);
+        const layK = easeInOut(clamp(after / 0.25, 0, 1));
+        const bounce = after > 0 ? Math.abs(Math.sin(after * 17)) * 0.07 * Math.exp(-after * 8) : 0;
+        const centerY = dt0 < landT ? flightY : 0.2 + bounce;
+        const rollD = deathSide * (0.16 * Math.sin(flyT * Math.PI) + 0.09 * layK);
+        root.rotation.set(spin, st.yaw, rollD);
+        _avDeathOff.set(0, 0.9, 0).applyEuler(_avEuler.set(spin, st.yaw, rollD, 'YXZ'));
+        root.position.set(st.x - _avDeathOff.x, centerY - _avDeathOff.y, st.z - _avDeathOff.z);
+        // После падения корпус обмякает: руки раскиданы, ноги расслаблены вразнобой
+        const limbK = easeInOut(clamp((dt0 - landT * 0.45) / 0.4, 0, 1));
+        if (limbK > 0.002) {
+          const lm = (a, b) => a + (b - a) * limbK;
+          _avEuler.set(-0.2, 0.12, -1.12 * limbK, 'XYZ');
+          _avProcS.setFromEuler(_avEuler);
+          _avEuler.set(0.38 * limbK, 0, 0, 'XYZ');
+          _avProcE.setFromEuler(_avEuler);
+          armL.shoulder.quaternion.slerp(_avProcS, limbK);
+          armL.elbow.quaternion.slerp(_avProcE, limbK);
+          armL.wrist.quaternion.slerp(_avIdQ, limbK);
+          _avEuler.set(-0.12, -0.12, 1.05 * limbK, 'XYZ');
+          _avProcS.setFromEuler(_avEuler);
+          _avEuler.set(0.25 * limbK, 0, 0, 'XYZ');
+          _avProcE.setFromEuler(_avEuler);
+          armR.shoulder.quaternion.slerp(_avProcS, limbK);
+          armR.elbow.quaternion.slerp(_avProcE, limbK);
+          armR.wrist.quaternion.slerp(_avIdQ, limbK);
+          legL.hip.rotation.x = lm(legL.hip.rotation.x, 0.1);
+          legR.hip.rotation.x = lm(legR.hip.rotation.x, 0.22);
+          legL.hip.rotation.z = lm(legL.hip.rotation.z, -0.2);
+          legR.hip.rotation.z = lm(legR.hip.rotation.z, 0.2);
+          legL.knee.rotation.x = lm(legL.knee.rotation.x, -0.1);
+          legR.knee.rotation.x = lm(legR.knee.rotation.x, -0.32);
+          head.rotation.x = lm(head.rotation.x, 0.2);
+          head.rotation.z = lm(head.rotation.z, deathSide * 0.25);
+        }
       } else {
         const bob = Math.abs(Math.sin(phase)) * 0.045 * moveK;
         const lift = st.lift || 0;
@@ -1925,24 +1961,21 @@ export function createAvatar(scene) {
         const crouchHit =
           0.34 * crEff + 0.24 * hitK * (1 - 0.5 * flyK) + 0.34 * landK + rollLift +
           0.05 * Math.max(0, Math.sin(time * 1.15 + 0.4)) * idle;
-        let py = -crouchHit + bob + lift + hop + climbDropY;
-        // Отлёт от укуса: модель стартует с места укуса (hitFrom) и по высокой дуге
-        // прилетает в точку, куда игрока отбросило (st.x/st.z), — в кадре со стороны
-        // полёт виден целиком, без рывка модели на новое место в первый же кадр.
+        const pyBase = -crouchHit + bob + lift + hop + climbDropY;
+        const yawR = st.yaw + rootYawClimb + qteAim + 0.18 * hitShake + dodgeDir * 0.42 * dodgeK;
+        const rollR = tiltZ + rootRollClimb + 0.07 * Math.sin(time * 0.72 + 0.3) * idle + 0.2 * hitShake;
         if (st.hitT >= 0) {
-          if (typeof st.hitFromX === 'number') {
-            const k = easeOut(flyK);
-            px = st.hitFromX + (st.x - st.hitFromX) * k;
-            pz = st.hitFromZ + (st.z - st.hitFromZ) * k;
-          }
-          py += hitArc;
+          // Отлёт от укуса: центр тяжести идёт за игроком (st.x/st.z), а модель кувыркается
+          // вокруг него по высокой дуге. Так герой реально летит от пасти спиной вперёд
+          // и приземляется в точку, куда его отбросило, не уходя головой в песок.
+          const centerY = 0.9 + pyBase + hitArc;
+          root.rotation.set(hitSpin, yawR, rollR);
+          _avDeathOff.set(0, 0.9, 0).applyEuler(_avEuler.set(hitSpin, yawR, rollR, 'YXZ'));
+          root.position.set(px - _avDeathOff.x, centerY - _avDeathOff.y, pz - _avDeathOff.z);
+        } else {
+          root.position.set(px, pyBase, pz);
+          root.rotation.set(hitSpin, yawR, rollR);
         }
-        root.position.set(px, py, pz);
-        root.rotation.set(
-          hitSpin,
-          st.yaw + rootYawClimb + qteAim + 0.18 * hitShake + dodgeDir * 0.42 * dodgeK,
-          tiltZ + rootRollClimb + 0.07 * Math.sin(time * 0.72 + 0.3) * idle + 0.2 * hitShake
-        );
       }
     },
   };

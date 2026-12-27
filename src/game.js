@@ -2006,6 +2006,9 @@ export class Game {
     this.qteCamK = 0;
     this.ending = null;
     this.deathT = 0;
+    // Полёт после смертельного укуса идёт сразу, без стоп-кадра: dying его не ждёт
+    this.hitStop = 0;
+    this.hitSlow = 0;
     this.deathRollSign = Math.random() < 0.5 ? 1 : -1;
     this.deathOrbitSide = Math.random() < 0.5 ? 1 : -1;
     this.pendingGameoverSound = 0.42;
@@ -2080,6 +2083,42 @@ export class Game {
       }
     }
     this.deathDur = this.deathFriendEaten ? DEATH.eatenEnd : DEATH.escapeEnd;
+  }
+
+  /**
+   * Отлёт героя после смертельного укуса. Ветка dying не вызывает updatePlayer,
+   * поэтому тот же затухающий полёт (KNOCK_V / KNOCK_DECEL) ведём здесь: герой
+   * пролетает около 1.9 м, приземляется в песок с облачком и остаётся лежать.
+   */
+  updateDeathFlight(dt) {
+    const p = this.player;
+    if (dt <= 0 || p.hitT < 0) return;
+    const prev = p.hitT;
+    p.hitT += dt;
+    const landAt = HIT_T * HIT_LAND_AT;
+    if (prev < landAt && p.hitT <= HIT_T) {
+      // Пока герой в воздухе, скорость гасится только сопротивлением (как в updatePlayer)
+      const decel = Math.exp(-KNOCK_DECEL * dt);
+      p.vx *= decel;
+      p.vz *= decel;
+      p.x += p.vx * dt;
+      p.z += p.vz * dt;
+      this.clampPlayer();
+    }
+    if (prev < landAt && p.hitT >= landAt) {
+      // Приземление на спину: облако песка, короткое кольцо, глухой удар
+      p.vx = 0;
+      p.vz = 0;
+      this.fx.sandPuff(new THREE.Vector3(p.x, 0.07, p.z), 14);
+      this.fx.ring(new THREE.Vector3(p.x, 0.22, p.z), 0xe8c98a, 1.35, 0.28);
+      this.trauma = Math.min(1, this.trauma + 0.38);
+      this.sound.synthStep({ vol: 1, soft: true, rate: 0.6 });
+    }
+    if (p.hitT > HIT_T) {
+      p.hitT = -1;
+      p.vx = 0;
+      p.vz = 0;
+    }
   }
 
   /** Крокодилы во время гибели: один (если есть) гонится за оператором, остальные замирают. */
@@ -4322,8 +4361,8 @@ export class Game {
       else awayA = p.yaw + Math.PI;
       const side = this.deathOrbitSide || 1;
       const orbitA = awayA + side * (0.42 + k * 0.85);
-      const radius = 3.9 + Math.sin(k * Math.PI * 0.5) * 1.0;
-      const orbitY = 2.55 + 0.55 * k + Math.sin(time * 0.8) * 0.08;
+      const radius = 3.55 + Math.sin(k * Math.PI * 0.5) * 0.85;
+      const orbitY = 2.3 + 0.5 * k + Math.sin(time * 0.8) * 0.08;
       _qteCamPos.set(
         p.x + Math.sin(orbitA) * radius,
         Math.max(2.35, orbitY),
@@ -4332,9 +4371,10 @@ export class Game {
       // Смотрим на героя и чуть-чуть в сторону крокодила, чтобы в кадре были оба
       const lookX = cr ? lerp(p.x, cr.x, 0.24) : p.x;
       const lookZ = cr ? lerp(p.z, cr.z, 0.24) : p.z;
-      _qteCamLook.set(lookX, 0.72, lookZ);
+      // К концу герой лежит на песке — взгляд опускается ниже
+      _qteCamLook.set(lookX, lerp(0.72, 0.5, k), lookZ);
       // Стартовая точка: за спиной героя и над головой
-      _qteCamPos2.set(p.x + Math.sin(awayA) * 1.15, 2.02, p.z + Math.cos(awayA) * 1.15);
+      _qteCamPos2.set(p.x + Math.sin(awayA) * 1.95, 2.06, p.z + Math.cos(awayA) * 1.95);
       _qteObjA.position.copy(_qteCamPos2);
       _qteObjA.up.set(0, 1, 0);
       _qteObjA.lookAt(
@@ -5026,7 +5066,8 @@ export class Game {
       d.lowHealth.style.opacity = '0';
     }
     if (this.mode === 'dying') {
-      d.deathShade.style.opacity = String(clamp(this.deathT * 1.15, 0, 0.85));
+      // Затемнение только после полёта и приземления, чтобы падение было видно целиком
+      d.deathShade.style.opacity = String(clamp((this.deathT - 1.25) * 0.85, 0, 0.85));
     }
   }
 
@@ -5293,6 +5334,7 @@ export class Game {
         this._operatorSpeak(DEATH_LINES[this._deathChat][1], 'deathLine', this._deathChat);
         this._deathChat += 1;
       }
+      this.updateDeathFlight(realDt);
       this.world.update(realDt, time);
       this.fx.update(realDt);
       this.updateDyingCrocs(realDt);
