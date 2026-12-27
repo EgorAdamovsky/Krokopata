@@ -58,10 +58,11 @@ const CLIMB = {
   // соседний слева на x = -2.81, середина пролёта примерно посередине
   laneX: -1.4,
   outZ: 26.4,
-  wallZ: ARENA.fenceRadius + 0.75,
+  // Герой подбегает вплотную к забору, чтобы с первого шага достать рукой до верхней жерди
+  wallZ: ARENA.fenceRadius + 0.42,
   landZ: ARENA.fenceRadius - 1.25,
   approachT: 0.9,
-  climbT: 0.95,
+  climbT: 1.1,
   runT: 1.9,
   lift: 1.55,
 };
@@ -2465,19 +2466,25 @@ export class Game {
     let oYaw = Math.atan2(-(p.x - oStartX), -(p.z - oStartZ));
     if (oT >= 0) {
       if (oT < oA) {
+        // Подбегает к своему пролёту чуть правее героя и разворачивается лицом к жерди:
+        // так с первой доли секунды перелаза левая рука дотягивается до верхней жерди
         const u = clamp(oT / oA, 0, 1);
-        oZ = lerp(oStartZ, CLIMB.wallZ + 0.52, easeInOut(u) * 0.35 + u * 0.65);
-        oYaw = Math.atan2(-(CLIMB.laneX - oX), -(CLIMB.wallZ - oZ));
+        const k = easeInOut(u) * 0.35 + u * 0.65;
+        oX = lerp(oStartX, oLandX, k);
+        // останавливается у забора там же, откуда начинает перелаз: без рывка на стыке фаз
+        oZ = lerp(oStartZ, CLIMB.wallZ, k);
+        oYaw = Math.atan2(-(oLandX - oX), -(CLIMB.wallZ - oZ));
       } else if (oT < oA + oC) {
         const u = clamp((oT - oA) / oC, 0, 1);
         const k = easeInOut(u);
-        oX = lerp(oStartX, oLandX, k);
-        oZ = lerp(CLIMB.wallZ + 0.52, oLandZ, k);
+        oX = oLandX;
+        oZ = lerp(CLIMB.wallZ, oLandZ, k);
         oLift = CLIMB.lift * 0.96 * Math.sin(Math.PI * u);
         oClimb = u;
-        // До переката смотрит на забор, потом разворачивается на героя
-        oYaw = u < 0.55
-          ? Math.atan2(-(CLIMB.laneX - oX), -(ARENA.fenceRadius - oZ))
+        // Пока перелезает через жердь, смотрит прямо перед собой (вдоль хода),
+        // а когда уже перевалил — разворачивается на героя
+        oYaw = u < 0.48
+          ? 0
           : Math.atan2(-(p.x - oX), -(p.z - oZ));
         if (!c.opClimbSnd && u >= 0.14) {
           c.opClimbSnd = 1;

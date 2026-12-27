@@ -44,6 +44,54 @@ const _ikUp = new THREE.Vector3();
 const _ikFore = new THREE.Vector3();
 const _ikQ = new THREE.Quaternion();
 const _ikInv = new THREE.Quaternion();
+const _ikWrist = new THREE.Vector3();
+const _ikAway = new THREE.Vector3();
+const _ikShaft = new THREE.Vector3();
+const _ikHandX = new THREE.Vector3();
+const _ikHandZ = new THREE.Vector3();
+const _ikHandM = new THREE.Matrix4();
+const _ikHandQ = new THREE.Quaternion();
+const _ikTmpQ = new THREE.Quaternion();
+const _ikRootPos = new THREE.Vector3();
+const _ikRootQ = new THREE.Quaternion();
+const _ikRail = new THREE.Vector3();
+// От оси запястья до центра ладони, которой держат черенок: кулак обхватывает ось
+const PALM_GRIP = 0.115;
+// Плавный переход 0..1 на отрезке [a, b]
+const sstep = (a, b, x) => {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+// Окно фазы: плавно нарастает на [a, b], держится и гаснет на [c, d]
+const bump = (x, a, b, c, d) => sstep(a, b, x) * (1 - sstep(c, d, x));
+// Точка мира в координатах корпуса: группа персонажа в rootPos с поворотом rootQuat,
+// корпус поднят на upperY и наклонён upperQuat. Так кисть ложится точно на жердь забора.
+function worldToUpper(wx, wy, wz, rootPos, rootQuat, upperY, upperQuat, out) {
+  out.set(wx - rootPos.x, wy - rootPos.y - upperY, wz - rootPos.z);
+  _ikTmpQ.copy(rootQuat).invert();
+  out.applyQuaternion(_ikTmpQ);
+  _ikTmpQ.copy(upperQuat).invert();
+  return out.applyQuaternion(_ikTmpQ);
+}
+// Точка на верхней жерди забора (ось жерди на высоте 1.72, радиус 0.085) и касательная к ней
+const RAIL_Y = 1.72;
+function railPoint(x, out) {
+  const R = ARENA.fenceRadius;
+  const xx = clamp(x, -R + 1, R - 1);
+  const z = Math.sqrt(R * R - xx * xx);
+  out.set(xx, RAIL_Y, z);
+  return out;
+}
+const _opRootPos = new THREE.Vector3();
+const _opRootQ = new THREE.Quaternion();
+const _opRailAxis = new THREE.Vector3();
+const _opIkS = new THREE.Quaternion();
+const _opIkE = new THREE.Quaternion();
+const _opIkW = new THREE.Quaternion();
+const _opProcS = new THREE.Quaternion();
+const _opProcE = new THREE.Quaternion();
+const _opEuler = new THREE.Euler();
+const _opIdQ = new THREE.Quaternion();
 const _fallCam = new THREE.Vector3();
 const _fallAim = new THREE.Vector3();
 const mix = (a, b, t) => a + (b - a) * t;
@@ -120,7 +168,7 @@ function rod(ax, ay, az, bx, by, bz, r, material, seg = 6) {
 // поэтому рука тянется к рукояти лопаты или селфи-палки без растягивания рукава.
 function makeArm(side, sleeve, cuff, hand, gloveCuff) {
   const L1 = 0.26;
-  const L2 = 0.29;
+  const L2 = 0.24;
   const tag = side < 0 ? 'armL' : 'armR';
   const shoulder = new THREE.Group();
   shoulder.name = tag;
@@ -148,12 +196,24 @@ function makeArm(side, sleeve, cuff, hand, gloveCuff) {
   return { shoulder, elbow, wrist, hand: wrist, L1, L2 };
 }
 
-// Двухзвенная IK: ставит кисть в target (координаты корпуса), локоть отводит в сторону полюса.
-function solveArm(arm, target, poleX, poleY, poleZ) {
+// Двухзвенная IK: ставит ладонь в target (координаты корпуса), локоть отводит в сторону полюса.
+// Если задана ось axis (черенок лопаты, рукоять палки или жердь забора), кулак
+// разворачивается поперёк оси и обхватывает её, а запястье отводится от точки хвата
+// к плечу. Раньше запястье приходило в цель, а кулак смотрел вдоль предплечья наугад:
+// кисть проваливалась сквозь черенок и не держала его.
+function solveArm(arm, target, poleX, poleY, poleZ, axis) {
   const sx = arm.shoulder.position.x;
   const sy = arm.shoulder.position.y;
   const sz = arm.shoulder.position.z;
-  _ikDir.set(target.x - sx, target.y - sy, target.z - sz);
+  _ikWrist.copy(target);
+  const gripping = !!axis;
+  if (gripping) {
+    _ikAway.set(sx - target.x, sy - target.y, sz - target.z);
+    if (_ikAway.lengthSq() < 1e-6) _ikAway.set(0, 1, 0);
+    _ikAway.normalize();
+    _ikWrist.addScaledVector(_ikAway, PALM_GRIP);
+  }
+  _ikDir.set(_ikWrist.x - sx, _ikWrist.y - sy, _ikWrist.z - sz);
   let dist = _ikDir.length();
   if (dist < 0.001) {
     _ikDir.set(0, -1, 0);
@@ -179,6 +239,24 @@ function solveArm(arm, target, poleX, poleY, poleZ) {
   _ikInv.copy(_ikQ).invert();
   _ikFore.applyQuaternion(_ikInv);
   arm.elbow.quaternion.setFromUnitVectors(DOWN, _ikFore);
+  if (!gripping) {
+    arm.wrist.quaternion.identity();
+    return;
+  }
+  // Ось X кисти идёт вдоль черенка (по касательной к жерди), ось Y — от ладони к запястью.
+  // От оси черенка берём составляющую, перпендикулярную Y: так кулак обхватывает ось.
+  _ikHandX.copy(axis).addScaledVector(_ikAway, -_ikShaft.copy(axis).dot(_ikAway));
+  if (_ikHandX.lengthSq() < 1e-4) {
+    _ikHandX.crossVectors(_ikAway, UP);
+    if (_ikHandX.lengthSq() < 1e-4) _ikHandX.set(1, 0, 0);
+  }
+  _ikHandX.normalize();
+  _ikHandZ.crossVectors(_ikHandX, _ikAway).normalize();
+  _ikHandM.makeBasis(_ikHandX, _ikAway, _ikHandZ);
+  _ikHandQ.setFromRotationMatrix(_ikHandM);
+  // Кисть — дочерняя к локтю, поэтому её ориентацию переводим в локальные координаты
+  _ikInv.copy(_ikQ).multiply(arm.elbow.quaternion).invert();
+  arm.wrist.quaternion.copy(_ikInv).multiply(_ikHandQ);
 }
 
 function shadowed(group) {
@@ -357,6 +435,8 @@ export function createFriend(scene) {
   // Селфи-палка: рукоять в правой ладони справа от лица, шарнир и зажим у телефона.
   // Объектив и красный светодиод смотрят в сторону игрока, экран повёрнут к оператору.
   const STICK_GRIP = new THREE.Vector3(0.375, 0.49, -0.375);
+  // Ось рукояти палки: кулак правой руки обхватывает её вдоль оси
+  const STICK_AXIS = new THREE.Vector3(0.402 - 0.362, 0.87 - 0.39, -0.632 + 0.345).normalize();
   upper.add(rod(0.362, 0.39, -0.345, 0.402, 0.87, -0.632, 0.019, stick, 6));
   upper.add(rod(0.362, 0.39, -0.345, 0.373, 0.55, -0.403, 0.027, stickGrip, 6));
   upper.add(ico(0.032, stick, 0.403, 0.875, -0.636, 1, 1, 1, 0));
@@ -541,7 +621,7 @@ export function createFriend(scene) {
       // Левая рука в панике задирается и машет, правая продолжает держать селфи-палку
       armL.shoulder.rotation.set(running ? -1.45 + swing * 0.45 : -2.35, 0, running ? -0.2 : -0.42);
       armL.elbow.rotation.x = running ? 0.85 : 0.55;
-      solveArm(armR, STICK_GRIP, 1.0, -0.8, 0.3);
+      solveArm(armR, STICK_GRIP, 1.0, -0.8, 0.3, STICK_AXIS);
       upper.position.y = 0.86 + Math.abs(Math.sin(this.phase)) * 0.05 * (running ? 1 : 0);
       upper.rotation.x = running ? -0.2 : 0.06;
       upper.rotation.z = running ? Math.sin(this.phase) * 0.05 : 0;
@@ -805,56 +885,83 @@ export function createFriend(scene) {
       const opClimbRaw = follow && typeof follow.climb === 'number' ? follow.climb : -1;
       const opClimbing = opClimbRaw >= 0;
       const oc = opClimbing ? clamp(opClimbRaw, 0, 1) : 0;
-      const oGrab = opClimbing ? Math.sin(Math.PI * clamp(oc / 0.26, 0, 1)) : 0;
-      const oPull = opClimbing ? Math.sin(Math.PI * clamp((oc - 0.14) / 0.42, 0, 1)) : 0;
-      const oRoll = opClimbing ? Math.sin(Math.PI * clamp((oc - 0.44) / 0.42, 0, 1)) : 0;
-      const oDrop = opClimbing ? Math.sin(Math.PI * clamp((oc - 0.8) / 0.2, 0, 1)) : 0;
-      const oRollTwist = opClimbing ? Math.sin(Math.PI * clamp((oc - 0.44) / 0.42, 0, 1)) : 0;
+      const oReach = opClimbing ? bump(oc, 0.0, 0.08, 0.2, 0.34) : 0;
+      // Как и у героя: ноги отстают, голени складываются вверх, колени идут вперёд уже над жердью
+      const oTrail = opClimbing ? bump(oc, 0.08, 0.22, 0.44, 0.56) : 0;
+      const oFold = opClimbing ? bump(oc, 0.16, 0.30, 0.52, 0.70) : 0;
+      const oTuck = opClimbing ? bump(oc, 0.40, 0.54, 0.64, 0.82) : 0;
+      const oKnee = opClimbing ? bump(oc, 0.32, 0.46, 0.64, 0.82) : 0;
+      const oOver = opClimbing ? bump(oc, 0.2, 0.4, 0.68, 0.86) : 0;
+      const oDrop = opClimbing ? bump(oc, 0.62, 0.82, 0.9, 1.0) : 0;
+      const oLand = opClimbing ? bump(oc, 0.84, 0.93, 0.95, 1.0) : 0;
+      const oHand = opClimbing ? sstep(0.0, 0.1, oc) * (1 - sstep(0.2, 0.32, oc)) : 0;
 
       // Ноги, руки, лёгкое покачивание
       const moveTarget = clamp(speed / 4.2, 0, 1);
       this.moveK += (moveTarget - this.moveK) * (1 - Math.exp(-stepDt * 8));
       if (stepDt > 0) this.phase += stepDt * (3.0 + speed * 1.55);
       const swing = Math.sin(this.phase) * 0.62 * this.moveK;
+      const bodyY = opClimbing && follow ? follow.lift || 0 : 0;
+      // Корпус: в покое и на бегу чуть вперёд, на перелазе наклоняется над жердью
+      upper.position.y = 0.86 + Math.abs(Math.sin(this.phase)) * 0.05 * this.moveK * (opClimbing ? 0.3 : 1);
+      upper.rotation.x = opClimbing
+        ? -0.05 - 0.2 * oReach - 0.18 * oTrail - 0.08 * oFold - 0.28 * oOver - 0.16 * oTuck - 0.06 * oDrop - 0.16 * oLand
+        : -0.06 - 0.1 * this.moveK;
+      upper.rotation.y = 0.22 * oOver + Math.sin(this.phase) * 0.05 * this.moveK * (opClimbing ? 0 : 1);
+      upper.rotation.z = Math.sin(this.phase) * 0.04 * this.moveK * (opClimbing ? 0.3 : 1) + 0.09 * oOver;
+      head.rotation.set(0.28 * oTuck + 0.2 * oOver + 0.12 * oLand, Math.sin(time * 0.8) * 0.08, 0);
       if (opClimbing) {
-        const kick = Math.sin(oc * 36) * 0.16 * (oGrab + oPull * 0.6);
-        legL.hip.rotation.x = 0.62 * oGrab + 1.5 * oPull + 1.15 * oRoll + 0.34 * oDrop + kick;
-        legR.hip.rotation.x = 0.5 * oGrab + 0.22 * oPull + 1.42 * oRoll + 0.42 * oDrop - kick;
-        legL.knee.rotation.x = -1.05 * oGrab - 1.85 * oPull - 1.2 * oRoll - 0.78 * oDrop;
-        legR.knee.rotation.x = -1.15 * oGrab - 0.4 * oPull - 0.85 * oRoll - 0.62 * oDrop;
-        // Левая рука цепляется за верх забора на подтягивании и отводится в сторону на перекате
-        armL.shoulder.rotation.set(
-          -1.25 * oGrab - 1.5 * oPull - 0.6 * oRoll + 0.3 * oDrop,
-          0,
-          -0.1 - 0.4 * oRoll,
-        );
-        armL.elbow.rotation.x = 0.38 + 0.55 * oGrab + 0.5 * oPull;
+        // Ноги поджимаются к груди над жердью, затем выпрямляются на соскок и пружинят на песке
+        legL.hip.rotation.x = -0.55 * oTrail + 1.85 * oTuck + 0.45 * oDrop + 0.55 * oLand;
+        legR.hip.rotation.x = -0.55 * oTrail + 1.72 * oTuck + 0.55 * oDrop + 0.62 * oLand;
+        legL.knee.rotation.x = -0.3 * oTrail - 1.4 * oFold - 1.1 * oKnee - 0.6 * oDrop - 1.05 * oLand;
+        legR.knee.rotation.x = -0.3 * oTrail - 1.4 * oFold - 0.92 * oKnee - 0.85 * oDrop - 1.0 * oLand;
       } else {
         legL.hip.rotation.x = swing;
         legR.hip.rotation.x = -swing;
         legL.knee.rotation.x = -0.08 - 0.5 * Math.max(0, -swing / 0.62);
         legR.knee.rotation.x = -0.08 - 0.5 * Math.max(0, swing / 0.62);
-        armL.shoulder.rotation.set(-swing * 0.75, 0, -0.1);
-        armL.elbow.rotation.x = 0.38 + 0.25 * Math.abs(swing);
       }
-      // Правая рука всё время держит рукоять палки: кисть приходит точно в STICK_GRIP
-      solveArm(armR, STICK_GRIP, 1.0, -0.8, 0.3);
-      upper.position.y = 0.86 + Math.abs(Math.sin(this.phase)) * 0.05 * this.moveK * (opClimbing ? 0.3 : 1);
-      upper.rotation.x =
-        -0.06 - 0.1 * this.moveK - 0.22 * oGrab - 0.18 * oPull - 0.88 * oRoll + 0.14 * oDrop;
-      upper.rotation.y = 0.42 * oRollTwist;
-      upper.rotation.z = Math.sin(this.phase) * 0.04 * this.moveK + 0.1 * oRollTwist;
-      head.rotation.set(
-        -0.32 * oGrab - 0.22 * oPull + 0.14 * oRoll,
-        Math.sin(time * 0.8) * 0.08,
-        0,
-      );
+      // Правая рука всё время держит рукоять палки: кулак обхватывает её вдоль оси
+      solveArm(armR, STICK_GRIP, 1.0, -0.8, 0.3, STICK_AXIS);
+      // Левая рука: на перелазе ложится на верхнюю жердь забора, иначе машет в такт бегу
+      let oRailHand = 0;
+      if (opClimbing && oHand > 0.002 && follow) {
+        oRailHand = oHand;
+        // Точка хвата на верхней жерди напротив левого плеча и касательная к жерди
+        const hwx = this.x + Math.cos(this.yaw) * -0.2;
+        const hwz = this.z - Math.sin(this.yaw) * -0.2;
+        railPoint(hwx, _ikRail);
+        _opRootPos.set(this.x, bodyY, this.z);
+        _opRootQ.setFromAxisAngle(UP, this.yaw);
+        _opRailAxis.set(-_ikRail.z, 0, _ikRail.x).normalize();
+        _opRailAxis.applyQuaternion(_ikTmpQ.copy(_opRootQ).invert());
+        _opRailAxis.applyQuaternion(_ikTmpQ.copy(upper.quaternion).invert());
+        worldToUpper(_ikRail.x, _ikRail.y, _ikRail.z, _opRootPos, _opRootQ, 0.86, upper.quaternion, _ikRail);
+        solveArm(armL, _ikRail, -1.0, -0.65, 0.35, _opRailAxis);
+        _opIkS.copy(armL.shoulder.quaternion);
+        _opIkE.copy(armL.elbow.quaternion);
+        _opIkW.copy(armL.wrist.quaternion);
+      }
+      // Свободная левая рука: мах в противофазе левой ноге, на перекате отводится в сторону
+      _opEuler.set(-swing * 0.85 + 0.06, 0, -0.1 - 0.32 * oOver - 0.12 * oTuck);
+      _opProcS.setFromEuler(_opEuler);
+      _opEuler.set(0.38 + 0.25 * Math.abs(swing) + 0.3 * oTuck, 0, 0);
+      _opProcE.setFromEuler(_opEuler);
+      if (oRailHand > 0.002) {
+        armL.shoulder.quaternion.slerpQuaternions(_opProcS, _opIkS, oRailHand);
+        armL.elbow.quaternion.slerpQuaternions(_opProcE, _opIkE, oRailHand);
+        armL.wrist.quaternion.slerpQuaternions(_opIdQ, _opIkW, oRailHand);
+      } else {
+        armL.shoulder.quaternion.copy(_opProcS);
+        armL.elbow.quaternion.copy(_opProcE);
+        armL.wrist.quaternion.identity();
+      }
       phone.rotation.z = Math.sin(time * 1.3) * 0.05 + Math.sin(this.phase) * 0.03 * this.moveK;
 
       this.recording = !!p.recording;
       ledMat.emissiveIntensity = this.recording ? (Math.sin(time * 9) > -0.15 ? 2.8 : 0.3) : 0.12;
 
-      const bodyY = opClimbing && follow ? follow.lift || 0 : 0;
       group.position.set(this.x, bodyY, this.z);
       group.rotation.y = this.yaw;
       group.updateMatrixWorld(true);
@@ -986,13 +1093,17 @@ export function createAvatar(scene) {
     knee.add(ico(0.071, pantsDark, 0, 0, -0.005, 0.95, 0.85, 0.95, 0));
     knee.add(taper(0.145, 0.165, 0.12, 0.14, 0.28, pants, 0, -0.15, 0.004));
     knee.add(box(0.142, 0.06, 0.168, pantsDark, 0, -0.295, 0.004));
-    knee.add(taper(0.145, 0.275, 0.16, 0.295, 0.095, shoe, 0, -0.36, -0.05));
-    knee.add(box(0.17, 0.05, 0.32, sole, 0, -0.408, -0.055));
-    knee.add(box(0.148, 0.022, 0.16, shoeAccent, 0, -0.335, -0.105));
+    // Стопа на шарнире в районе щиколотки: подошва может оставаться ровной, пока голень наклонена
+    const foot = new THREE.Group();
+    foot.position.set(0, -0.32, 0);
+    foot.add(taper(0.145, 0.275, 0.16, 0.295, 0.095, shoe, 0, -0.04, -0.05));
+    foot.add(box(0.17, 0.05, 0.32, sole, 0, -0.088, -0.055));
+    foot.add(box(0.148, 0.022, 0.16, shoeAccent, 0, -0.015, -0.105));
+    knee.add(foot);
     knee.add(box(0.052, 0.08, 0.035, pantsDark, 0, -0.292, 0.08));
     hip.add(knee);
     root.add(hip);
-    return { hip, knee };
+    return { hip, knee, foot };
   };
   const legL = makeLeg(-0.11);
   const legR = makeLeg(0.11);
@@ -1168,7 +1279,6 @@ export function createAvatar(scene) {
   let moveK = 0;
   let carryCurA = 0;
   let armLZ = -0.1;
-  let armLX = 0;
   let armLE = 0.45;
   let tiltZ = 0;
   let deathSide = 1;
@@ -1186,50 +1296,12 @@ export function createAvatar(scene) {
   const easeInOut = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 
   // Позы лопаты в координатах корпуса: верх в +Y, лицо героя в -Z, право в +X.
-  const avPose = (px, py, pz, dx, dy, dz, nx, ny, nz) => {
-    const pos = new THREE.Vector3(px, py, pz);
-    const y = new THREE.Vector3(dx, dy, dz).normalize();
-    const z = new THREE.Vector3(nx, ny, nz);
-    z.addScaledVector(y, -z.dot(y)).normalize();
-    const x = new THREE.Vector3().crossVectors(y, z);
-    const m = new THREE.Matrix4().makeBasis(x, y, z);
-    return { pos, quat: new THREE.Quaternion().setFromRotationMatrix(m) };
-  };
-  // Высота в координатах корпуса: ступни на y = -0.82, плечи на y = 0.5
-  // Позы подобраны так, чтобы обе руки физически доставали до черенка: правая всегда на
-  // D-рукояти, левая на черенке на 0.62 ниже неё. Раньше герой махал одной рукой, а вторая
-  // болталась для баланса, и удар выглядел одноручным.
-  const AV = {
-    // Покой: держит лопату перед собой двумя руками, штык торчит вверх перед лицом.
-    rest: avPose(0.225, 0.649, -0.101, 0.22, 0.93, 0.28, 0.15, 0.3, -0.94),
-    // Груз на штыке: лопата на весу перед собой, штык вверх лицом к камере, песок не сыплется.
-    carry: avPose(0.077, 0.669, -0.592, 0.03, 0.72, -0.69, 0.1, 0.8, 0.6),
-    // Замах: лопата занесена над правым плечом вверх-назад, штык целиком в кадре ролика.
-    windup: avPose(0.185, 0.78, 0.316, 0.22, 0.60, 0.77, 0.263, 0.723, -0.639),
-    // Верх замаха: лопата проходит над головой штыком вверх, руки на груди. Нужна как
-    // промежуточная поза, чтобы замах переходил в удар дугой через верх, а не через спину.
-    over: avPose(0.06, 1.25, 0.16, 0.02, 0.98, 0.18, 0.15, 0.2, -0.97),
-    // Удар сверху вниз: штык всей плоскостью падает перед героем, руки идут за ним.
-    strike: avPose(0.03, -0.086, -0.456, 0.0, -0.72, -0.69, 0, -0.69, 0.72),
-    // Проводка: штык плашмя уходит ещё ниже и ближе к земле, вбивая цель в песок.
-    follow: avPose(0.03, -0.135, -0.434, 0.0, -0.78, -0.63, 0, -0.63, 0.78),
-    // Копание: обе руки на черенке, замах штыком вверх и тычок в песок.
-    digUp: avPose(0.06, 0.494, -0.564, 0.03, 0.45, -0.89, 0, 0.89, 0.45),
-    digDown: avPose(0.05, -0.089, -0.46, 0.0, -0.85, -0.53, 0, -0.53, 0.85),
-    // Перелаз через забор: лопата поднята над плечом, чтобы не цеплялась за жерди.
-    climb: avPose(0.42, 0.86, 0.02, 0.42, 0.86, 0.28, 0.2, 0.25, -0.95),
-    // Бросок груза: замах с лопатой за правым плечом и хлёсткий выброс штыка вперёд-вверх.
-    throwWind: avPose(0.36, 0.64, 0.12, 0.34, 0.62, 0.7, 0.42, 0.42, -0.8),
-    throwFling: avPose(-0.06, 0.54, -0.56, 0.0, 0.42, -0.9, 0, 0.9, 0.42),
-    // Победа: лопата поднята высоко над головой, как кубок
-    cheer: avPose(0.2, 1.12, 0.02, 0.04, 1, 0.14, 0.25, 0.1, -0.96),
-  };
+  // Каждая поза задана точкой правого хвата (G — центр правой ладони на D-рукояти),
+  // направлением черенка к штыку (D) и нормалью лица штыка (N). Так лопата ставится
+  // точно в кисти: обе руки в пределах досягаемости, черенок и штык не проходят через
+  // голову и грудь, а левая кисть держится за черенок в 0.1265 м выше правой.
   const AV_GRIP = new THREE.Vector3(0, -1.03, 0);
-  const AV_GRIP_L = new THREE.Vector3(0, -0.62, 0);
-  // Замах через верх и удар. Позы заданы через точку правого хвата (G) и направление
-  // черенка (D): лопата ставится так, чтобы D-рукоять пришлась точно в кисть, а не
-  // уехала за спину. Плоскость штыка лежит в плоскости удара (нормаль вправо, +X),
-  // поэтому сбоку и в кадре оператора штык видно плашмя, а не ребром.
+  const AV_GRIP_L = new THREE.Vector3(0, -0.80, 0);
   const avPoseG = (gx, gy, gz, dx, dy, dz, nx, ny, nz) => {
     const d = new THREE.Vector3(dx, dy, dz).normalize();
     const pos = new THREE.Vector3(gx, gy, gz).addScaledVector(d, -AV_GRIP.y * SHOVEL_K);
@@ -1238,16 +1310,32 @@ export function createAvatar(scene) {
     const x = new THREE.Vector3().crossVectors(d, z);
     return { pos, quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, d, z)) };
   };
-  const AV_SW = {
-    // Замах: черенок через правое плечо вверх-назад-вправо, штык над плечом, обе кисти впереди
-    windup: avPoseG(0.14, 0.40, -0.20, 0.45, 0.62, 0.64, 1, 0, 0),
-    // Верх дуги: штык поднят перед героем чуть выше головы и наклонён вперёд
-    over: avPoseG(0.04, 0.44, -0.20, 0.10, 0.52, -0.85, 1, 0, 0),
-    // Контакт: штык всей плоскостью перед героем на уровне головы крокодила
-    strike: avPoseG(0.04, 0.44, -0.20, 0, -0.30, -0.954, 1, 0, 0),
-    // Проводка: штык уходит ниже и влево, вбивая цель в песок
-    follow: avPoseG(0.0225, 0.4125, -0.2065, -0.10, -0.50, -0.86, 1, 0, 0),
+  const AV = {
+    // Покой: лопата перед собой справа, штык торчит вверх перед правым плечом
+    rest: avPoseG(0.11, 0.11, -0.32, -0.06, 0.95, -0.22, 0.15, 0.3, -0.94),
+    // Груз на штыке: лопата на весу перед собой, штык вверх лицом к камере, песок не сыплется
+    carry: avPoseG(0.08, 0.17, -0.29, 0.02, 0.74, -0.67, 0.0, 1, 0.35),
+    // Замах: черенок через правое плечо вверх-назад, штык над плечом
+    windup: avPoseG(0.15, 0.18, -0.33, 0.34, 0.86, 0.38, 1, 0.2, -0.2),
+    // Верх дуги: штык поднят над головой и наклонён вперёд
+    over: avPoseG(0.05, 0.42, -0.34, 0.05, 0.76, -0.65, 1, 0, 0),
+    // Контакт: штык всей плоскостью падает вперёд-вниз перед героем
+    strike: avPoseG(0.08, 0.36, -0.28, 0.0, -0.42, -0.91, 1, 0, 0),
+    // Проводка: штык уходит ещё ниже, вбивая цель в песок
+    follow: avPoseG(0.05, 0.30, -0.26, 0.0, -0.55, -0.835, 1, 0, 0),
+    // Копание: обе руки на черенке, замах штыком вверх и тычок в песок
+    digUp: avPoseG(0.07, 0.26, -0.32, 0.0, 0.62, -0.78, 0.2, 0.8, 0.55),
+    digDown: avPoseG(0.05, 0.32, -0.26, 0.0, -0.60, -0.80, 0.2, 0.7, 0.65),
+    // Перелаз: лопата поднята в правой руке над плечом, штык выше головы и не цепляет забор
+    climb: avPoseG(0.15, 0.34, -0.33, 0.02, 0.95, -0.25, 0.2, 0.2, -0.95),
+    // Бросок груза: замах с лопатой за правым плечом и хлёсткий выброс штыка вперёд-вверх
+    throwWind: avPoseG(0.20, 0.30, -0.30, 0.30, 0.86, 0.40, 0.9, 0.3, -0.3),
+    throwFling: avPoseG(0.02, 0.36, -0.37, 0.0, 0.30, -0.95, 0.2, 0.9, 0.35),
+    // Победа: лопата поднята высоко над головой, как кубок
+    cheer: avPoseG(0.16, 0.48, -0.28, -0.05, 0.96, -0.27, 0.2, 0.2, -0.95),
   };
+  // Боевая стойка и рубящий удар идут по тем же позам: замах, верх дуги, контакт, проводка
+  const AV_SW = { windup: AV.windup, over: AV.over, strike: AV.strike, follow: AV.follow };
   const _avGripA = new THREE.Vector3();
   const _avGripB = new THREE.Vector3();
   const _avGripM = new THREE.Vector3();
@@ -1260,6 +1348,11 @@ export function createAvatar(scene) {
   const _avIkE = new THREE.Quaternion();
   const _avProcS = new THREE.Quaternion();
   const _avProcE = new THREE.Quaternion();
+  const _avIkW = new THREE.Quaternion();
+  const _avRootPos = new THREE.Vector3();
+  const _avRootQ = new THREE.Quaternion();
+  const _avRailAxis = new THREE.Vector3();
+  const _avIdQ = new THREE.Quaternion();
   const _avEuler = new THREE.Euler();
 
   const avatar = {
@@ -1269,7 +1362,6 @@ export function createAvatar(scene) {
       moveK = 0;
       carryCurA = 0;
       armLZ = -0.1;
-      armLX = 0;
       armLE = 0.45;
       tiltZ = 0;
       deathSide = 1;
@@ -1285,8 +1377,12 @@ export function createAvatar(scene) {
       faceDmg.visible = false;
       armL.shoulder.rotation.set(0, 0, armLZ);
       armL.elbow.rotation.set(armLE, 0, 0);
+      armL.wrist.quaternion.identity();
       armR.shoulder.quaternion.identity();
       armR.elbow.quaternion.identity();
+      armR.wrist.quaternion.identity();
+      legL.foot.rotation.set(0, 0, 0);
+      legR.foot.rotation.set(0, 0, 0);
       root.position.set(0, 0, 0);
       root.rotation.set(0, 0, 0);
     },
@@ -1297,14 +1393,35 @@ export function createAvatar(scene) {
       const crT = clamp(st.crouch || 0, 0, 1);
       const climbRaw = typeof st.climb === 'number' ? st.climb : -1;
       const climbing = climbRaw >= 0;
-      // Фазы перелаза по прогрессу u: хват, подтягивание, перекат через жердь, соскок
+      // Перелаз по прогрессу u: левая рука ложится на верхнюю жердь забора и подтягивает
+      // тело, ноги поджимаются и переносят его через жердь, затем выпрямляются на соскок,
+      // а приземление пружинит на согнутых коленях. Все окна гаснут к u = 1, поэтому
+      // переход в бег после перелаза проходит без рывка.
       const cu = climbing ? clamp(climbRaw, 0, 1) : -1;
-      const grabK = climbing ? Math.sin(Math.PI * clamp(cu / 0.26, 0, 1)) : 0;
-      const pullK = climbing ? Math.sin(Math.PI * clamp((cu - 0.14) / 0.42, 0, 1)) : 0;
-      const rollK = climbing ? Math.sin(Math.PI * clamp((cu - 0.44) / 0.42, 0, 1)) : 0;
-      const dropK = climbing ? Math.sin(Math.PI * clamp((cu - 0.8) / 0.2, 0, 1)) : 0;
-      const rollPhase = climbing ? clamp((cu - 0.44) / 0.42, 0, 1) : 0;
-      const rollTwist = Math.sin(Math.PI * rollPhase);
+      const cReach = climbing ? bump(cu, 0.0, 0.09, 0.2, 0.34) : 0;
+      // Ноги: сначала отводятся назад (тело идёт вперёд, ноги отстают), затем голени
+      // складываются вверх, и только когда таз уже над жердью — колени подтягиваются
+      // вперёд. Так колени и стопы обходят верхнюю жердь, а не проходят сквозь неё.
+      const cTrail = climbing ? bump(cu, 0.08, 0.22, 0.42, 0.54) : 0;
+      const cFold = climbing ? bump(cu, 0.16, 0.30, 0.54, 0.72) : 0;
+      const cTuck = climbing ? bump(cu, 0.36, 0.52, 0.62, 0.78) : 0;
+      const cKnee = climbing ? bump(cu, 0.28, 0.42, 0.62, 0.8) : 0;
+      const cOver = climbing ? bump(cu, 0.2, 0.4, 0.68, 0.86) : 0;
+      const cDrop = climbing ? bump(cu, 0.62, 0.82, 0.9, 1.0) : 0;
+      const cLand = climbing ? bump(cu, 0.84, 0.93, 0.95, 1.0) : 0;
+      // Левая рука на жерди, затем свободна для баланса; пока ни то ни другое — держит черенок
+      const railW = climbing ? sstep(0.0, 0.11, cu) * (1 - sstep(0.2, 0.32, cu)) : 0;
+      const balW = climbing ? sstep(0.24, 0.44, cu) * (1 - sstep(0.83, 1.0, cu)) : 0;
+      // Наклон корпуса над жердью, доворот плеч и крен на перевале; корпус ниже к приземлению
+      const climbLean = -(
+        0.16 * cReach + 0.24 * cTrail + 0.1 * cFold + 0.28 * cOver + 0.18 * cTuck + 0.08 * cDrop + 0.16 * cLand
+      );
+      const climbYawU = 0.2 * cOver - 0.06 * cReach;
+      const climbRollU = 0.09 * cOver;
+      const rootYawClimb = 0.16 * cOver;
+      const rootRollClimb = 0.07 * cOver;
+      const climbDropY = climbing ? -0.2 * cLand : 0;
+      const pyClimb = climbing ? (st.lift || 0) + climbDropY : 0;
 
       // Уворот QTE: герой приседает и кренится в сторону шага, затем выпрямляется
       const hasQteDodge = typeof st.qteDodgeT === 'number' && st.qteDodgeT >= 0;
@@ -1334,26 +1451,26 @@ export function createAvatar(scene) {
       const fidget = idle * (0.55 + 0.45 * Math.sin(time * 0.37 + 1.3));
 
       // Присед: бёдра вперёд, колени назад, корпус ниже.
-      // Перелаз по фазам: хват с поджатыми ногами, левое колено на жердь, перекат, соскок с амортизацией.
       const hipBase = 0.95 * crEff;
       const kneeBase = -1.75 * crEff;
       const hipRSwing = st.swingT >= 0 && st.swingT < SHOVEL.hitTime ? 0.25 : stride;
-      const kick = climbing ? Math.sin(cu * 38) * 0.16 * (grabK + pullK * 0.6) : 0;
-      const hipLClimb = 0.62 * grabK + 1.5 * pullK + 1.15 * rollK + 0.34 * dropK + kick;
-      const hipRClimb = 0.5 * grabK + 0.22 * pullK + 1.42 * rollK + 0.42 * dropK - kick;
-      // В покое герой переминается с ноги на ногу: бёдра и колени живут в своём ритме
-      const shiftL = 0.075 * Math.sin(time * 1.15 + 0.4) * idle + 0.035 * Math.sin(time * 2.3) * fidget;
-      const shiftR = 0.075 * Math.sin(time * 1.15 + 0.4) * idle - 0.035 * Math.sin(time * 2.3) * fidget;
+      // Перелаз: ноги поджимаются к груди над жердью (левая чуть выше), выпрямляются на соскок
+      // и пружинят на песке. Руки при этом на жерди и на лопате, никаких махов в пустоту.
+      const hipLClimb = -0.55 * cTrail + 1.9 * cTuck + 0.45 * cDrop + 0.55 * cLand;
+      const hipRClimb = -0.55 * cTrail + 1.76 * cTuck + 0.55 * cDrop + 0.6 * cLand;
+      // В покое герой мягко переносит вес с ноги на ногу: бёдра и колени живут в своём ритме
+      const shiftL = 0.05 * Math.sin(time * 1.05 + 0.4) * idle + 0.02 * Math.sin(time * 2.1) * fidget;
+      const shiftR = 0.05 * Math.sin(time * 1.05 + 0.4) * idle - 0.02 * Math.sin(time * 2.1) * fidget;
       legL.hip.rotation.x = hipBase - stride + hipLClimb + shiftL;
       legR.hip.rotation.x = hipBase + hipRSwing + hipRClimb + shiftR;
-      const kneeClimbL = -1.05 * grabK - 1.85 * pullK - 1.2 * rollK - 0.78 * dropK;
-      const kneeClimbR = -1.15 * grabK - 0.4 * pullK - 0.85 * rollK - 0.62 * dropK;
+      const kneeClimbL = -0.3 * cTrail - 1.4 * cFold - 1.2 * cKnee - 0.6 * cDrop - 1.05 * cLand;
+      const kneeClimbR = -0.3 * cTrail - 1.4 * cFold - 1.02 * cKnee - 0.85 * cDrop - 1.0 * cLand;
       // На бегу колено подгибается у ноги, которая уходит назад, а не у передней
       const runBendL = -0.58 * Math.max(0, stride / 0.68) * moveK;
       const runBendR = -0.58 * Math.max(0, -hipRSwing / 0.68) * moveK;
-      // Топает носком и подгибает колени, когда стоит: поза не выглядит замороженной
-      const tapL = 0.12 * Math.max(0, Math.sin(time * 2.6 + 0.5)) * fidget;
-      const tapR = 0.12 * Math.max(0, Math.sin(time * 2.6 + 2.1)) * fidget;
+      // В покое герой еле заметно постукивает носком: поза живая, но не дёргается
+      const tapL = 0.07 * Math.max(0, Math.sin(time * 1.9 + 0.5)) * fidget;
+      const tapR = 0.07 * Math.max(0, Math.sin(time * 1.9 + 2.1)) * fidget;
       legL.knee.rotation.x = kneeBase + 0.5 * crEff + kneeClimbL + runBendL - tapL;
       legR.knee.rotation.x = kneeBase + 0.5 * crEff + kneeClimbR + runBendR - tapR;
 
@@ -1388,6 +1505,16 @@ export function createAvatar(scene) {
       legR.hip.rotation.x += tuckHip * 0.86;
       legL.knee.rotation.x += tuckKnee;
       legR.knee.rotation.x += tuckKnee * 0.9;
+      // Стопа гасит наклон голени: подошва остаётся ровной на песке, а в полёте и на
+      // перелазе носок тянется вниз. Раньше стопа была намертво прибита к голени и
+      // задиралась носком вверх на каждом шаге и в приседе.
+      const airK = clamp(tuckK + cFold + 0.5 * cTuck + 0.5 * flyK, 0, 1);
+      // На земле стопа гасит наклон голени и остаётся ровной, а в воздухе расслабляется
+      // и тянется за голенью, иначе при поджатой голени носок задирается вниз к жерди.
+      const flatL = clamp(-(legL.hip.rotation.x + legL.knee.rotation.x) * 0.85, -0.65, 0.42);
+      const flatR = clamp(-(legR.hip.rotation.x + legR.knee.rotation.x) * 0.85, -0.65, 0.42);
+      legL.foot.rotation.x = flatL * (1 - 0.9 * airK) - 0.22 * airK;
+      legR.foot.rotation.x = flatR * (1 - 0.9 * airK) - 0.22 * airK;
 
       // Корпус наклоняется вперёд на бегу, в приседе и на перелазе.
       // На замахе герой откидывается чуть назад, на ударе плашмя подаётся вперёд всем телом.
@@ -1452,11 +1579,8 @@ export function createAvatar(scene) {
       const vk = cheerCur;
 
       // Корпус: наклон на бегу и в приседе, перелаз по фазам, уворот, удар, бросок и отшатывание
-      // Перелаз: хват с прогибом, рывок вверх, кувырок через жердь и пружинистый соскок
-      const climbLean = -0.26 * grabK - 0.22 * pullK - 0.95 * rollK + 0.2 * dropK;
-      const climbSwing = Math.sin(cu * Math.PI * 4) * 0.16 * (pullK + rollK);
       upper.rotation.x =
-        -(0.08 * moveK + 0.3 * crEff + 0.34 * ck) +
+        -(0.08 * moveK + 0.3 * crEff) +
         swingLean +
         climbLean +
         throwLean +
@@ -1471,27 +1595,27 @@ export function createAvatar(scene) {
         0.035 * Math.sin(time * 1.05) * idle +
         0.022 * Math.sin(phase * 2) * moveK;
       upper.rotation.y =
-        swingTwist + throwTwist + 0.42 * rollTwist + climbSwing - dodgeDir * 0.34 * dodgeK +
+        swingTwist + throwTwist + climbYawU - dodgeDir * 0.34 * dodgeK +
         0.34 * rk +
         0.09 * Math.sin(time * 2.7) * vk +
         0.075 * Math.sin(time * 0.48) * idle -
         0.11 * Math.sin(phase) * moveK;
       upper.rotation.z =
         Math.sin(phase) * 0.04 * moveK +
-        0.1 * rollTwist +
-        Math.sin(time * 0.9) * 0.055 * idle + Math.sin(time * 1.7) * 0.02 * fidget -
+        climbRollU +
+        Math.sin(time * 0.9) * 0.045 * idle + Math.sin(time * 1.7) * 0.014 * fidget -
         dodgeDir * 0.32 * dodgeK +
         hitShake * 0.3;
       head.rotation.x =
-        0.06 * crEff - 0.04 * moveK - 0.38 * grabK - 0.3 * pullK + 0.18 * rollK -
+        0.06 * crEff - 0.04 * moveK + 0.3 * cTuck + 0.2 * cOver + 0.12 * cLand -
         0.36 * hitK - 0.45 * painK - 0.3 * tuckK + 0.07 * rk - 0.28 * vk +
         0.05 * Math.sin(time * 3.1) * vk + 0.04 * Math.sin(time * 1.3) * idle;
       // В покое герой оглядывается: медленный обзор по сторонам плюс быстрый любопытный доворот
       head.rotation.y =
         Math.sin(time * 0.9) * 0.12 +
         Math.sin(time * 0.52) * 0.3 * idle +
-        Math.sin(time * 1.37 + 0.6) * 0.16 * fidget +
-        climbSwing * 0.6 +
+        Math.sin(time * 1.37 + 0.6) * 0.16 * fidget -
+        climbYawU * 0.5 +
         dodgeDir * 0.38 * dodgeK -
         0.2 * rk +
         0.12 * Math.sin(time * 2.2) * vk +
@@ -1595,14 +1719,14 @@ export function createAvatar(scene) {
         _avPos.lerp(AV.cheer.pos, vk);
         _avQuat.slerp(AV.cheer.quat, vk);
       }
-      // На перекате лопата уходит вперёд и вниз, на соскоке и в покое чуть покачивается
-      _avPos.y += 0.09 * rollK + 0.04 * dropK - 0.05 * hitK + Math.sin(time * 2.1) * 0.018 * idle + 0.03 * Math.sin(time * 1.25) * fidget;
+      // В покое и на бегу лопата чуть покачивается в такт дыханию и шагам
+      _avPos.y += -0.05 * hitK + Math.sin(time * 2.1) * 0.018 * idle + 0.03 * Math.sin(time * 1.25) * fidget;
       // Победная лопата подпрыгивает в такт ликованию
       _avPos.y += Math.abs(Math.sin(time * 5.4)) * 0.075 * vk;
       // На бегу лопата подпрыгивает и покачивается в такт шагам
       _avPos.y += 0.016 * Math.sin(phase * 2 + 0.7) * moveK;
-      _avPos.z -= 0.24 * rollK + 0.1 * hitK;
-      _avPos.x -= 0.16 * rollK + 0.09 * hitK + 0.025 * Math.sin(time * 0.7) * idle + 0.012 * Math.sin(phase) * moveK;
+      _avPos.z -= 0.1 * hitK;
+      _avPos.x -= 0.09 * hitK + 0.025 * Math.sin(time * 0.7) * idle + 0.012 * Math.sin(phase) * moveK;
       shovel.position.copy(_avPos);
       // Лопата тоже живая: слегка покачивается и подрагивает в такт ожиданию и укусу
       _avEuler.set(
@@ -1614,43 +1738,45 @@ export function createAvatar(scene) {
       _avProcS.setFromEuler(_avEuler);
       shovel.quaternion.copy(_avQuat).multiply(_avProcS);
 
-      // Правая рука держится за D-рукоять: локоть сам сгибается, кисть приходит точно в хват
-      _avHand.copy(AV_GRIP).multiplyScalar(SHOVEL_K).applyQuaternion(_avQuat).add(_avPos);
-      solveArm(armR, _avHand, 1.0, -0.65, 0.25);
+      // Ось черенка и точки хвата — уже с учётом покачивания лопаты
+      _avAxis.set(0, 1, 0).applyQuaternion(shovel.quaternion);
+      // Правая рука держит D-рукоять: ладонь обхватывает черенок вдоль оси, локоть сам сгибается
+      _avHand.copy(AV_GRIP).multiplyScalar(SHOVEL_K).applyQuaternion(shovel.quaternion).add(_avPos);
+      solveArm(armR, _avHand, 1.0, -0.65, 0.25, _avAxis);
 
-      // Левая рука тоже на черенке, выше правой: удар двуручный и в кадре друга.
-      _avHandL.copy(AV_GRIP_L).multiplyScalar(SHOVEL_K).applyQuaternion(_avQuat).add(_avPos);
-      solveArm(armL, _avHandL, -1.0, -0.65, 0.25);
+      // Левая рука на земле тоже на черенке, выше правой: удар двуручный и в кадре друга
+      _avHandL.copy(AV_GRIP_L).multiplyScalar(SHOVEL_K).applyQuaternion(shovel.quaternion).add(_avPos);
+      solveArm(armL, _avHandL, -1.0, -0.65, 0.25, _avAxis);
       _avIkS.copy(armL.shoulder.quaternion);
       _avIkE.copy(armL.elbow.quaternion);
+      _avIkW.copy(armL.wrist.quaternion);
 
-      // Процедурная левая рука нужна только для перелаза: хват забора и мах для баланса.
-      // На земле обе руки на лопате, поэтому IK-хват плавно уступает ей место по мере перелаза.
-      let wantLX = stride * 0.55 - 0.04;
-      let wantLZ = -0.1;
-      let wantLE = 0.42 + 0.25 * Math.abs(stride);
-      if (ck > 0.02) {
-        // Левая рука по фазам перелаза: тянется к жерди, подтягивает, отталкивает и балансирует
-        const cw = grabK + pullK + rollK + dropK || 1;
-        const gN = grabK / cw;
-        const pN = pullK / cw;
-        const rN = rollK / cw;
-        const dN = dropK / cw;
-        wantLX = -2.75 * gN - 2.05 * pN - 1.0 * rN - 0.55 * dN;
-        wantLZ = -0.16 * gN - 0.2 * pN + 0.24 * rN - 0.28 * dN;
-        wantLE = 0.32 * gN + 1.05 * pN + 0.55 * rN + 0.7 * dN;
+      // Перелаз: левая рука ложится ладонью на верхнюю жердь забора (IK ведёт её точно на
+      // ось жерди, кулак обхватывает её по касательной), а после отталкивания уходит в
+      // сторону для баланса. Хват за черенок при этом плавно уступает место жерди.
+      if (climbing && railW > 0.002) {
+        railPoint(st.x - 0.2, _ikRail);
+        _avRootPos.set(st.x, pyClimb, st.z);
+        _avRootQ.setFromEuler(_avEuler.set(0, st.yaw + rootYawClimb, rootRollClimb, 'YXZ'));
+        _avRailAxis.set(-_ikRail.z, 0, _ikRail.x).normalize();
+        _avRailAxis.applyQuaternion(_ikTmpQ.copy(_avRootQ).invert());
+        _avRailAxis.applyQuaternion(_ikTmpQ.copy(upper.quaternion).invert());
+        worldToUpper(_ikRail.x, _ikRail.y, _ikRail.z, _avRootPos, _avRootQ, 0.82, upper.quaternion, _ikRail);
+        solveArm(armL, _ikRail, -1.0, -0.6, 0.35, _avRailAxis);
+        // Пока рука тянется к жерди, она ещё не отпустила черенок: плавный переход по railW
+        armL.shoulder.quaternion.slerp(_avIkS, 1 - railW);
+        armL.elbow.quaternion.slerp(_avIkE, 1 - railW);
+        armL.wrist.quaternion.slerp(_avIkW, 1 - railW);
       }
-      const armLK = 1 - Math.exp(-stepDt * 14);
-      armLX += (wantLX - armLX) * armLK;
-      armLZ += (wantLZ - armLZ) * armLK;
-      armLE += (wantLE - armLE) * armLK;
-      if (ck > 0.001) {
-        _avEuler.set(armLX, 0, armLZ);
+      if (climbing && balW > 0.002) {
+        // Свободная рука отведена в сторону-назад и чуть согнута в локте, как у бегуна на вираже
+        _avEuler.set(-0.3 + 0.12 * cTuck, 0, -0.62 - 0.42 * cOver + 0.16 * cLand);
         _avProcS.setFromEuler(_avEuler);
-        armL.shoulder.quaternion.slerpQuaternions(_avIkS, _avProcS, ck);
-        _avEuler.set(armLE, 0, 0);
+        _avEuler.set(0.62 + 0.3 * cOver, 0, 0);
         _avProcE.setFromEuler(_avEuler);
-        armL.elbow.quaternion.slerpQuaternions(_avIkE, _avProcE, ck);
+        armL.shoulder.quaternion.slerp(_avProcS, balW);
+        armL.elbow.quaternion.slerp(_avProcE, balW);
+        armL.wrist.quaternion.slerp(_avIdQ, balW);
       }
 
       // Укус: левая рука бросает черенок и хватается за живот, пока герой сворачивается от боли
@@ -1710,7 +1836,7 @@ export function createAvatar(scene) {
         let pz = st.z - bx * sideStep - bz * fwdStep;
         const hop = Math.abs(hitShake) * 0.09 + Math.max(0, Math.sin(time * 2.3)) * 0.025 * fidget;
         const crouchHit = 0.34 * crEff + 0.26 * hitK * (1 - 0.55 * flyK) + 0.3 * landK + 0.05 * Math.max(0, Math.sin(time * 1.15 + 0.4)) * idle;
-        let py = -crouchHit + bob + lift + hop;
+        let py = -crouchHit + bob + lift + hop + climbDropY;
         // Отлёт от укуса: модель стартует с прежнего места и по дуге прилетает в новую точку игрока
         if (st.hitT >= 0) {
           const back = 1.55 * (1 - easeOut(flyK));
@@ -1720,9 +1846,9 @@ export function createAvatar(scene) {
         }
         root.position.set(px, py, pz);
         root.rotation.set(
-          hitSpin - 0.26 * rollTwist,
-          st.yaw + 0.34 * rollTwist + 0.12 * Math.sin(cu * Math.PI * 2) * pullK + 0.18 * hitShake + dodgeDir * 0.38 * dodgeK,
-          tiltZ + 0.2 * rollTwist + 0.12 * ck + 0.07 * Math.sin(time * 0.72 + 0.3) * idle + 0.2 * hitShake
+          hitSpin,
+          st.yaw + rootYawClimb + 0.18 * hitShake + dodgeDir * 0.38 * dodgeK,
+          tiltZ + rootRollClimb + 0.07 * Math.sin(time * 0.72 + 0.3) * idle + 0.2 * hitShake
         );
       }
     },
