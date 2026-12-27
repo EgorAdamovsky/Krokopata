@@ -52,7 +52,7 @@ export default {
       selfie: {
         chip: '🤳 SELFIE',
         name: 'SELFIE WITH A CROCODILE',
-        desc: 'Sneak up to a sleeper, strike a pose right at its jaws and pick your shot: six-seven, head-in-jaws or peace-with-shovel.',
+        desc: 'Sneak up to a sleeper, strike a pose right at its jaws and take the shot: six poses — six-seven, head-in-jaws, peace-with-shovel, croc hug, double biceps and sweet dream.',
       },
       sand: {
         chip: '🏖️ SAND',
@@ -83,7 +83,7 @@ export default {
       selfie: {
         label: '🤳 Selfies with sleepers',
         word: 'selfies left',
-        rule: 'Approach a sleeper quietly, pick a pose (Q/E or 1–3) and wait for the shot',
+        rule: 'Approach a sleeper quietly, pick a pose (Q/E or 1–6) and take the shot (Space or LMB)',
       },
       sand: {
         label: '🏖️ Sand only',
@@ -126,8 +126,15 @@ export default {
     },
     selfiePoses: {
       title: '🤳 POSE FOR THE SHOT',
-      hint: 'Q / E or 1–3 — switch pose · Space or LMB — take the shot',
-      names: ['Six-seven', 'Head in jaws', 'Peace with shovel'],
+      hint: 'Q / E or 1–6 — switch pose · Space or LMB — take the shot',
+      names: [
+        'Six-seven',
+        'Head in jaws',
+        'Peace with shovel',
+        'Croc hug',
+        'Double biceps',
+        'Sweet dream',
+      ],
     },
     eggHud: {
       title: '🥚 EGG ON THE SHOVEL',

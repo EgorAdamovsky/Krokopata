@@ -1944,13 +1944,14 @@ export function createAvatar(scene) {
       tiltZ += (wantTilt - tiltZ) * (1 - Math.exp(-stepDt * 26));
 
       // Селфи-режим: герой позирует перед камерой у морды спящего крокодила.
-      // Позы: 0 — «сикс-севен», 1 — «голова в пасть», 2 — «мир с лопатой»
+      // Позы: 0 — «сикс-севен», 1 — «голова в пасть», 2 — «мир с лопатой»,
+      // 3 — «обнимашки», 4 — «двойной бицепс», 5 — «сладкий сон»
       const selfieTgt = st.selfieK ? clamp(st.selfieK, 0, 1) : 0;
       selfieCur += (selfieTgt - selfieCur) * (1 - Math.exp(-stepDt * 9));
       if (Math.abs(selfieCur - selfieTgt) < 0.002) selfieCur = selfieTgt;
       const sk = selfieCur;
       if (sk > 0.002) {
-        const sp = (st.selfiePose | 0) % 3;
+        const sp = (((st.selfiePose | 0) % 6) + 6) % 6;
         const look = 0.5 - 0.5 * Math.cos(time * 2.2);
         const sway = Math.sin(time * 2.1) * 0.05;
         const lerpA = (a, b, k) => a + (b - a) * k;
@@ -2002,12 +2003,13 @@ export function createAvatar(scene) {
           armL.wrist.quaternion.slerp(_avIdQ, sk);
           _avEuler.set(0.8, -0.1, 0.34, 'XYZ');
           _avProcS.setFromEuler(_avEuler);
-          _avProcE.set(0.25, 0, 0, 'XYZ');
+          _avEuler.set(0.25, 0, 0, 'XYZ');
+          _avProcE.setFromEuler(_avEuler);
           armR.shoulder.quaternion.slerp(_avProcS, sk);
           armR.elbow.quaternion.slerp(_avProcE, sk);
           armR.wrist.quaternion.slerp(_avIdQ, sk);
           shovel.visible = false;
-        } else {
+        } else if (sp === 2) {
           // «Мир с лопатой»: лопата на плече, левая рука поднята знаком V, лёгкий крен
           upper.rotation.x = lerpA(upper.rotation.x, -0.04, sk);
           upper.rotation.y = lerpA(upper.rotation.y, 0.14, sk);
@@ -2024,6 +2026,78 @@ export function createAvatar(scene) {
           armL.shoulder.quaternion.slerp(_avProcS, sk);
           armL.elbow.quaternion.slerp(_avProcE, sk);
           armL.wrist.quaternion.slerp(_avIdQ, sk);
+        } else if (sp === 3) {
+          // «Обнимашки»: герой прижимается щекой к морде и обнимает её обеими руками
+          upper.rotation.x = lerpA(upper.rotation.x, -0.3 + 0.04 * look, sk);
+          upper.rotation.y = lerpA(upper.rotation.y, 0.12, sk);
+          upper.rotation.z = lerpA(upper.rotation.z, 0.14 + sway * 0.5, sk);
+          head.rotation.x = lerpA(head.rotation.x, 0.12, sk);
+          head.rotation.y = lerpA(head.rotation.y, 0.3, sk);
+          head.rotation.z = lerpA(head.rotation.z, -0.2 - sway * 0.3, sk);
+          legL.hip.rotation.x = lerpA(legL.hip.rotation.x, -0.08, sk);
+          legR.hip.rotation.x = lerpA(legR.hip.rotation.x, 0.14, sk);
+          legR.knee.rotation.x = lerpA(legR.knee.rotation.x, -0.28, sk);
+          _avEuler.set(-1.15, 0.2, -0.42, 'XYZ');
+          _avProcS.setFromEuler(_avEuler);
+          _avEuler.set(1.35, 0, 0, 'XYZ');
+          _avProcE.setFromEuler(_avEuler);
+          armL.shoulder.quaternion.slerp(_avProcS, sk);
+          armL.elbow.quaternion.slerp(_avProcE, sk);
+          armL.wrist.quaternion.slerp(_avIdQ, sk);
+          _avEuler.set(-1.15, -0.2, 0.42, 'XYZ');
+          _avProcS.setFromEuler(_avEuler);
+          armR.shoulder.quaternion.slerp(_avProcS, sk);
+          armR.elbow.quaternion.slerp(_avProcE, sk);
+          armR.wrist.quaternion.slerp(_avIdQ, sk);
+          shovel.visible = false;
+        } else if (sp === 4) {
+          // «Двойной бицепс»: грудь колесом, оба локтя вверх, ноги пошире
+          upper.rotation.x = lerpA(upper.rotation.x, 0.16 + 0.03 * look, sk);
+          upper.rotation.y = lerpA(upper.rotation.y, 0, sk);
+          upper.rotation.z = lerpA(upper.rotation.z, sway * 0.35, sk);
+          head.rotation.x = lerpA(head.rotation.x, -0.08, sk);
+          head.rotation.y = lerpA(head.rotation.y, 0, sk);
+          head.rotation.z = lerpA(head.rotation.z, 0, sk);
+          legL.hip.rotation.z = lerpA(legL.hip.rotation.z, -0.14, sk);
+          legR.hip.rotation.z = lerpA(legR.hip.rotation.z, 0.14, sk);
+          _avEuler.set(-2.05, 0.3, -0.95, 'XYZ');
+          _avProcS.setFromEuler(_avEuler);
+          _avEuler.set(2.05, 0, 0, 'XYZ');
+          _avProcE.setFromEuler(_avEuler);
+          armL.shoulder.quaternion.slerp(_avProcS, sk);
+          armL.elbow.quaternion.slerp(_avProcE, sk);
+          armL.wrist.quaternion.slerp(_avIdQ, sk);
+          _avEuler.set(-2.05, -0.3, 0.95, 'XYZ');
+          _avProcS.setFromEuler(_avEuler);
+          armR.shoulder.quaternion.slerp(_avProcS, sk);
+          armR.elbow.quaternion.slerp(_avProcE, sk);
+          armR.wrist.quaternion.slerp(_avIdQ, sk);
+          shovel.visible = false;
+        } else {
+          // «Сладкий сон»: ладошки под щёку, голова набок, одна нога в отставку
+          upper.rotation.x = lerpA(upper.rotation.x, 0.08 + 0.03 * look, sk);
+          upper.rotation.y = lerpA(upper.rotation.y, -0.06, sk);
+          upper.rotation.z = lerpA(upper.rotation.z, 0.12 + sway * 0.4, sk);
+          head.rotation.x = lerpA(head.rotation.x, 0.18, sk);
+          head.rotation.y = lerpA(head.rotation.y, 0.1, sk);
+          head.rotation.z = lerpA(head.rotation.z, 0.42 + sway * 0.3, sk);
+          legL.hip.rotation.x = lerpA(legL.hip.rotation.x, 0.06, sk);
+          legR.hip.rotation.x = lerpA(legR.hip.rotation.x, -0.1, sk);
+          legR.hip.rotation.z = lerpA(legR.hip.rotation.z, 0.16, sk);
+          legR.knee.rotation.x = lerpA(legR.knee.rotation.x, -0.4, sk);
+          _avEuler.set(-1.22, -0.3, 0.42, 'XYZ');
+          _avProcS.setFromEuler(_avEuler);
+          _avEuler.set(1.95, 0, 0, 'XYZ');
+          _avProcE.setFromEuler(_avEuler);
+          armL.shoulder.quaternion.slerp(_avProcS, sk);
+          armL.elbow.quaternion.slerp(_avProcE, sk);
+          armL.wrist.quaternion.slerp(_avIdQ, sk);
+          _avEuler.set(-1.22, 0.3, -0.42, 'XYZ');
+          _avProcS.setFromEuler(_avEuler);
+          armR.shoulder.quaternion.slerp(_avProcS, sk);
+          armR.elbow.quaternion.slerp(_avProcE, sk);
+          armR.wrist.quaternion.slerp(_avIdQ, sk);
+          shovel.visible = false;
         }
       }
 

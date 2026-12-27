@@ -48,8 +48,7 @@ const CROC_GRACE = 4.0;
 const BEST_KEY = 'krokopata.best.v1';
 const MODE_KEY = 'krokopata.mode.v1';
 const GAME_MODES = ['normal', 'eggs', 'selfie', 'sand', 'poop', 'boss'];
-// Сколько секунд надо держать спящего крокодила в прицеле, чтобы получилось селфи
-const SELFIE_HOLD = 1.35;
+// Дистанция, с которой можно начать селфи-съёмку у спящего крокодила
 const SELFIE_RANGE = 3.7;
 // Вступление первого ролика: тиктокер перелазит через южный забор вольера.
 // Точки по оси Z: снаружи, у забора, приземление внутри, старт игрока.
@@ -102,7 +101,10 @@ const _qteObjB = new THREE.Object3D();
 const _opAim = new THREE.Vector3();
 // Пасть спящего крокодила для позы в селфи-режиме
 const _selfieMouth = new THREE.Vector3();
-const SELFIE_POSE_COUNT = 3;
+// Позы селфи: дистанция у морды, бонус очков и наклон камеры для каждой
+const SELFIE_POSE_COUNT = 6;
+const SELFIE_STAND = [0.74, 0.86, 0.74, 0.8, 0.74, 0.72];
+const SELFIE_POSE_BONUS = [40, 150, 70, 110, 60, 90];
 // Режим яиц: наведение лопатой на яйцо в гнезде, дистанция сдачи оператору и место яйца на штыке
 const EGG_AIM = { range: 3.3, yawTol: 0.44, pitchTol: 0.56 };
 const EGG_DELIVER_RANGE = 2.0;
@@ -199,7 +201,6 @@ export class Game {
       selfieHud: document.getElementById('selfieHud'),
       selfieTitle: document.getElementById('selfieTitle'),
       selfiePoses: document.getElementById('selfiePoses'),
-      selfieBarFill: document.getElementById('selfieBarFill'),
       selfieHint: document.getElementById('selfieHint'),
       eggHud: document.getElementById('eggHud'),
       eggHudTitle: document.getElementById('eggHudTitle'),
@@ -306,7 +307,7 @@ export class Game {
     this.eggDriftPh = 0;
     this.eggCarryRig = null;
     this.selfieFlash = 0;
-    // Селфи-режим: герой крадётся к спящему, встаёт в позу и ждёт кадр
+    // Селфи-режим: герой крадётся к спящему, встаёт в позу и сам решает, когда жать кадр
     this.selfiePose = null;
     this.selfieActive = null;
     this.selfiePoseIdx = 0;
@@ -1180,13 +1181,26 @@ export class Game {
         this.selfieActive = null;
         return;
       }
+      // Камера встанет сбоку от пары «крокодил + герой»: выбираем сторону, где больше места до забора
+      const m0 = near.getMouthWorld(_selfieMouth);
+      let ax = p.x - m0.x;
+      let az = p.z - m0.z;
+      const al = Math.hypot(ax, az) || 1;
+      ax /= al;
+      az /= al;
+      const cmx = (m0.x + p.x) * 0.5;
+      const cmz = (m0.z + p.z) * 0.5;
+      const r1 = Math.hypot(cmx - az * 3.8, cmz + ax * 3.8);
+      const r2 = Math.hypot(cmx + az * 3.8, cmz - ax * 3.8);
+      const side = Math.abs(r1 - r2) < 0.6 ? (Math.random() < 0.5 ? 1 : -1) : r1 < r2 ? 1 : -1;
       // Герой подошёл к спящему: начинается съёмка, он сам встаёт в позу у морды
       this.selfiePose = {
         croc: near,
         t: 0,
         pose: ((this.selfiePoseIdx % SELFIE_POSE_COUNT) + SELFIE_POSE_COUNT) % SELFIE_POSE_COUNT,
-        side: Math.random() < 0.5 ? 1 : -1,
+        side,
       };
+      if (this.dom.crosshair) this.dom.crosshair.classList.add('hidden');
       this.buildSelfieHud();
       this.sound.play('dodge', { vol: 0.3, rate: 1.4, minGap: 120 });
       this.clipPulse(0.3, '#ffffff', 'selfiePose');
@@ -1207,7 +1221,7 @@ export class Game {
     const mdl = Math.hypot(mdx, mdz) || 1;
     mdx /= mdl;
     mdz /= mdl;
-    const standOff = sp.pose === 1 ? 0.86 : 0.74;
+    const standOff = SELFIE_STAND[sp.pose] || 0.74;
     const ax = mouth.x + mdx * standOff;
     const az = mouth.z + mdz * standOff;
     const k = 1 - Math.exp(-dt * 8);
@@ -1220,11 +1234,9 @@ export class Game {
     p.speedFactor += (0 - (p.speedFactor || 0)) * k;
     // Пасть спящего приоткрывается, когда герой суёт в неё голову
     c.mouthOverride = sp.pose === 1 ? 0.88 : null;
-    // Позу можно менять на ходу, пока идёт отсчёт кадра
+    // Позу можно менять сколько угодно, пока герой стоит у морды
     if (sp.pose !== this.selfiePoseIdx) sp.pose = this.selfiePoseIdx;
     this.updateSelfieHud(sp, clock);
-    // Кадр делается сам, когда герой достоял в позе
-    if (sp.t >= SELFIE_HOLD) this.completeSelfie(c);
   }
 
   buildSelfieHud() {
@@ -1257,11 +1269,6 @@ export class Game {
         btn.classList.toggle('is-active', Number(btn.dataset.pose) === sp.pose);
       }
     }
-    if (d.selfieBarFill) {
-      const k = clamp(sp.t / SELFIE_HOLD, 0, 1);
-      d.selfieBarFill.style.width = `${Math.round(k * 100)}%`;
-      d.selfieBarFill.parentElement?.classList.toggle('is-near', k > 0.72);
-    }
   }
 
   setSelfiePose(i) {
@@ -1270,8 +1277,6 @@ export class Game {
     this.selfiePoseIdx = idx;
     if (this.selfiePose) {
       this.selfiePose.pose = idx;
-      // Смена позы чуть сбрасывает отсчёт, чтобы успеть встать красиво
-      this.selfiePose.t = Math.min(this.selfiePose.t, 0.35);
       this.sound.play('dodge', { vol: 0.28, rate: 1.3 + idx * 0.1, minGap: 70 });
     }
   }
@@ -1286,7 +1291,10 @@ export class Game {
     this.selfiePose = null;
     this.selfieActive = null;
     if (this.dom.selfieHud) this.dom.selfieHud.classList.add('hidden');
-    if (this.mode === 'playing' && this.gameMode === 'selfie') this.showFirstPersonView();
+    if (this.mode === 'playing' && this.gameMode === 'selfie') {
+      if (this.dom.crosshair) this.dom.crosshair.classList.remove('hidden');
+      this.showFirstPersonView();
+    }
   }
 
   completeSelfie(c) {
@@ -1298,8 +1306,8 @@ export class Game {
     const face = c.getFaceWorld(new THREE.Vector3());
     const P = TEXTS.modes.popups;
     const poseName = TEXTS.modes.selfiePoses.names[poseIdx] || '';
-    // Опасная поза «голова в пасть» даёт больше хайпа
-    const poseBonus = poseIdx === 1 ? 150 : poseIdx === 2 ? 70 : 40;
+    // Опасные позы («голова в пасть», «обнимашки») дают больше хайпа
+    const poseBonus = SELFIE_POSE_BONUS[poseIdx] || 40;
     const pts = 300 + this.shift * 30 + poseBonus;
     this.score += pts;
     this.stats.selfies = (this.stats.selfies || 0) + 1;
@@ -1877,7 +1885,7 @@ export class Game {
           this.cycleSelfiePose(1);
           return;
         }
-        if (code === 'Digit1' || code === 'Digit2' || code === 'Digit3') {
+        if (/^Digit[1-6]$/.test(code)) {
           e.preventDefault();
           this.setSelfiePose(Number(code.slice(5)) - 1);
           return;
@@ -4966,35 +4974,81 @@ export class Game {
   }
 
   /** Камера селфи-режима: фотоаппарат со стороны кадрирует героя в позе и спящего крокодила. */
+  /**
+   * Камера селфи-режима: смотрит на съёмку со стороны — герой и морда крокодила
+   * в кадре в профиль, плавный облёт сбоку. При старте камера мягко отъезжает
+   * от первого лица к боковой точке, поэтому переход читается как начало съёмки.
+   */
   updateSelfieCamera(dt, time) {
     const sp = this.selfiePose;
     if (!sp) return;
     const p = this.player;
     const c = sp.croc;
     const cam = this.camera;
-    const mouth = c.getMouthWorld(_selfieMouth);
-    let mdx = mouth.x - c.x;
-    let mdz = mouth.z - c.z;
-    const mdl = Math.hypot(mdx, mdz) || 1;
-    mdx /= mdl;
-    mdz /= mdl;
-    const mx = (p.x + mouth.x) * 0.5 + mdx * 0.1;
-    const mz = (p.z + mouth.z) * 0.5 + mdz * 0.1;
+    const step = dt || 0.016;
+    const pose = sp.pose | 0;
     const side = sp.side || 1;
-    const close = sp.pose === 1 ? 0.55 : 0;
-    const dist = 2.9 - close + Math.sin(time * 0.45) * 0.05;
-    const back = 0.35 - close * 0.5;
-    cam.position.set(
-      mx - mdz * side * dist + mdx * back + Math.sin(time * 0.55) * 0.05,
-      (sp.pose === 1 ? 1.02 : 1.14) + Math.sin(time * 0.7) * 0.02,
-      mz + mdx * side * dist + mdz * back + Math.cos(time * 0.47) * 0.05
-    );
-    const lookY = sp.pose === 1 ? Math.min(1.08, Math.max(0.78, mouth.y + 0.3)) : 1.0;
+    const mouth = c.getMouthWorld(_selfieMouth);
+    // Ось «пасть → герой»: герой стоит перед пастью, камера — перпендикулярно оси
+    let ax = p.x - mouth.x;
+    let az = p.z - mouth.z;
+    let al = Math.hypot(ax, az);
+    if (al < 0.05) {
+      ax = mouth.x - c.x;
+      az = mouth.z - c.z;
+      al = Math.hypot(ax, az) || 1;
+    }
+    ax /= al;
+    az /= al;
+    // Центр кадра — между головой крокодила и героем, чуть ближе к морде
+    const midX = mouth.x * 0.45 + p.x * 0.55;
+    const midZ = mouth.z * 0.45 + p.z * 0.55;
+    const dist = (pose === 1 ? 2.95 : pose === 3 ? 3.25 : 3.65) + Math.sin(time * 0.42 + 0.7) * 0.16;
+    // Медленный облёт: точка камеры слегка гуляет по дуге вокруг пары
+    const orbit = Math.sin(time * 0.33) * 0.16;
+    const ca = Math.cos(orbit);
+    const sa = Math.sin(orbit);
+    const perpX = -az * side;
+    const perpZ = ax * side;
+    let tx = midX + (perpX * ca + ax * sa) * dist;
+    let tz = midZ + (perpZ * ca + az * sa) * dist;
+    // Не уходим за забор вольера
+    const lim = ARENA.fenceRadius - 0.9;
+    const rr = Math.hypot(tx, tz);
+    if (rr > lim) {
+      tx *= lim / rr;
+      tz *= lim / rr;
+    }
+    const ty = (pose === 1 ? 1.32 : 1.5) + Math.sin(time * 0.55) * 0.05;
+    const lookX = midX + ax * 0.06;
+    const lookZ = midZ + az * 0.06;
+    const lookY = pose === 1 ? 0.98 : 1.04;
+    const wantFov = pose === 1 ? 38 : 42;
+    // Плавное сглаживание: храним текущее положение камеры на самой позе
+    const q = sp.cam || (sp.cam = {
+      x: cam.position.x,
+      y: cam.position.y,
+      z: cam.position.z,
+      lx: p.x - Math.sin(p.yaw) * 2.2,
+      ly: 1.1,
+      lz: p.z - Math.cos(p.yaw) * 2.2,
+      fov: cam.fov || ARENA.baseFov,
+      roll: 0,
+    });
+    const k = 1 - Math.exp(-step * 5.2);
+    q.x += (tx - q.x) * k;
+    q.y += (ty - q.y) * k;
+    q.z += (tz - q.z) * k;
+    q.lx += (lookX - q.lx) * k;
+    q.ly += (lookY - q.ly) * k;
+    q.lz += (lookZ - q.lz) * k;
+    q.fov += (wantFov - q.fov) * k;
+    q.roll += (side * 0.035 - q.roll) * k;
+    cam.position.set(q.x, q.y, q.z);
     cam.rotation.order = 'YXZ';
-    cam.lookAt(mx, lookY, mz);
-    cam.rotateZ(side * 0.035 + Math.sin(time * 0.6) * 0.012);
-    const wantFov = sp.pose === 1 ? 36 : 42;
-    cam.fov += (wantFov - cam.fov) * (1 - Math.exp(-(dt || 0.016) * 6));
+    cam.lookAt(q.lx, q.ly, q.lz);
+    cam.rotateZ(q.roll + Math.sin(time * 0.6) * 0.008);
+    cam.fov = q.fov;
     cam.updateProjectionMatrix();
   }
 
@@ -5604,9 +5658,8 @@ export class Game {
     } else if (gm === 'selfie') {
       const sp = this.selfiePose;
       if (sp) {
-        const n = clamp(Math.round((sp.t / SELFIE_HOLD) * 8), 0, 8);
         const poseName = TEXTS.modes.selfiePoses.names[sp.pose] || '';
-        modeText = `🤳 ${poseName} ${'▰'.repeat(n)}${'▱'.repeat(8 - n)}`;
+        modeText = `🤳 ${poseName}`;
       }
     } else if (gm === 'boss' && this.bossDef) {
       modeText = `👑 ${this.bossDef.name}: ${this.bossDef.trait}`;
