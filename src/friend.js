@@ -585,6 +585,18 @@ export function createFriend(scene) {
     selfieK: 0,
     aimK: 0,
     fearK: 0,
+    // Неидеальная съёмка: иногда оператор путается с фокусом, перепановывает или ловит дальнего крокодила
+    oopsOn: false,
+    oopsKind: 0,
+    oopsLast: 0,
+    oopsTime: 0,
+    oopsDur: 0,
+    oopsSide: 1,
+    oopsT: 4,
+    oopsCX: 0,
+    oopsCZ: 0,
+    oopsHasCroc: false,
+    orbitK: 0,
     // Сумка для яиц: плавно появляется в режиме кражи яиц, dip - подскок после пойманного яйца
     bagK: 0,
     bagDip: 0,
@@ -1237,12 +1249,123 @@ export function createFriend(scene) {
       this.fearK += (dangerNear - this.fearK) * (1 - Math.exp(-stepDt * 4.5));
       const ak = clamp(this.aimK, 0, 1);
       const fear = clamp(this.fearK, 0, 1);
+      // Неидеальная съёмка: время от времени оператор ошибается - теряет фокус, перепановывает,
+      // дёргается на дальнего крокодила или снимает снизу с наклоном. Только в спокойный момент,
+      // когда он не занят перелазом, селфи, боем или записью гибели; герой при этом остаётся в кадре.
+      const canOops =
+        !follow && !spotInfo && !info.frozen && !info.dead && !climbing &&
+        info.mode === 'playing' && selfie < 0.05 && ak < 0.3 && aimK < 0.3 && !dangerNear && fear < 0.4;
+      if (!info.frozen) {
+        if (this.oopsOn) {
+          this.oopsTime += stepDt;
+          if (!canOops || this.oopsTime >= this.oopsDur) {
+            this.oopsOn = false;
+            this.oopsT = 5 + Math.random() * 4;
+          }
+        } else {
+          this.oopsT = Math.max(0, this.oopsT - stepDt);
+          if (canOops && this.oopsT <= 0.001) {
+            // Вид ошибки выбираем случайно, но не повторяем подряд
+            let kind = 1 + Math.floor(Math.random() * 5);
+            if (kind === this.oopsLast) kind = (kind % 5) + 1;
+            this.oopsHasCroc = false;
+            if (kind === 3) {
+              // Дальний крокодил, на которого дёрнется камера
+              let best = null;
+              let bd = 0;
+              if (dangers) {
+                for (let i = 0; i < dangers.length; i++) {
+                  const d = dangers[i];
+                  const dd = Math.hypot(d.x - p.x, d.z - p.z);
+                  if (dd > 4.5 && (best === null || dd > bd)) {
+                    bd = dd;
+                    best = d;
+                  }
+                }
+              }
+              if (best) {
+                this.oopsHasCroc = true;
+                this.oopsCX = best.x;
+                this.oopsCZ = best.z;
+              } else kind = 2;
+            }
+            this.oopsOn = true;
+            this.oopsKind = kind;
+            this.oopsLast = kind;
+            this.oopsTime = 0;
+            this.oopsSide = Math.random() < 0.5 ? -1 : 1;
+            this.oopsDur = kind === 1 ? 1.25 : kind === 2 ? 2.0 : kind === 3 ? 1.55 : kind === 4 ? 1.9 : 2.6;
+          }
+        }
+      }
+      let oopsX = 0;
+      let oopsY = 0;
+      let oopsZ = 0;
+      let oopsDX = 0;
+      let oopsDZ = 0;
+      let oopsLookY = 0;
+      let oopsRoll = 0;
+      let oopsFov = 0;
+      let oopsLag = 0;
+      if (this.oopsOn) {
+        const ot = clamp(this.oopsTime / this.oopsDur, 0, 1);
+        const env = Math.pow(Math.sin(ot * Math.PI), 0.7);
+        const side = this.oopsSide;
+        if (this.oopsKind === 1) {
+          // Охота автофокуса: камера ёрзает зумом, пытаясь поймать резкость
+          const hunt = Math.sin(this.oopsTime * 8.3) * 0.62 + Math.sin(this.oopsTime * 13.1 + 1.1) * 0.38;
+          oopsFov += env * hunt * 7.4;
+          oopsX += env * Math.sin(this.oopsTime * 2.2) * 0.05 * side;
+        } else if (this.oopsKind === 2) {
+          // Перепановывание: камера проскакивает героя и возвращается с запозданием
+          const sweep = env * Math.sin(ot * Math.PI * 1.5);
+          oopsDX += Math.cos(this.yaw) * sweep * 0.78 * side;
+          oopsDZ += -Math.sin(this.yaw) * sweep * 0.78 * side;
+          oopsLag = env * 0.7;
+          oopsRoll += sweep * 0.045 * side;
+          oopsFov += env * 1.5;
+        } else if (this.oopsKind === 3 && this.oopsHasCroc) {
+          // Резкий доворот на дальнего крокодила и возврат к герою
+          const whip = env * env;
+          const dx = this.oopsCX - p.x;
+          const dz = this.oopsCZ - p.z;
+          const dd = Math.hypot(dx, dz) || 1;
+          const reach = Math.min(dd, 0.7) * whip;
+          oopsDX += (dx / dd) * reach;
+          oopsDZ += (dz / dd) * reach;
+          oopsLookY += whip * 0.1;
+          oopsFov -= whip * 5.5;
+          oopsRoll += whip * 0.06 * side;
+        } else if (this.oopsKind === 4) {
+          // Нижний ракурс с голландским наклоном
+          oopsY -= env * 0.36;
+          oopsX += env * 0.16 * side;
+          oopsRoll += env * 0.15 * side;
+          oopsFov += env * 3.2;
+        } else {
+          // Слишком близкий наезд: камера подбирается к лицу, потом резко отъезжает
+          const zin = Math.pow(Math.sin(Math.min(1, ot * 1.08) * Math.PI), 1.4);
+          oopsFov -= zin * 7.5;
+          oopsZ -= zin * 0.2;
+          oopsDX += Math.cos(this.yaw) * Math.sin(ot * Math.PI * 2) * 0.12 * side;
+          oopsDZ += -Math.sin(this.yaw) * Math.sin(ot * Math.PI * 2) * 0.12 * side;
+          oopsRoll -= zin * 0.04 * side;
+        }
+      }
+      // В спокойной сцене камера плавно наезжает и облетает героя по дуге, как живой оператор
+      const calmWant = canOops && !this.oopsOn ? 1 : 0;
+      this.orbitK += (calmWant - this.orbitK) * (1 - Math.exp(-stepDt * 1.6));
+      const orbit = clamp(this.orbitK, 0, 1);
+      oopsX += Math.sin(time * 0.23) * 0.12 * orbit;
+      oopsZ += (Math.sin(time * 0.31 + 0.8) * 0.08 - 0.06) * orbit;
+      oopsFov += Math.sin(time * 0.19) * 1.2 * orbit;
+
       // Когда герой лезет наверх, оператор чуть поднимает телефон, чтобы видеть его поверх жерди
       const bounce = Math.abs(Math.sin(this.phase)) * 0.03 * this.moveK;
       camera.position.set(
-        CAM_HOME.x + selfie * 0.12 + Math.sin(time * 0.9) * 0.006,
-        CAM_HOME.y + clamp(lift * 0.26, 0, 0.45) + selfie * 0.24 + bounce + Math.sin(time * 1.4) * 0.004,
-        CAM_HOME.z - selfie * 0.66,
+        CAM_HOME.x + selfie * 0.12 + Math.sin(time * 0.9) * 0.006 + oopsX,
+        CAM_HOME.y + clamp(lift * 0.26, 0, 0.45) + selfie * 0.24 + bounce + Math.sin(time * 1.4) * 0.004 + oopsY,
+        CAM_HOME.z - selfie * 0.66 + oopsZ,
       );
       const lead = info.dead
         ? 0.3
@@ -1276,13 +1399,17 @@ export function createFriend(scene) {
         lookY = mix(lookY, faceY, selfie * 0.4);
         lookZ = mix(lookZ, faceZ, selfie * 0.42);
       }
+      // Ошибки оператора: сдвиг точки взгляда (перепановка, доворот на крокодила)
+      lookX += oopsDX;
+      lookY += oopsLookY;
+      lookZ += oopsDZ;
       // Плавное слежение: точка взгляда догоняется без рывков на поворотах и смене ракурса
       if (this.camX === null) {
         this.camX = lookX;
         this.camY = lookY;
         this.camZ = lookZ;
       } else {
-        const followK = 1 - Math.exp(-stepDt * (7.5 + ak * 7 + selfie * 2));
+        const followK = 1 - Math.exp(-stepDt * (7.5 + ak * 7 + selfie * 2) * (1 - oopsLag * 0.8));
         this.camX += (lookX - this.camX) * followK;
         this.camY += (lookY - this.camY) * followK;
         this.camZ += (lookZ - this.camZ) * followK;
@@ -1294,11 +1421,12 @@ export function createFriend(scene) {
         Math.sin(this.phase) * 0.02 * this.moveK +
         clamp(speed / 8, 0, 1) * 0.01 +
         Math.sin(time * 13.1) * 0.003 * ak +
-        selfie * Math.sin(time * 1.6) * 0.02;
+        selfie * Math.sin(time * 1.6) * 0.02 +
+        oopsRoll;
       this.camRoll += (wantRoll - this.camRoll) * (1 - Math.exp(-stepDt * 6));
       camera.rotateZ(this.camRoll);
       // Зум: покой и селфи шире, на крокодиле и броске камера подъезжает ближе
-      const wantFov = mix(FRIEND_FOV + selfie * 10 + fear * 6, 43, ak * 0.85);
+      const wantFov = mix(FRIEND_FOV + selfie * 10 + fear * 6, 43, ak * 0.85) + oopsFov;
       if (Math.abs(camera.fov - wantFov) > 0.02) {
         camera.fov += (wantFov - camera.fov) * (1 - Math.exp(-stepDt * 7));
         camera.updateProjectionMatrix();
