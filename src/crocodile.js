@@ -164,6 +164,7 @@ export class Crocodile {
     this.diveFromZ = 0;
     this.diveToX = 0;
     this.diveToZ = 0;
+    this.diveToR = POOL.r - 2.2;
     this.diveDur = 0.5;
 
     this.root = new THREE.Group();
@@ -936,7 +937,9 @@ export class Crocodile {
     this.diveAngle = Math.atan2(this.x - POOL.x, this.z - POOL.z);
     this.diveFromX = this.x;
     this.diveFromZ = this.z;
-    const landR = POOL.r - 2.75;
+    // Ныряем по радиусу от своего берега и сразу попадаем на круг плавания — без скачка в воде
+    const landR = clamp(POOL.r - rand(1.6, 2.5), 2.9, 4.2);
+    this.diveToR = landR;
     this.diveToX = POOL.x + Math.sin(this.diveAngle) * landR;
     this.diveToZ = POOL.z + Math.cos(this.diveAngle) * landR;
     this.setState('dive');
@@ -955,7 +958,7 @@ export class Crocodile {
     if (!this._poopShown) this._showPoop(true);
   }
 
-  enterSwim(angleFromCenter) {
+  enterSwim(angleFromCenter, startRadius = null) {
     this.inPool = true;
     this.hp = 0;
     this.baskOpen = false;
@@ -969,7 +972,7 @@ export class Crocodile {
     this.knockX = 0;
     this.knockZ = 0;
     this.swimAngle = angleFromCenter;
-    this.swimRadius = clamp(POOL.r - rand(1.6, 2.5), 2.9, 4.2);
+    this.swimRadius = startRadius != null ? startRadius : clamp(POOL.r - rand(1.6, 2.5), 2.9, 4.2);
     this.swimDir = Math.random() < 0.5 ? 1 : -1;
     this.swimAngular = rand(0.2, 0.34);
     this.x = POOL.x + Math.sin(this.swimAngle) * this.swimRadius;
@@ -1230,9 +1233,13 @@ export class Crocodile {
         this.moving = true;
 
         if (fd <= POOL.r + 1.05) {
-          // У самой воды снова целимся в центр бассейна, чтобы нырок был ровным
-          this.x = POOL.x + (fdx / fd) * (POOL.r + 0.55);
-          this.z = POOL.z + (fdz / fd) * (POOL.r + 0.55);
+          // У самой воды ставим крокодила на его же стороне пруда (наружу от центра),
+          // чтобы он нырял с того берега, к которому подбежал
+          const rx = this.x - POOL.x;
+          const rz = this.z - POOL.z;
+          const rl = Math.hypot(rx, rz) || 1;
+          this.x = POOL.x + (rx / rl) * (POOL.r + 0.55);
+          this.z = POOL.z + (rz / rl) * (POOL.r + 0.55);
           this.startDive();
           break;
         }
@@ -1249,7 +1256,7 @@ export class Crocodile {
         this.mouthTarget = 0.01;
         if (k >= 1) {
           this.hooks.onDive?.(this);
-          this.enterSwim(this.diveAngle);
+          this.enterSwim(this.diveAngle, this.diveToR);
         }
         break;
       }
