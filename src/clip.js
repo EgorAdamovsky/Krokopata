@@ -127,6 +127,9 @@ export class ClipRecorder {
     this.sound = sound;
     // Эффекты игры: их кольца ударных волн не существуют в реальности, поэтому в кадр ролика не попадают
     this.fx = fx;
+    // Хук игры: возвращает служебные объекты, которых нет в реальности (круги атаки,
+    // кольца гнезда и яиц, яйцо на риге перед камерой). На время кадра ролика они скрываются
+    this.markersOf = null;
 
     this.supported =
       typeof MediaRecorder !== 'undefined' &&
@@ -662,8 +665,21 @@ export class ClipRecorder {
     const rings = this.fx && this.fx.rings ? this.fx.rings : null;
     const ringWas = rings ? rings.map((r) => r.mesh.visible) : null;
     if (rings) for (const r of rings) r.mesh.visible = false;
+    // Игровые маркеры (круги атаки крокодилов, кольца гнезда и яиц, яйцо у камеры)
+    // в ролик не попадают: на время кадра прячем их и возвращаем видимость как была
+    const markerWas = [];
+    const seenMarkers = new Set();
+    if (typeof this.markersOf === 'function') {
+      for (const m of this.markersOf() || []) {
+        if (!m || seenMarkers.has(m)) continue;
+        seenMarkers.add(m);
+        markerWas.push([m, m.visible]);
+        m.visible = false;
+      }
+    }
     renderer.render(scene, cam);
     if (rings) for (let i = 0; i < rings.length; i += 1) rings[i].mesh.visible = ringWas[i];
+    for (const [m, was] of markerWas) m.visible = was;
     renderer.setScissorTest(scissorWas);
     renderer.setViewport(0, 0, sw / pr, sh / pr);
 

@@ -143,6 +143,16 @@ export class Game {
     this.friend = friend;
     this.avatar = avatar;
     this.recorder = recorder;
+    // В кадр ролика не должны попадать игровые подсказки и риг от первого лица:
+    // круги атаки крокодилов, кольца гнезда и яиц, яйцо перед камерой
+    if (this.recorder) {
+      this.recorder.markersOf = () => [
+        this.eggCarryRig,
+        this.eggNest ? this.eggNest.ring : null,
+        ...this.crocs.map((c) => c.alertRing),
+        ...this.eggs.map((e) => e.ring),
+      ];
+    }
     // Чат для оверлея ролика и готовый клип текущего дубля
     this.chatLines = [];
     this.clip = null;
