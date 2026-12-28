@@ -58,6 +58,8 @@ const SELFIE_CALM_DIST = 13.5;
 const SELFIE_SHOT_HOLD = 0.9;
 // Сколько секунд держать нужную позу, прежде чем кадр засчитается: герой успевает в неё встать
 const SELFIE_HOLD = 0.6;
+// Передышка после удачного кадра: соседние спящие не просыпаются от шагов, пока герой не отойдёт
+const SELFIE_GRACE = 3.0;
 // Вступление первого ролика: тиктокер перелазит через южный забор вольера.
 // Точки по оси Z: снаружи, у забора, приземление внутри, старт игрока.
 const CLIMB = {
@@ -1584,11 +1586,15 @@ export class Game {
 
   endSelfiePose() {
     const sp = this.selfiePose;
+    const shotDone = !!(sp && sp.done);
     if (sp && sp.croc) sp.croc.mouthOverride = null;
     this.selfiePose = null;
     this.selfieActive = null;
     if (this.dom.selfieHud) this.dom.selfieHud.classList.add('hidden');
     if (this.mode === 'playing' && this.gameMode === 'selfie') {
+      // После удачного кадра даём передышку: соседний спящий не съедает героя в ту же секунду.
+      // За это время видно, куда идти, и можно зажать Shift, чтобы уйти тихо.
+      if (shotDone) this.crocGrace = Math.max(this.crocGrace, SELFIE_GRACE);
       if (this.dom.crosshair) this.dom.crosshair.classList.remove('hidden');
       this.showFirstPersonView();
     }
