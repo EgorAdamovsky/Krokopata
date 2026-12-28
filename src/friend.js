@@ -1311,6 +1311,10 @@ export function createFriend(scene) {
         const ot = clamp(this.oopsTime / this.oopsDur, 0, 1);
         const env = Math.pow(Math.sin(ot * Math.PI), 0.7);
         const side = this.oopsSide;
+        // В вертикальном кадре 9:16 панорама уводит героя за край быстрее, поэтому
+        // размах ошибок со сдвигом взгляда масштабируется по ширине кадра, а в широком
+        // кадре остаётся полным
+        const panK = clamp(camera.aspect / 0.72, 0.6, 1);
         if (this.oopsKind === 1) {
           // Охота автофокуса: камера ёрзает зумом, пытаясь поймать резкость
           const hunt = Math.sin(this.oopsTime * 8.3) * 0.62 + Math.sin(this.oopsTime * 13.1 + 1.1) * 0.38;
@@ -1319,8 +1323,8 @@ export function createFriend(scene) {
         } else if (this.oopsKind === 2) {
           // Перепановывание: камера проскакивает героя и возвращается с запозданием
           const sweep = env * Math.sin(ot * Math.PI * 1.5);
-          oopsDX += Math.cos(this.yaw) * sweep * 0.78 * side;
-          oopsDZ += -Math.sin(this.yaw) * sweep * 0.78 * side;
+          oopsDX += Math.cos(this.yaw) * sweep * 0.78 * side * panK;
+          oopsDZ += -Math.sin(this.yaw) * sweep * 0.78 * side * panK;
           oopsLag = env * 0.7;
           oopsRoll += sweep * 0.045 * side;
           oopsFov += env * 1.5;
@@ -1330,7 +1334,7 @@ export function createFriend(scene) {
           const dx = this.oopsCX - p.x;
           const dz = this.oopsCZ - p.z;
           const dd = Math.hypot(dx, dz) || 1;
-          const reach = Math.min(dd, 0.7) * whip;
+          const reach = Math.min(dd, 0.7) * whip * panK;
           oopsDX += (dx / dd) * reach;
           oopsDZ += (dz / dd) * reach;
           oopsLookY += whip * 0.1;
@@ -1347,8 +1351,8 @@ export function createFriend(scene) {
           const zin = Math.pow(Math.sin(Math.min(1, ot * 1.08) * Math.PI), 1.4);
           oopsFov -= zin * 7.5;
           oopsZ -= zin * 0.2;
-          oopsDX += Math.cos(this.yaw) * Math.sin(ot * Math.PI * 2) * 0.12 * side;
-          oopsDZ += -Math.sin(this.yaw) * Math.sin(ot * Math.PI * 2) * 0.12 * side;
+          oopsDX += Math.cos(this.yaw) * Math.sin(ot * Math.PI * 2) * 0.12 * side * panK;
+          oopsDZ += -Math.sin(this.yaw) * Math.sin(ot * Math.PI * 2) * 0.12 * side * panK;
           oopsRoll -= zin * 0.04 * side;
         }
       }
