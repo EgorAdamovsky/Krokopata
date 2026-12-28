@@ -25,7 +25,6 @@ const crocYaw = (fx, fz, tx, tz) => Math.atan2(tx - fx, tz - fz);
 // Сценарий: времена в секундах от начала трейлера
 const T = {
   cardIn: 0.08,
-  cardOut: 1.12,
   walk: 1.5,
   sand: 6.0,
   dodge: 11.6,
@@ -867,9 +866,10 @@ export class Trailer {
 
     // Карточка-заставка
     if (scene === 'card') {
+      // Карточка появляется один раз и держится до конца шага: пока диктор договаривает
+      // реплику, она не гаснет и не всплывает заново, а прячется только при переходе к шагу 1
       const inK = smooth(t, T.cardIn, T.cardIn + 0.35);
-      const outK = 1 - smooth(t, T.cardOut, T.cardOut + 0.35);
-      this.card.style.opacity = String(Math.min(inK, Math.max(outK, this.waiting ? 1 : 0)));
+      this.card.style.opacity = String(inK);
       this._setCard('intro');
       if (inK > 0 && !this._cued.has('fanfare')) {
         this._cued.add('fanfare');
