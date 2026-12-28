@@ -18,6 +18,20 @@ const SFX_DEFS = {
   snap: [{ file: 'croc-snap.mp3', vol: 0.95, rate: [0.92, 1.06] }],
   hurt: [{ file: 'player-hurt.mp3', vol: 1.0, rate: [0.94, 1.04] }],
   splash: [{ file: 'splash-dive.mp3', vol: 0.85, rate: [0.92, 1.08] }],
+  // Шаги по песку: живые сэмплы (Kenney RPG Audio, CC0), 10 вариантов, чтобы не повторялись.
+  // В шуме шага они подмешиваются к мягкому синтезу песка, в приседе срезаются фильтром.
+  step: [
+    { file: 'step-0.mp3', vol: 0.8, rate: [0.92, 1.08] },
+    { file: 'step-1.mp3', vol: 0.8, rate: [0.92, 1.08] },
+    { file: 'step-2.mp3', vol: 0.8, rate: [0.92, 1.08] },
+    { file: 'step-3.mp3', vol: 0.8, rate: [0.92, 1.08] },
+    { file: 'step-4.mp3', vol: 0.8, rate: [0.92, 1.08] },
+    { file: 'step-5.mp3', vol: 0.8, rate: [0.92, 1.08] },
+    { file: 'step-6.mp3', vol: 0.8, rate: [0.92, 1.08] },
+    { file: 'step-7.mp3', vol: 0.8, rate: [0.92, 1.08] },
+    { file: 'step-8.mp3', vol: 0.8, rate: [0.92, 1.08] },
+    { file: 'step-9.mp3', vol: 0.8, rate: [0.92, 1.08] },
+  ],
   win: [{ file: 'win-jingle.mp3', vol: 0.8, rate: [1, 1] }],
   gameover: [{ file: 'gameover.mp3', vol: 0.85, rate: [1, 1] }],
 };
@@ -176,16 +190,24 @@ export class AudioManager {
     this.preloadVoices();
   }
 
-  /** Фоновая загрузка заранее озвученных реплик: сначала диктор трейлера, потом оператор. */
+  /**
+   * Фоновая загрузка заранее озвученных реплик. Первыми грузятся короткие реплики
+   * старта перелаза и гибели (они звучат в самом начале и в финале ролика), потом
+   * остальные реплики оператора, потом герой и диктор трейлера.
+   */
   preloadVoices() {
     if (this._voicePreload) return;
     const lang = getLang();
-    const metas = Object.keys(VOICE)
-      .map((k) => voiceMeta(k, lang))
-      .filter((m) => m && m.file);
-    const order = metas.filter((m) => m.voice !== 'operator').concat(metas.filter((m) => m.voice === 'operator'));
+    const entries = Object.keys(VOICE)
+      .map((k) => ({ k, m: voiceMeta(k, lang) }))
+      .filter((e) => e.m && e.m.file);
+    const urgent = (k) => /-(climbLine|deathLine)-\d+$/.test(k);
+    const order = entries.filter((e) => urgent(e.k) && e.m.voice !== 'operator')
+      .concat(entries.filter((e) => urgent(e.k) && e.m.voice === 'operator'))
+      .concat(entries.filter((e) => !urgent(e.k) && e.m.voice === 'operator'))
+      .concat(entries.filter((e) => !urgent(e.k) && e.m.voice !== 'operator'));
     const queue = [];
-    for (const m of order) {
+    for (const { m } of order) {
       const file = `voice/${m.file}`;
       if (!this.buffers[file] && !queue.includes(file)) queue.push(file);
     }
@@ -320,26 +342,27 @@ export class AudioManager {
   }
 
   play(name, opts = {}) {
-    if (this.muted || !this.unlocked) return;
+    // Возвращает true, если сэмпл реально запущен (нужно шагам: иначе звучит синтез)
+    if (this.muted || !this.unlocked) return false;
     const entries = this.templatesLookup(name);
-    if (!entries) return;
+    if (!entries) return false;
     const now = performance.now();
     const minGap = opts.minGap ?? 22;
-    if (now - (this.lastPlayed[name] || 0) < minGap) return;
+    if (now - (this.lastPlayed[name] || 0) < minGap) return false;
     this.lastPlayed[name] = now;
 
     const def = opts.variant != null ? entries[opts.variant % entries.length] : entries[Math.floor(Math.random() * entries.length)];
     const buffer = this.buffers[def.file];
     if (!buffer) {
       this._load(def.file);
-      return;
+      return false;
     }
     const ctx = this._makeCtx();
-    if (!ctx || !this.sfxBus) return;
+    if (!ctx || !this.sfxBus) return false;
     if (ctx.state === 'suspended') ctx.resume().catch(() => {});
     const rate = opts.rate ?? def.rate[0] + Math.random() * (def.rate[1] - def.rate[0]);
     const vol = Math.max(0, Math.min(1, (opts.vol ?? 1) * def.vol));
-    if (vol <= 0) return;
+    if (vol <= 0) return false;
     try {
       const src = ctx.createBufferSource();
       src.buffer = buffer;
@@ -373,8 +396,10 @@ export class AudioManager {
         src.connect(gain).connect(this.sfxBus);
       }
       src.start(0);
+      return true;
     } catch {
       /* звук не повод ронять игру */
+      return false;
     }
   }
 
@@ -542,45 +567,94 @@ export class AudioManager {
   }
 
   /**
-   * Взрыв из меню: плотный киношный «бум» из нескольких слоёв.
-   * Сначала резкий фронт-треск, затем искажённый низкий удар с падением высоты,
-   * сабовый раскат, грохот, треск разлетающихся обломков и оседающая пыль.
+   * Взрыв из меню: один плотный низкий «бум» без звона и пластмассового треска.
+   * Фронт-щелчок, шипящий рёв с уходом фильтра от 2400 до 60 Гц, сабовый подхват,
+   * среднечастотный удар, треск комьев и пыльный хвост. Все слои идут через
+   * компрессор, чтобы пик не резал уши, а хвост не терялся за фронтом.
    * Синтезируется на лету, чтобы пасхалка звучала сразу по клику.
    */
   synthExplosion(opts = {}) {
     const s = this._synthStart(opts);
     if (!s) return;
     const { ctx, out, vol } = s;
-    // Фронт: короткий хлёсткий щелчок по всему спектру, слышен первым
-    this._noiseBurst(ctx, out, { dur: 0.055, freq: 6800, sweepTo: 1600, q: 0.35, vol: vol * 0.6, attack: 0.0015, curve: 2.2 });
-    this._noiseBurst(ctx, out, { dur: 0.14, freq: 3600, sweepTo: 480, q: 0.5, vol: vol * 0.68, attack: 0.002, curve: 1.8 });
-    // Искажённый низкий удар: рычащий тон, который быстро проваливается вниз
-    this._distTone(ctx, out, { from: 135, to: 30, dur: 0.62, vol: vol * 0.5, type: 'sawtooth', drive: 9, cutoff: 520, delay: 0 });
-    this._distTone(ctx, out, { from: 86, to: 22, dur: 0.95, vol: vol * 0.36, type: 'square', drive: 5, cutoff: 250, delay: 0.015 });
-    // Сабовый удар и длинный раскат: сердце взрыва, от которого трясёт в груди
-    this._toneSweep(ctx, out, { from: 165, to: 27, dur: 0.85, vol: vol * 0.95, delay: 0 });
-    this._toneSweep(ctx, out, { from: 72, to: 19, dur: 1.45, vol: vol * 0.7, delay: 0.04 });
-    // Основной грохот: широкий шум, уходящий из середины в низ
-    this._noiseBurst(ctx, out, { dur: 0.9, freq: 1500, sweepTo: 120, q: 0.45, vol: vol * 0.8, attack: 0.003, curve: 1.15 });
-    // Гулкий подземный рокот под всем взрывом
-    this._noiseBurst(ctx, out, { dur: 1.7, freq: 230, sweepTo: 42, q: 0.7, type: 'lowpass', vol: vol * 0.42, attack: 0.05, delay: 0.08, curve: 0.65 });
-    // Треск разлетающихся обломков: несколько коротких зёрнышек с разбросом
-    for (let i = 0; i < 7; i += 1) {
-      const d = 0.1 + Math.random() * 0.95;
-      this._noiseBurst(ctx, out, {
-        dur: 0.035 + Math.random() * 0.05,
-        freq: 1100 + Math.random() * 2400,
-        sweepTo: 450 + Math.random() * 600,
-        q: 1.1,
-        vol: vol * (0.1 + Math.random() * 0.11),
+    // Шина взрыва с компрессором: плотный лимитированный удар
+    let bus = out;
+    if (typeof ctx.createDynamicsCompressor === 'function') {
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -16;
+      comp.knee.value = 14;
+      comp.ratio.value = 9;
+      comp.attack.value = 0.002;
+      comp.release.value = 0.3;
+      comp.connect(out);
+      bus = comp;
+    }
+    // Резкий фронт: короткий щелчок по верхам, слышен первым
+    this._noiseBurst(ctx, bus, { dur: 0.05, freq: 5200, sweepTo: 1200, q: 0.4, type: 'lowpass', vol: vol * 0.6, attack: 0.001, curve: 2.4 });
+    // Главный рёв: шум падает по частоте с 2400 до 58 Гц и держится телом
+    this._boomNoise(ctx, bus, { dur: 1.7, freq: 2400, sweepTo: 58, q: 0.55, type: 'lowpass', vol: vol * 1.0, attack: 0.012, body: 0.2, bodyK: 0.34 });
+    // Средний удар: короткий хлёсткий «бах» без металлического призвука
+    this._boomNoise(ctx, bus, { dur: 0.42, freq: 880, sweepTo: 120, q: 1.05, type: 'lowpass', vol: vol * 0.62, attack: 0.004, body: 0.38, bodyK: 0.3 });
+    // Сабовый толчок и длинный подземный раскат
+    this._toneSweep(ctx, bus, { from: 112, to: 27, dur: 1.05, vol: vol * 0.85, delay: 0 });
+    this._toneSweep(ctx, bus, { from: 58, to: 20, dur: 1.9, vol: vol * 0.5, delay: 0.04 });
+    // Треск разлетающихся комьев: короткие зёрна средних частот
+    for (let i = 0; i < 9; i += 1) {
+      const d = 0.09 + Math.random() * 1.05;
+      this._noiseBurst(ctx, bus, {
+        dur: 0.03 + Math.random() * 0.045,
+        freq: 900 + Math.random() * 1900,
+        sweepTo: 320 + Math.random() * 420,
+        q: 1.4,
+        vol: vol * (0.08 + Math.random() * 0.1),
         attack: 0.002,
         delay: d,
-        curve: 1.6,
+        curve: 1.7,
       });
     }
-    // Оседающая пыль и песок: шорох в хвосте, плавно проявляется и тает
-    this._noiseBurst(ctx, out, { dur: 1.25, freq: 1900, sweepTo: 340, q: 0.7, vol: vol * 0.15, attack: 0.22, delay: 0.48, curve: 1.25 });
-    this._noiseBurst(ctx, out, { dur: 1.6, freq: 700, sweepTo: 160, q: 0.6, type: 'bandpass', vol: vol * 0.12, attack: 0.35, delay: 0.7, curve: 1.1 });
+    // Пыльный хвост: широкий шорох песка после вспышки
+    this._boomNoise(ctx, bus, { dur: 1.9, freq: 1500, sweepTo: 220, q: 0.65, type: 'bandpass', vol: vol * 0.16, attack: 0.32, delay: 0.36, body: 0.5, bodyK: 0.45 });
+  }
+
+  /**
+   * Шумовой слой взрыва из одного общего буфера белого шума: фильтр с уходом по
+   * частоте и огибающая с быстрой атакой, телом и хвостом. Буфер создаётся один раз
+   * на контекст, поэтому серия взрывов на титуле не плодит мусор.
+   */
+  _boomNoise(ctx, out, opts = {}) {
+    const {
+      dur = 0.6, freq = 1600, sweepTo = 80, q = 0.6, type = 'lowpass',
+      vol = 0.5, attack = 0.008, delay = 0, body = 0.3, bodyK = 0.35,
+    } = opts;
+    const now = ctx.currentTime + delay;
+    if (!this._boomBuf || this._boomBuf.sampleRate !== ctx.sampleRate) {
+      const len = Math.max(1, Math.floor(ctx.sampleRate * 2.4));
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i += 1) data[i] = Math.random() * 2 - 1;
+      this._boomBuf = buf;
+      this._boomBufRate = ctx.sampleRate;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = this._boomBuf;
+    src.loop = true;
+    const offset = Math.random() * 1.2;
+    const filter = ctx.createBiquadFilter();
+    filter.type = type;
+    filter.Q.value = q;
+    filter.frequency.setValueAtTime(Math.max(30, freq), now);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(30, sweepTo), now + dur * 0.85);
+    const g = ctx.createGain();
+    const tA = Math.min(dur * 0.6, attack);
+    const tB = tA + Math.max(0.01, (dur - tA) * body);
+    const peak = Math.max(0.0003, vol);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(peak, now + tA);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak * bodyK), now + tB);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    src.connect(filter).connect(g).connect(out);
+    src.start(now, offset);
+    src.stop(now + dur + 0.03);
   }
 
   /** Короткий шумовой всплеск с фильтром: основа шагов, песка и скрежета. */
@@ -672,50 +746,68 @@ export class AudioManager {
   }
 
   /**
-   * Шаг по песку: короткий шершавый шорох из шумовых зёрен, без жёсткого стука
-   * каблука. Синтезируется сразу, поэтому не зависит от загрузки сэмплов и слышен
-   * с первого шага. В приседе глуше и тише.
+   * Шаг по песку: живой сэмпл (10 вариантов) приглушается фильтром, чтобы не стучал
+   * каблуком, и обволакивается мягким песочным синтезом. Подошва утопает в низком
+   * «пуфе», поверх сыплется россыпь песчинок и песок ссыпается с подошвы уже после
+   * шага. В приседе тише, глуше и без верхних зёрен. Если сэмплы ещё не загрузились,
+   * остаётся только синтез, так что шаги слышны с первого шага.
    */
   synthStep(opts = {}) {
     const soft = !!opts.soft;
     const baseVol = Math.max(0, Math.min(1, opts.vol ?? 0.62));
-    const s = this._synthStart({ vol: baseVol * (soft ? 0.72 : 1) });
-    if (!s) return;
     this.lastPlayed.step = performance.now();
     this.stepCount = (this.stepCount || 0) + 1;
+    const rate = (opts.rate ?? 1) * (0.94 + Math.random() * 0.12) * (soft ? 0.9 : 1);
+    // Сэмпл шага без жёсткого верха: в приседе режем ещё ниже, чтобы не выдавать игрока
+    this.play('step', { vol: baseVol * (soft ? 0.5 : 0.9), rate, lowpass: soft ? 900 : 1900, minGap: 0 });
+    const s = this._synthStart({ vol: baseVol * (soft ? 0.55 : 0.9) });
+    if (!s) return;
     const { ctx, out, vol } = s;
-    const rate = (opts.rate ?? 1) * (0.94 + Math.random() * 0.12) * (soft ? 0.88 : 1);
-    // Основной мягкий «ш-ш»: полоса шума, уходящая вниз, как подошва утопает в песке
+    // Подошва утопает в песке: мягкий низкий «пуф» без стука
     this._noiseBurst(ctx, out, {
-      dur: soft ? 0.16 : 0.12,
-      freq: 1150 * rate,
-      sweepTo: 480 * rate,
-      q: 0.62,
-      vol: vol * 0.72,
-      attack: 0.014,
+      dur: 0.13,
+      freq: 230 * rate,
+      sweepTo: 85 * rate,
+      q: 0.6,
+      type: 'lowpass',
+      vol: vol * 0.62,
+      attack: 0.022,
+      curve: 1.3,
+    });
+    // Песок проседает под весом: широкий шорох, уходящий вниз
+    this._noiseBurst(ctx, out, {
+      dur: soft ? 0.17 : 0.14,
+      freq: 1300 * rate,
+      sweepTo: 420 * rate,
+      q: 0.7,
+      vol: vol * 0.5,
+      attack: 0.016,
       curve: 1.5,
     });
-    // Шорох песчинок чуть позже: сухой верхний слой без низкого удара
-    this._noiseBurst(ctx, out, {
-      dur: 0.085,
-      freq: 2600 * rate,
-      sweepTo: 1500 * rate,
-      q: 1.05,
-      vol: vol * (soft ? 0.22 : 0.36),
-      attack: 0.007,
-      delay: 0.016 + Math.random() * 0.022,
-    });
-    if (!soft) {
+    // Отдельные песчинки: россыпь коротких зерён в первые 0.15 с
+    const grains = soft ? 4 : 9;
+    for (let i = 0; i < grains; i += 1) {
       this._noiseBurst(ctx, out, {
-        dur: 0.065,
-        freq: 3900 * rate,
-        sweepTo: 2200 * rate,
-        q: 1.3,
-        vol: vol * 0.2,
-        attack: 0.004,
-        delay: 0.058 + Math.random() * 0.028,
+        dur: 0.012 + Math.random() * 0.02,
+        freq: (1500 + Math.random() * 2300) * rate,
+        sweepTo: (900 + Math.random() * 1200) * rate,
+        q: 2.2 + Math.random() * 1.6,
+        vol: vol * (0.12 + Math.random() * 0.16),
+        attack: 0.003,
+        delay: 0.014 + Math.random() * 0.14,
       });
     }
+    // Хвост: песок ссыпается с подошвы уже после шага
+    this._noiseBurst(ctx, out, {
+      dur: 0.11,
+      freq: 680 * rate,
+      sweepTo: 280 * rate,
+      q: 0.8,
+      vol: vol * 0.16,
+      attack: 0.03,
+      delay: 0.07 + Math.random() * 0.02,
+      curve: 1.4,
+    });
   }
 
   /** Черпание песка лопатой: шорох втыка, глухой подхват и второй шорох на подъёме. */
