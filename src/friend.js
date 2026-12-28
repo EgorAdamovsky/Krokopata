@@ -469,6 +469,45 @@ export function createFriend(scene) {
   group.add(upper);
   shadowed(group);
   mergeRigidTree(group);
+
+  // Сумка для яиц (режим кражи яиц): брезентовый мешок с открытым верхом на левом боку.
+  // Добавлена после склейки, чтобы тёмное нутро, ободок и ручки остались отдельными деталями.
+  const canvasMat = mat(0xa98a5b, { roughness: 0.96, side: THREE.DoubleSide });
+  const canvasDark = mat(0x7a6039, { roughness: 0.96 });
+  const bagInner = mat(0x2a2118, { roughness: 1, side: THREE.BackSide });
+  const bagRope = mat(0x5b4426, { roughness: 0.9 });
+  const bagGroup = new THREE.Group();
+  bagGroup.name = 'bag';
+  bagGroup.position.set(-0.4, -0.16, -0.03);
+  bagGroup.add(new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.21, 0.54, 10, 1, true), canvasMat));
+  bagGroup.add(new THREE.Mesh(new THREE.CylinderGeometry(0.245, 0.19, 0.5, 10, 1, true), bagInner));
+  const bagBottom = new THREE.Mesh(new THREE.CircleGeometry(0.2, 10), mat(0x241c14, { roughness: 1 }));
+  bagBottom.rotation.x = -Math.PI / 2;
+  bagBottom.position.y = -0.18;
+  bagGroup.add(bagBottom);
+  const bagRim = new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.04, 5, 10), canvasDark);
+  bagRim.rotation.x = Math.PI / 2;
+  bagRim.position.y = 0.27;
+  bagGroup.add(bagRim);
+  // Заплатки на боку мешка
+  bagGroup.add(box(0.13, 0.14, 0.02, canvasDark, 0.05, -0.05, -0.245));
+  bagGroup.add(box(0.1, 0.1, 0.02, canvasDark, -0.245, 0.02, 0.06));
+  // Передняя ручка-петля: за неё оператор держит мешок левой рукой
+  bagGroup.add(rod(-0.14, 0.255, -0.2, -0.04, 0.44, -0.24, 0.022, bagRope));
+  bagGroup.add(rod(-0.04, 0.44, -0.24, 0.06, 0.255, -0.2, 0.022, bagRope));
+  // Вторая ручка сбоку, для правдоподобия
+  bagGroup.add(rod(-0.25, 0.25, 0.08, -0.33, 0.4, 0.04, 0.022, bagRope));
+  bagGroup.add(rod(-0.33, 0.4, 0.04, -0.2, 0.25, -0.12, 0.022, bagRope));
+  const bagMouth = new THREE.Object3D();
+  bagMouth.position.set(0, 0.2, 0);
+  bagGroup.add(bagMouth);
+  bagGroup.visible = false;
+  bagGroup.scale.setScalar(0.01);
+  upper.add(bagGroup);
+  // Точка хвата передней ручки и ось, вдоль которой кулак обхватывает петлю
+  const BAG_HAND = new THREE.Vector3(-0.44, 0.17, -0.24);
+  const BAG_AXIS = new THREE.Vector3(1, 0.15, 0.1).normalize();
+
   scene.add(group);
 
   // Камера друга смотрит со стороны на игрока. Она в группе, поэтому едет вместе с ним.
@@ -498,8 +537,23 @@ export function createFriend(scene) {
     selfieK: 0,
     aimK: 0,
     fearK: 0,
+    // Сумка для яиц: плавно появляется в режиме кражи яиц, dip - подскок после пойманного яйца
+    bagK: 0,
+    bagDip: 0,
+    bag: bagGroup,
     recording: false,
     _ready: false,
+
+    // Поймал яйцо в сумку: мешок на миг проседает
+    catchEgg() {
+      this.bagDip = 0.42;
+    },
+
+    // Мировая точка горловины мешка: туда целится бросок яйца
+    getBagMouthWorld(out) {
+      group.updateMatrixWorld(true);
+      return bagMouth.getWorldPosition(out);
+    },
 
     // Поставить друга на место у игрока (старт ролика, возврат в меню)
     snapTo(px, pz, yaw, fk = 0, frontAngle = FRONT_ANGLE, at = null) {
@@ -921,6 +975,22 @@ export function createFriend(scene) {
       const oLand = opClimbing ? bump(oc, 0.84, 0.93, 0.95, 1.0) : 0;
       const oHand = opClimbing ? sstep(0.0, 0.1, oc) * (1 - sstep(0.2, 0.32, oc)) : 0;
 
+      // Сумка с яйцами: появляется в режиме кражи яиц, покачивается на ходу и подпрыгивает, поймав яйцо
+      const bagWant = info.bag ? 1 : 0;
+      if (!info.frozen) {
+        this.bagK += (bagWant - this.bagK) * (1 - Math.exp(-stepDt * 6));
+        if (Math.abs(this.bagK - bagWant) < 0.004) this.bagK = bagWant;
+        if (this.bagDip > 0) this.bagDip = Math.max(0, this.bagDip - stepDt);
+      }
+      const bagK = this.bagK;
+      bagGroup.visible = bagK > 0.02;
+      bagGroup.scale.setScalar(bagK > 0.02 ? clamp(0.55 + 0.45 * bagK, 0.01, 1) : 0.01);
+      const bagDipT = this.bagDip > 0 ? 1 - this.bagDip / 0.42 : 1;
+      const bagDipK = this.bagDip > 0 ? Math.sin(bagDipT * Math.PI) : 0;
+      bagGroup.position.y = -0.16 - bagDipK * 0.07;
+      bagGroup.rotation.x = bagDipK * 0.18;
+      bagGroup.rotation.z = Math.sin(this.phase) * 0.06 * this.moveK + Math.sin(time * 1.1) * 0.02;
+
       // Ноги, руки, лёгкое покачивание
       const moveTarget = clamp(speed / 4.2, 0, 1);
       this.moveK += (moveTarget - this.moveK) * (1 - Math.exp(-stepDt * 8));
@@ -950,9 +1020,9 @@ export function createFriend(scene) {
       // Правая рука всё время держит рукоять палки: кулак обхватывает её вдоль оси
       solveArm(armR, STICK_GRIP, 1.0, -0.8, 0.3, STICK_AXIS);
       // Левая рука: на перелазе ложится на верхнюю жердь забора, иначе машет в такт бегу
-      let oRailHand = 0;
+      let oHandK = 0;
       if (opClimbing && oHand > 0.002 && follow) {
-        oRailHand = oHand;
+        oHandK = oHand;
         // Точка хвата на верхней жерди напротив левого плеча и касательная к жерди
         const hwx = this.x + Math.cos(this.yaw) * -0.2;
         const hwz = this.z - Math.sin(this.yaw) * -0.2;
@@ -967,16 +1037,23 @@ export function createFriend(scene) {
         _opIkS.copy(armL.shoulder.quaternion);
         _opIkE.copy(armL.elbow.quaternion);
         _opIkW.copy(armL.wrist.quaternion);
+      } else if (bagK > 0.002) {
+        // В режиме яиц левая рука держит переднюю ручку мешка
+        oHandK = bagK;
+        solveArm(armL, BAG_HAND, -1.0, -0.65, 0.35, BAG_AXIS);
+        _opIkS.copy(armL.shoulder.quaternion);
+        _opIkE.copy(armL.elbow.quaternion);
+        _opIkW.copy(armL.wrist.quaternion);
       }
       // Свободная левая рука: мах в противофазе левой ноге, на перекате отводится в сторону
       _opEuler.set(-swing * 0.85 + 0.06, 0, -0.1 - 0.32 * oOver - 0.12 * oTuck);
       _opProcS.setFromEuler(_opEuler);
       _opEuler.set(0.38 + 0.25 * Math.abs(swing) + 0.3 * oTuck, 0, 0);
       _opProcE.setFromEuler(_opEuler);
-      if (oRailHand > 0.002) {
-        armL.shoulder.quaternion.slerpQuaternions(_opProcS, _opIkS, oRailHand);
-        armL.elbow.quaternion.slerpQuaternions(_opProcE, _opIkE, oRailHand);
-        armL.wrist.quaternion.slerpQuaternions(_opIdQ, _opIkW, oRailHand);
+      if (oHandK > 0.002) {
+        armL.shoulder.quaternion.slerpQuaternions(_opProcS, _opIkS, oHandK);
+        armL.elbow.quaternion.slerpQuaternions(_opProcE, _opIkE, oHandK);
+        armL.wrist.quaternion.slerpQuaternions(_opIdQ, _opIkW, oHandK);
       } else {
         armL.shoulder.quaternion.copy(_opProcS);
         armL.elbow.quaternion.copy(_opProcE);

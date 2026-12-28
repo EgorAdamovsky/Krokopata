@@ -112,9 +112,13 @@ const _selfieSpot = { x: 0, z: 0 };
 const SELFIE_POSE_COUNT = 6;
 const SELFIE_STAND = [0.74, 0.86, 0.74, 0.8, 0.74, 0.72];
 const SELFIE_POSE_BONUS = [40, 150, 70, 110, 60, 90];
-// Режим яиц: наведение лопатой на яйцо в гнезде, дистанция сдачи оператору и место яйца на штыке
+// Режим яиц: наведение лопатой на яйцо в гнезде, бросок в сумку оператора и место яйца на штыке
 const EGG_AIM = { range: 3.3, yawTol: 0.44, pitchTol: 0.56 };
-const EGG_DELIVER_RANGE = 2.0;
+const EGG_THROW_RANGE = 7.5;
+const EGG_THROW_COS = 0.85;
+const EGG_FLIGHT_MIN = 0.34;
+const EGG_FLIGHT_MAX = 0.72;
+const _eggTarget = new THREE.Vector3();
 const EGG_CARRY_X = 0.223;
 const EGG_CARRY_Y = -0.143;
 const EGG_CARRY_Z = -1.055;
@@ -306,6 +310,8 @@ export class Game {
     // Яйцо на лопате: наклон надо балансировать мышью, а лопатой пока ничего не сделать
     this.eggsTotal = 0;
     this.carriedEgg = null;
+    // Яйца в полёте: бросок из-под руки в сумку оператора по дуге
+    this.eggFlights = [];
     this.eggTilt = 0;
     this.eggTiltV = 0;
     this.eggMouseDX = 0;
@@ -759,6 +765,12 @@ export class Game {
         else o.material?.dispose?.();
       });
     }
+    if (this.eggFlights && this.eggFlights.length) {
+      for (const f of this.eggFlights) {
+        if (f.group && f.group.parent) f.group.parent.remove(f.group);
+      }
+      this.eggFlights.length = 0;
+    }
     if (this.carriedEgg && this.carriedEgg.group) {
       this.carriedEgg.group.parent?.remove(this.carriedEgg.group);
     }
@@ -776,12 +788,12 @@ export class Game {
     this._eggWakeShown = false;
   }
 
-  /** Место гнезда: на суше в северной половине вольера, каждый забег чуть в стороне. */
+  /** Место гнезда: на дальнем от входа краю вольера, каждый забег чуть в стороне. */
   pickEggNest() {
     const k = ((this.shift - 1 + (this.streak || 0)) % 4 + 4) % 4;
     const side = k % 2 === 0 ? 1 : -1;
-    const a = side * (0.62 + 0.16 * Math.floor(k / 2));
-    const R = 13.4 + (k % 2) * 0.7;
+    const a = side * (1.62 + 0.2 * Math.floor(k / 2));
+    const R = 13.6 + (k % 2) * 0.6;
     return { x: Math.sin(a) * R, z: Math.cos(a) * R, a };
   }
 
@@ -904,6 +916,92 @@ export class Game {
     return { x, z, yaw };
   }
 
+  /** Куда летит брошенное яйцо: горловина сумки оператора, а без модели - его руки у ворот. */
+  eggBagTarget(out) {
+    if (this.friend && typeof this.friend.getBagMouthWorld === 'function') {
+      const v = this.friend.getBagMouthWorld(out);
+      if (v && Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z)) return out;
+    }
+    const sp = this.eggOperatorSpot();
+    return out.set(sp.x, 1.05, sp.z);
+  }
+
+  /** Можно ли добросить яйцо до сумки: не дальше дальности броска и взгляд на оператора. */
+  eggThrowAim() {
+    const p = this.player;
+    this.eggBagTarget(_eggTarget);
+    const dx = _eggTarget.x - p.x;
+    const dz = _eggTarget.z - p.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > EGG_THROW_RANGE) return { ok: false, dist, tooFar: true };
+    const fx = -Math.sin(p.yaw);
+    const fz = -Math.cos(p.yaw);
+    const dot = (dx * fx + dz * fz) / (dist || 1);
+    if (dot < EGG_THROW_COS) return { ok: false, dist, tooFar: false };
+    return { ok: true, dist };
+  }
+
+  /**
+   * Бросок яйца с лопаты в сумку оператора: яйцо слетает со штыка и по дуге
+   * летит к горловине мешка. Если оператор далеко или герой смотрит в сторону,
+   * яйцо остаётся на лопате.
+   */
+  throwEgg() {
+    const e = this.carriedEgg;
+    if (!e) return false;
+    const p = this.player;
+    const P = TEXTS.modes.popups;
+    const aim = this.eggThrowAim();
+    if (!aim.ok) {
+      const pos = new THREE.Vector3(p.x - Math.sin(p.yaw) * 1.0, 1.35, p.z - Math.cos(p.yaw) * 1.0);
+      this.popup(pos, aim.tooFar ? P.eggTooFar : P.eggNoAim, 'fear', aim.tooFar ? P.eggTooFarSub : P.eggNoAimSub);
+      this.sound.play('dodge', { vol: 0.22, rate: 0.65, minGap: 160 });
+      return false;
+    }
+    this.eggBagTarget(_eggTarget);
+    const x1 = _eggTarget.x;
+    const y1 = _eggTarget.y + 0.08;
+    const z1 = _eggTarget.z;
+    const fx = -Math.sin(p.yaw);
+    const fz = -Math.cos(p.yaw);
+    const x0 = p.x + fx * 0.62 + Math.cos(p.yaw) * 0.22;
+    const y0 = 1.28;
+    const z0 = p.z + fz * 0.62 - Math.sin(p.yaw) * 0.22;
+    const dist = Math.hypot(x1 - x0, z1 - z0);
+    const arc = 0.55 + dist * 0.07;
+    const cx = (x0 + x1) * 0.5;
+    const cz = (z0 + z1) * 0.5;
+    const cy = Math.max(y0, y1) + arc;
+    const dur = clamp(0.34 + dist * 0.045, EGG_FLIGHT_MIN, EGG_FLIGHT_MAX);
+    this.carriedEgg = null;
+    this.eggTilt = 0;
+    this.eggTiltV = 0;
+    this.eggMouseDX = 0;
+    this.eggCarryT = 0;
+    if (this.eggCarryRig) this.eggCarryRig.visible = false;
+    e.state = 'flying';
+    e.alive = true;
+    const g = e.group;
+    if (g) {
+      g.parent?.remove(g);
+      g.scale.setScalar(0.86);
+      g.position.set(x0, y0, z0);
+      g.rotation.set(rand(-0.4, 0.4), rand(0, Math.PI * 2), rand(-0.4, 0.4));
+      this.scene?.add(g);
+    }
+    const flights = this.eggFlights || (this.eggFlights = []);
+    flights.push({
+      egg: e, t: 0, dur, group: g,
+      x0, y0, z0, cx, cy, cz, x1, y1, z1,
+      target: new THREE.Vector3(x1, y1, z1),
+    });
+    this.viewmodel?.startDig?.(0.16);
+    this.sound.play('swing', { vol: 0.3, rate: 1.25, minGap: 0 });
+    this.clipPulse(0.25, '#ffe066', 'throw');
+    this.updateEggHud();
+    return true;
+  }
+
   /** Яйцо в гнезде, на которое сейчас наведена лопата. */
   getAimedEgg() {
     if (this.carriedEgg || this.gameMode !== 'eggs') return null;
@@ -943,7 +1041,7 @@ export class Game {
   }
 
   updateEggs(dt, time) {
-    if (!this.eggs.length && !this.carriedEgg) return;
+    if (!this.eggs.length && !this.carriedEgg && !(this.eggFlights && this.eggFlights.length)) return;
     const p = this.player;
     if (this.eggCollectCd > 0) this.eggCollectCd = Math.max(0, this.eggCollectCd - dt);
     const nest = this.eggNest;
@@ -961,14 +1059,12 @@ export class Game {
       e.ring.scale.set(pulse, pulse, 1);
       e.ring.material.opacity = 0.42 + 0.25 * Math.sin(e.t * 4.2 + e.ph);
     }
+    // Брошенные яйца долетают до сумки: полёт тикает до проверки режима
+    this.tickEggFlights(dt);
     if (this.gameMode !== 'eggs' || this.mode !== 'playing') return;
-    // Яйцо в лопате: балансируем наклоном мыши и несём оператору у входа
+    // Яйцо на лопате: балансируем наклоном мыши и несём к оператору, чтобы бросить в сумку
     if (this.carriedEgg) {
       this.updateEggBalance(dt, time);
-      if (this.carriedEgg) {
-        const sp = this.eggOperatorSpot();
-        if (Math.hypot(p.x - sp.x, p.z - sp.z) <= EGG_DELIVER_RANGE) this.deliverEgg();
-      }
     }
     this.updateEggHud();
   }
@@ -1018,11 +1114,10 @@ export class Game {
     }
     if (d.eggHud.classList.contains('hidden')) d.eggHud.classList.remove('hidden');
     const H = TEXTS.modes.eggHud;
-    const sp = this.eggOperatorSpot();
-    const dist = Math.hypot(this.player.x - sp.x, this.player.z - sp.z);
     if (d.eggHudTitle && d.eggHudTitle.textContent !== H.title) d.eggHudTitle.textContent = H.title;
     if (d.eggHudHint) {
-      const hint = dist < 3.2 ? H.close : this.mobile ? H.hintMobile : H.hint;
+      const aim = this.eggThrowAim();
+      const hint = aim.ok ? (this.mobile ? H.readyMobile : H.ready) : this.mobile ? H.hintMobile : H.hint;
       if (d.eggHudHint.textContent !== hint) d.eggHudHint.textContent = hint;
     }
     const t = clamp(this.eggTilt, -1, 1);
@@ -1087,21 +1182,41 @@ export class Game {
     return true;
   }
 
-  /** Сдать яйцо оператору у входа: очки, счёт, шум. */
-  deliverEgg() {
-    const e = this.carriedEgg;
-    if (!e) return false;
-    const sp = this.eggOperatorSpot();
-    const pos = new THREE.Vector3(sp.x, 1.85, sp.z);
-    this.carriedEgg = null;
+  /** Полёт брошенного яйца: квадратичная дуга Безье из-под руки в горловину сумки. */
+  tickEggFlights(dt) {
+    const flights = this.eggFlights;
+    if (!flights || !flights.length) return;
+    for (let i = flights.length - 1; i >= 0; i--) {
+      const f = flights[i];
+      f.t += dt;
+      const u = clamp(f.t / f.dur, 0, 1);
+      const a = (1 - u) * (1 - u);
+      const b = 2 * u * (1 - u);
+      const c = u * u;
+      if (f.group) {
+        f.group.position.set(
+          a * f.x0 + b * f.cx + c * f.x1,
+          a * f.y0 + b * f.cy + c * f.y1,
+          a * f.z0 + b * f.cz + c * f.z1
+        );
+        f.group.rotation.x += dt * 9;
+        f.group.rotation.z += dt * 5;
+      }
+      if (u >= 1) {
+        flights.splice(i, 1);
+        this.landEgg(f);
+      }
+    }
+  }
+
+  /** Яйцо долетело до сумки оператора: очки, счёт, подскок мешка и шум. */
+  landEgg(f) {
+    const e = f.egg;
+    if (e.group) e.group.parent?.remove(e.group);
     e.state = 'delivered';
     e.alive = false;
-    e.group.parent?.remove(e.group);
-    if (this.eggCarryRig) this.eggCarryRig.visible = false;
-    this.eggTilt = 0;
-    this.eggTiltV = 0;
-    this.eggMouseDX = 0;
-    this.eggCarryT = 0;
+    const sp = this.eggOperatorSpot();
+    const pos = f.target || new THREE.Vector3(sp.x, 1.75, sp.z);
     const taken = this.stats.eggs || 0;
     const pts = (150 + this.shift * 20) * Math.max(1, this.registerCombo());
     this.score += pts;
@@ -1116,6 +1231,7 @@ export class Game {
     this.clipPulse(0.4, '#ffe066', 'egg');
     this.pushChat(P.eggDelivered, true);
     this.operatorSay('loaded');
+    if (this.friend && typeof this.friend.catchEgg === 'function') this.friend.catchEgg();
     this.eggNoise(new THREE.Vector3(sp.x, 1.2, sp.z), 5.2);
     this.updateEggHud();
     return true;
@@ -3571,6 +3687,7 @@ export class Game {
         deathSide: this.deathRollSign,
         front: posingSelfie ? false : front,
         frontAngle,
+        bag: !!eggOps,
         danger: posingSelfie ? null : danger,
         aim: posingSelfie ? null : aim,
         selfie: posingSelfie ? false : selfie,
@@ -3766,11 +3883,10 @@ export class Game {
       this.completeSelfie(this.selfiePose.croc);
       return 'selfie';
     }
-    // Режим яиц: пока яйцо на лопате, ей ничего нельзя делать — только балансировать и нести
+    // Режим яиц: пока яйцо на лопате, кнопка действия бросает его в сумку оператора
     if (this.carriedEgg) {
       this.attackHeld = false;
-      this.modeBlocked('eggHands');
-      return 'blocked';
+      return this.throwEgg() ? 'throw' : 'blocked';
     }
     // Клик по яйцу в гнезде подхватывает его лопатой (только прицелом, не автоподбором)
     if (this.gameMode === 'eggs') {
@@ -5150,8 +5266,15 @@ export class Game {
     const axOff = Math.sin(time * 0.27 + 0.4) * 0.22;
     const ct = Math.cos(th);
     const st = Math.sin(th);
-    const camX = midX + perpX * (D * ct) + ax * (axOff - D * st);
-    const camZ = midZ + perpZ * (D * ct) + az * (axOff - D * st);
+    let camX = midX + perpX * (D * ct) + ax * (axOff - D * st);
+    let camZ = midZ + perpZ * (D * ct) + az * (axOff - D * st);
+    // Не уходим за забор вольера, даже если пара стоит у самой ограды
+    const limR = ARENA.fenceRadius - 0.9;
+    const camR = Math.hypot(camX, camZ);
+    if (camR > limR) {
+      camX *= limR / camR;
+      camZ *= limR / camR;
+    }
     const camY = (pose === 1 ? 1.94 : 2.02) + Math.sin(time * 0.55) * 0.04;
     const lookX = midX - ax * 0.1;
     const lookZ = midZ - az * 0.1;
@@ -5473,7 +5596,7 @@ export class Game {
     let hint = '';
     if (carryingEgg) {
       state = 'egg';
-      hint = aim.eggCarry;
+      hint = this.mobile ? aim.eggCarryMobile : aim.eggCarry;
     } else if (aimedEgg) {
       state = 'egg';
       hint = canHit ? (this.mobile ? aim.eggPickMobile : aim.eggPick) : '';
