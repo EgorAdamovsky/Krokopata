@@ -1067,42 +1067,171 @@ function createRoundTree({ x, z, height = 5, phase = 0, color = 0 }) {
   return { group: g, top, phase };
 }
 
-function createRidge({ radius, minH, maxH, color, seed = 0, baseY = -3, segs = 180 }) {
-  const pos = new Float32Array((segs + 1) * 6);
-  const idx = [];
-  const prof = (a) => {
-    const n =
-      Math.sin(a * 2 + seed * 1.13) * 0.55 +
-      Math.sin(a * 3 + seed * 2.71 + 1.2) * 0.34 +
-      Math.sin(a * 5 + seed * 0.77 + 2.4) * 0.22 +
-      Math.sin(a * 8 + seed * 3.31) * 0.13 +
-      Math.sin(a * 13 + seed * 1.9) * 0.07 +
-      Math.abs(Math.sin(a * 4 + seed * 1.31)) * 0.12;
-    let t = 0.5 + n * 0.55;
-    t = Math.max(0, Math.min(1, t));
-    t = t * t * (3 - 2 * t);
-    return minH + (maxH - minH) * t;
+// Детерминированный генератор для гор: силуэт не меняется между загрузками
+function ridgeRandom(seed) {
+  let a = (Math.floor(seed * 100003) ^ 0x9e3779b9) >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+function createRidge({
+  radius, minH, maxH, color, night = color,
+  seed = 0, baseY = -3, segs = 260, levels = 8,
+  peaks = 9, pull = 0.34, snow = 0, snowLine = 0,
+}) {
+  const rng = ridgeRandom(seed + 1.7);
+  // Вершины: у каждой свой угол, высота, ширина и крутизна вогнутых склонов
+  const tops = [];
+  for (let i = 0; i < peaks; i++) {
+    tops.push({
+      a: ((i + rng() * 0.86) / peaks) * TAU,
+      h: 0.42 + rng() * 0.58,
+      w: (TAU / peaks) * (0.52 + rng() * 0.55),
+      p: 1.25 + rng() * 0.55,
+    });
+  }
+  const prof = (a) => {
+    let t = 0;
+    for (const pk of tops) {
+      let d = Math.abs(a - pk.a);
+      if (d > Math.PI) d = TAU - d;
+      if (d < pk.w) {
+        const k = 1 - d / pk.w;
+        const v = pk.h * Math.pow(k, pk.p);
+        if (v > t) t = v;
+      }
+    }
+    // Мелкие складки на склонах
+    t *= 1 + 0.055 * Math.sin(a * 19 + seed * 7.3) + 0.035 * Math.sin(a * 31 + seed * 3.1);
+    // Волнистая подошва, чтобы между пиками не было дыр до горизонта
+    const foot = 0.16 + 0.07 * Math.sin(a * 2 + seed) + 0.04 * Math.sin(a * 5 + seed * 2.2);
+    t = Math.max(t, foot);
+    return minH + (maxH - minH) * Math.min(1, t);
+  };
+
+  const cols = levels + 1;
+  const pos = new Float32Array((segs + 1) * cols * 3);
+  const idx = [];
   for (let i = 0; i <= segs; i++) {
     const a = (i / segs) * TAU;
-    const x = Math.sin(a) * radius;
-    const z = Math.cos(a) * radius;
-    pos[i * 6] = x;
-    pos[i * 6 + 1] = baseY;
-    pos[i * 6 + 2] = z;
-    pos[i * 6 + 3] = x;
-    pos[i * 6 + 4] = prof(a);
-    pos[i * 6 + 5] = z;
+    const H = prof(a);
+    const sa = Math.sin(a), ca = Math.cos(a);
+    for (let j = 0; j < cols; j++) {
+      const v = j / levels;
+      const y = baseY + (H - baseY) * v;
+      // Вершины чуть завалены к центру: у склонов появляется объём и светотень
+      const r = radius - (H - baseY) * pull * Math.pow(v, 1.6);
+      const o = (i * cols + j) * 3;
+      pos[o] = sa * r;
+      pos[o + 1] = y;
+      pos[o + 2] = ca * r;
+    }
   }
   for (let i = 0; i < segs; i++) {
-    const b = i * 2;
-    idx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+    for (let j = 0; j < levels; j++) {
+      const a0 = i * cols + j;
+      const a1 = a0 + cols;
+      idx.push(a0, a1, a0 + 1, a0 + 1, a1, a1 + 1);
+    }
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setIndex(idx);
   geo.computeVertexNormals();
-  const mat = new THREE.MeshBasicMaterial({ color, fog: true, side: THREE.DoubleSide });
+
+  const mat = new THREE.ShaderMaterial({
+    fog: true,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+    uniforms: THREE.UniformsUtils.merge([
+      THREE.UniformsLib.fog,
+      {
+        uBase: { value: new THREE.Color(color) },
+        uSnowDay: { value: new THREE.Color(0xffe0c4) },
+        uSnowNight: { value: new THREE.Color(0x9db4e0) },
+        uLightDir: { value: new THREE.Vector3(-0.48, 0.27, -0.83).normalize() },
+        uSnow: { value: snow },
+        uSnowLine: { value: snowLine },
+        uNight: { value: 0 },
+        uOver: { value: 0 },
+        uSeed: { value: seed },
+        uBaseY: { value: baseY },
+        uMaxH: { value: maxH },
+      },
+    ]),
+    vertexShader: /* glsl */ `
+      uniform float uBaseY;
+      uniform float uMaxH;
+      varying vec3 vWorldPos;
+      varying vec3 vNormalW;
+      varying float vAngle;
+      varying float vHeight;
+      #include <fog_pars_vertex>
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vNormalW = normalize(mat3(modelMatrix) * normal);
+        vAngle = atan(position.x, position.z);
+        vHeight = clamp((position.y - uBaseY) / max(0.001, uMaxH - uBaseY), 0.0, 1.0);
+        vec4 mvPosition = viewMatrix * wp;
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uBase;
+      uniform vec3 uSnowDay;
+      uniform vec3 uSnowNight;
+      uniform vec3 uLightDir;
+      uniform float uSnow;
+      uniform float uSnowLine;
+      uniform float uNight;
+      uniform float uOver;
+      uniform float uSeed;
+      varying vec3 vWorldPos;
+      varying vec3 vNormalW;
+      varying float vAngle;
+      varying float vHeight;
+      #include <fog_pars_fragment>
+      void main() {
+        vec3 N = normalize(vNormalW);
+        vec3 toCam = normalize(cameraPosition - vWorldPos);
+        if (dot(N, toCam) < 0.0) N = -N;
+        vec3 L = normalize(uLightDir);
+        float lit = dot(N, L);
+
+        // Свет на склоне к солнцу, прохладная тень на обратном; мелкая фактура породы
+        float grain = sin(vAngle * 37.0 + uSeed * 3.0) * sin(vWorldPos.y * 1.7 + vAngle * 9.0);
+        float shade = clamp(0.80 + 0.36 * lit, 0.5, 1.14) * (0.96 + 0.07 * grain);
+        vec3 col = uBase * shade;
+
+        // Дымка у подножия: низ растворяется в цвете тумана
+        #ifdef USE_FOG
+          float haze = (1.0 - smoothstep(0.0, 0.45, vHeight)) * 0.62;
+          col = mix(col, fogColor, haze);
+        #endif
+
+        // Снежные шапки с неровной границей
+        float wobble = sin(vAngle * 11.0 + uSeed) * 1.5 + sin(vAngle * 27.0 + uSeed * 2.3) * 0.8;
+        float snowK = uSnow * smoothstep(uSnowLine, uSnowLine + 6.5, vWorldPos.y + wobble);
+        vec3 snowCol = mix(uSnowDay, uSnowNight, uNight);
+        snowCol = mix(snowCol, vec3(dot(snowCol, vec3(0.333))) * vec3(0.94, 0.97, 1.0), uOver * 0.7);
+        snowCol *= 0.84 + 0.28 * clamp(lit * 0.5 + 0.5, 0.0, 1.0);
+        col = mix(col, snowCol, snowK);
+
+        gl_FragColor = vec4(col, 1.0);
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }
+    `,
+  });
+  mat.userData.dayColor = color;
+  mat.userData.nightColor = night;
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
   return { mesh, mat };
@@ -2262,17 +2391,18 @@ export function buildWorld(scene, renderer) {
     world.trees.push(tree);
   }
 
-  // Слоистые гряды холмов вместо одиноких конусов
+  // Слоистые горные гряды: ближние зелёные холмы, средние и дальние — с пиками и снегом
   world.ridgeMats = [];
   const ridges = [
-    { radius: 62, minH: 4.5, maxH: 15, color: 0x2a5348, night: 0x0a1424, seed: 1.3 },
-    { radius: 82, minH: 8, maxH: 27, color: 0x5f4a72, night: 0x101c36, seed: 4.1 },
-    { radius: 106, minH: 13, maxH: 40, color: 0x946a84, night: 0x17264a, seed: 7.7 },
+    { radius: 60, minH: 3.5, maxH: 13, color: 0x2a5348, night: 0x0a1424, seed: 1.3, peaks: 11, pull: 0.3, snow: 0 },
+    { radius: 82, minH: 6, maxH: 28, color: 0x5f4a72, night: 0x101c36, seed: 4.1, peaks: 9, pull: 0.36, snow: 0.85, snowLine: 18.5 },
+    { radius: 108, minH: 9, maxH: 46, color: 0x946a84, night: 0x17264a, seed: 7.7, peaks: 8, pull: 0.34, snow: 1, snowLine: 31 },
   ];
   for (const r of ridges) {
-    const { mesh, mat } = createRidge({ radius: r.radius, minH: r.minH, maxH: r.maxH, color: r.color, seed: r.seed });
-    mat.userData.dayColor = r.color;
-    mat.userData.nightColor = r.night;
+    const { mesh, mat } = createRidge({
+      radius: r.radius, minH: r.minH, maxH: r.maxH, color: r.color, night: r.night,
+      seed: r.seed, peaks: r.peaks, pull: r.pull, snow: r.snow, snowLine: r.snowLine || 0,
+    });
     world.ridgeMats.push(mat);
     scene.add(mesh);
   }
@@ -2670,6 +2800,18 @@ export function buildWorld(scene, renderer) {
   world.rainFx = rainFx;
   world.rain = 0;
 
+  // Гряды гор: базовый цвет дня/ночи, ночной тон снега и общая пасмурность
+  const setRidges = (night, snowDay = null, over = 0) => {
+    const snowHex = snowDay != null ? snowDay : night ? 0x9db4e0 : 0xffe0c4;
+    for (const mat of world.ridgeMats) {
+      const u = mat.uniforms;
+      u.uBase.value.setHex(night ? mat.userData.nightColor : mat.userData.dayColor);
+      u.uNight.value = night ? 1 : 0;
+      u.uSnowDay.value.setHex(snowHex);
+      u.uOver.value = over;
+    }
+  };
+
   // День / ночь: переключаем небо, свет, туман и воду
   const applyTime = (on) => {
     world.night = on;
@@ -2701,9 +2843,7 @@ export function buildWorld(scene, renderer) {
       cloudMats[i].color.setHex(on ? cloudNight[i] : cloudDay[i]);
       cloudMats[i].opacity = on ? 0.55 : cloudDayOp[i];
     }
-    for (const mat of world.ridgeMats) {
-      mat.color.setHex(on ? mat.userData.nightColor : mat.userData.dayColor);
-    }
+    setRidges(on);
     world.fireflies.visible = on;
     if (world.birds) for (const bird of world.birds) bird.group.visible = !on;
     world.outsideMat.color.setHex(on ? 0x0d1a2c : 0x2e5c48);
@@ -2748,9 +2888,6 @@ export function buildWorld(scene, renderer) {
       cloudMats[i].opacity = ops[i % ops.length];
     }
   };
-  const setRidges = (night) => {
-    for (const mat of world.ridgeMats) mat.color.setHex(night ? mat.userData.nightColor : mat.userData.dayColor);
-  };
   const applyWeather = (id) => {
     const u = sky.material.uniforms;
     // Сброс небесных примесей: вечер по умолчанию
@@ -2759,6 +2896,7 @@ export function buildWorld(scene, renderer) {
     rainFx.visible = false;
     world.rain = 0;
     world.weather = id;
+    setRidges(!!WEATHERS[id].night);
     if (id === 'night') return;
 
     if (id === 'day') {
@@ -2784,7 +2922,7 @@ export function buildWorld(scene, renderer) {
       halo.position.copy(dayDir).multiplyScalar(146);
       halo.scale.set(48, 48, 1);
       setClouds([0xffffff, 0xf2f7ff, 0xe4efff, 0xd3e2f6], [0.95, 0.9, 0.86, 0.8]);
-      setRidges(false);
+      setRidges(false, 0xffffff, 0);
       world.outsideMat.color.setHex(0x3d7852);
       sandMat.color.setHex(0xfffaf0);
       world.uniforms.uDeep.value.setHex(0x0f6f95);
@@ -2827,7 +2965,7 @@ export function buildWorld(scene, renderer) {
       halo.position.copy(dawnDir).multiplyScalar(146);
       halo.scale.set(60, 60, 1);
       setClouds([0xffd6e4, 0xf7b8cc, 0xffe6ee, 0xc9a6d6], [0.9, 0.86, 0.82, 0.76]);
-      setRidges(false);
+      setRidges(false, 0xffe4ec, 0.08);
       world.outsideMat.color.setHex(0x2f5f4c);
       sandMat.color.setHex(0xf6e8ee);
       world.uniforms.uDeep.value.setHex(0x1a4a7a);
@@ -2870,7 +3008,7 @@ export function buildWorld(scene, renderer) {
       halo.position.copy(dayDir).multiplyScalar(146);
       halo.scale.set(50, 50, 1);
       setClouds([0xb7bec7, 0xa4acb6, 0xc8ced6, 0x98a1ab], [0.96, 0.94, 0.9, 0.9]);
-      setRidges(false);
+      setRidges(false, 0xe2e6ec, 1);
       world.outsideMat.color.setHex(0x2e5a4a);
       sandMat.color.setHex(0xe9e4df);
       world.uniforms.uDeep.value.setHex(0x1d5c72);
@@ -2967,6 +3105,8 @@ export function buildWorld(scene, renderer) {
   world.update = (dt, time) => {
     world.uniforms.uTime.value = time;
     sky.material.uniforms.uTime.value = time;
+    // Свет на склонах гор идёт от текущего солнца/луны
+    for (const mat of world.ridgeMats) mat.uniforms.uLightDir.value.copy(sun.position).normalize();
 
     for (const palm of world.palms) {
       palm.top.rotation.z = Math.sin(time * 0.8 + palm.phase) * 0.035;
