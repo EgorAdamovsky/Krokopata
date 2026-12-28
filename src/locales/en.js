@@ -1655,10 +1655,6 @@ export default {
   tiktok: {
     live: 'LIVE',
     viewers: ' watching',
-    follow: 'Follow',
-    descHtml: 'climbed into the enclosure for hype <span class="shovel-ico" aria-hidden="true"></span>🐊 <b>#krokopata</b> <b>#live</b> <b>@krokopata_live</b>',
-    soundOriginal: 'original sound',
-    soundNight: 'night stream · krokopata_live',
     climbLines: ['i am on the fence, filming!', 'aaa, stay back!'],
   },
   popupWords: {

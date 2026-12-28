@@ -2746,58 +2746,6 @@ button {
   to { opacity: 1; transform: translateX(0) scale(1); }
 }
 
-/* Низ по центру: ник, описание, звук */
-.tt-bottom {
-  position: absolute;
-  left: 50%;
-  bottom: 16px;
-  transform: translateX(-50%);
-  width: max-content;
-  max-width: min(520px, 46vw);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  text-align: center;
-}
-
-.tt-bottom__nick {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-  font-weight: 900;
-}
-
-.tt-bottom__follow {
-  padding: 2px 8px 1px;
-  border-radius: 5px;
-  border: 1.5px solid #fff;
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  background: rgba(0, 0, 0, 0.25);
-}
-
-.tt-bottom__desc {
-  font-size: 12.5px;
-  line-height: 1.3;
-  color: #f4f4f4;
-}
-
-.tt-bottom__desc b { font-weight: 800; color: #fff; }
-
-.tt-bottom__sound {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
-  font-weight: 600;
-  opacity: 0.95;
-}
-
-.tt-bottom__note { font-size: 13px; }
-
 /* ============ Mobile controls ============ */
 
 .mobile-controls {
@@ -3019,8 +2967,6 @@ button {
 }
 #app.is-mobile .tt-msg { font-size: 10.5px; padding: 2px 7px; border-radius: 8px; }
 #app.is-mobile .tt-msg--big { font-size: 11px; }
-
-#app.is-mobile .tt-bottom { display: none; }
 
 /* Альбомная ориентация телефона: всё ещё компактнее */
 @media (max-height: 520px) {

@@ -283,7 +283,6 @@ export class Game {
       ttFav: document.getElementById('ttFav'),
       ttShare: document.getElementById('ttShare'),
       ttMusic: document.getElementById('ttMusic'),
-      ttSoundTitle: document.getElementById('ttSoundTitle'),
       ttAvatar: document.getElementById('ttAvatar'),
       tiktokChat: document.getElementById('tiktokChat'),
       mobileControls: document.getElementById('mobileControls'),
@@ -6201,7 +6200,6 @@ export class Game {
     t.viewers = 0;
     t.chatT = 1.0;
     t.heartT = 0.35;
-    t.sound = TEXTS.tiktok.soundOriginal;
     t.shown = { likes: 0, comments: 0, fav: 0, share: 0, viewers: 0 };
     const d = this.dom;
     if (d.tiktokChat) d.tiktokChat.replaceChildren();
@@ -6211,7 +6209,6 @@ export class Game {
     if (d.ttComments) d.ttComments.textContent = '0';
     if (d.ttFavCount) d.ttFavCount.textContent = '0';
     if (d.ttShareCount) d.ttShareCount.textContent = '0';
-    if (d.ttSoundTitle) d.ttSoundTitle.textContent = t.sound;
   }
 
   ttBump(el) {
@@ -6289,14 +6286,6 @@ export class Game {
     if (t.chatT <= 0) {
       t.chatT = rand(1.0, 2.3) / (1 + Math.min(combo, 6) * 0.12);
       this.pushChat(pick(TT_AUTO_CHAT));
-    }
-
-    if (d.ttSoundTitle) {
-      const want = this.night ? TEXTS.tiktok.soundNight : TEXTS.tiktok.soundOriginal;
-      if (t.sound !== want) {
-        t.sound = want;
-        d.ttSoundTitle.textContent = want;
-      }
     }
   }
 

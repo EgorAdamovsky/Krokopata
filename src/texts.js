@@ -1377,10 +1377,6 @@ const RU = {
   tiktok: {
     live: 'LIVE',
     viewers: ' зрителей',
-    follow: 'Подписаться',
-    descHtml: 'залез в вольер ради хайпа <span class="shovel-ico" aria-hidden="true"></span>🐊 <b>#крокопата</b> <b>#эфир</b> <b>@krokopata_live</b>',
-    soundOriginal: 'оригинальный звук',
-    soundNight: 'ночной эфир · krokopata_live',
     operatorName: 'оператор',
     climbLines: [
       'я на заборе, снимаю!',

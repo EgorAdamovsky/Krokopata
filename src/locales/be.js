@@ -1655,10 +1655,6 @@ export default {
   tiktok: {
     live: 'LIVE',
     viewers: ' гледачоў',
-    follow: 'Падпісацца',
-    descHtml: 'залез у вальер дзеля хайпа <span class="shovel-ico" aria-hidden="true"></span>🐊 <b>#кракапата</b> <b>#эфір</b> <b>@krokopata_live</b>',
-    soundOriginal: 'арыгінальны гук',
-    soundNight: 'начны эфір · krokopata_live',
     climbLines: ['я на плоце, здымаю!', 'ааа, не падыходзь!'],
   },
   popupWords: {
