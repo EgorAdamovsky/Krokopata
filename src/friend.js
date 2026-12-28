@@ -30,16 +30,18 @@ const SIDE_SWITCH_T = 1.15;
 // а оператор бежит следом за ним и забирается в вольер тем же пролётом (см. beginClimb в game.js).
 const FRIEND_BOUND = ARENA.playerBound + 0.5;
 const FRIEND_FOV = 52;
-// Дискретные ступени зума телефона оператора: ширина кадра (FOV) и подпись для индикатора в ролике.
+// Дискретные ступени зума телефона оператора: ширина кадра (FOV).
 // 0.8x - широкий угол для селфи и испуга, 1x - основной кадр, 1.5x - крокодил рядом, 2x - крупный план яйца
 const FRIEND_ZOOM = [
-  { fov: 62.7, label: '0.8×' },
-  { fov: 52.0, label: '1×' },
-  { fov: 36.0, label: '1.5×' },
-  { fov: 27.4, label: '2×' },
+  { fov: 62.7 },
+  { fov: 52.0 },
+  { fov: 36.0 },
+  { fov: 27.4 },
 ];
 const FRIEND_ZOOM_BASE = 1;
 const FRIEND_ZOOM_HYST = 1.0;
+// Минимальная пауза между переключениями ступеней: камера не дёргается на границе
+const FRIEND_ZOOM_HOLD = 1.1;
 // Ближайшая ступень зума с гистерезисом: на границе ступень не дребезжит туда-сюда
 function zoomStepFor(cur, fov) {
   let i = cur;
@@ -700,18 +702,17 @@ export function createFriend(scene) {
     selfieK: 0,
     aimK: 0,
     fearK: 0,
-    // Телефонный зум оператора: активная ступень, пружина довода и таймер индикатора в кадре
+    // Телефонный зум оператора: активная ступень, пружина довода и пауза до следующего переключения
     zoomIdx: FRIEND_ZOOM_BASE,
     zoomFov: FRIEND_FOV,
     zoomVel: 0,
-    zoomUiT: 0,
+    zoomHold: 0,
     zoomChanged: 0,
-    // Расфокус при перефокусировке: 1 сразу после смены ступени или цели, гаснет за ~0.4 с
+    // Расфокус при перефокусировке: 1 сразу после смены ступени или цели, гаснет за ~0.7 с
     refocusK: 0,
     _aimOn: false,
     _aimX: 0,
     _aimZ: 0,
-    _recWas: false,
     // Авто-баланс белого (wb: минус - холоднее, плюс - теплее) и авто-экспозиция (ae: множитель яркости):
     // текущее значение догоняет цель с задержкой, как у настоящей камеры телефона
     wb: 0,
@@ -779,13 +780,12 @@ export function createFriend(scene) {
       this.zoomIdx = FRIEND_ZOOM_BASE;
       this.zoomFov = FRIEND_FOV;
       this.zoomVel = 0;
-      this.zoomUiT = 0;
+      this.zoomHold = 0;
       this.zoomChanged = 0;
       this.refocusK = 0;
       this._aimOn = false;
       this._aimX = 0;
       this._aimZ = 0;
-      this._recWas = false;
       this.wb = 0;
       this.wbT = 0;
       this.ae = 1;
@@ -1550,19 +1550,23 @@ export function createFriend(scene) {
         selfie * Math.sin(time * 1.6) * 0.02;
       this.camRoll += (wantRoll - this.camRoll) * (1 - Math.exp(-stepDt * 4.5));
       camera.rotateZ(this.camRoll);
-      // Зум как на телефоне: оператор переключает дискретные ступени (0.8x / 1x / 1.5x / 2x).
-      // Целевой FOV считается по сцене: покой - 1x, селфи и испуг - шире, крокодил рядом - ближе.
-      // В режиме яиц оператор ждёт у сумки и подзумивает по мере приближения героя:
-      // издалека 1x, ближе к сумке 1.5x, у сумки - 2x (крупный план яйца на штыке)
-      let wantFov = mix(FRIEND_FOV + selfie * 10 + fear * 7, 39, ak);
-      if (bagK > 0.001) {
+      // Зум как на телефоне: оператор сам выбирает ступень по сцене и не дёргает её без повода.
+      // Покой - 1x; широкий угол 0.8x только для селфи или близкой опасности; 1.5x - когда
+      // крокодил реально гонится, замахивается или атакует (спокойный сосед рядом не приближает);
+      // в режиме яиц оператор ждёт у сумки: издалека 1x, ближе к сумке 1.5x, у сумки 2x.
+      const aiming = !!aim && aimK > 0.15;
+      let wantIdx = FRIEND_ZOOM_BASE;
+      if (bagK > 0.5) {
         const bagDist = Math.hypot(p.x - this.x, p.z - this.z);
         const eggFov = clamp(24 + bagDist * 1.6, 30, 52);
-        wantFov = mix(wantFov, eggFov, bagK);
+        wantIdx = zoomStepFor(this.zoomIdx, eggFov);
+      } else if (aiming && ak > 0.65) {
+        wantIdx = 2;
+      } else if (selfie > 0.5 || fear > 0.55) {
+        wantIdx = 0;
       }
       // Перефокусировка: смена ступени зума или новой цели (крокодил / возврат к герою)
       let refocusHit = false;
-      const aiming = !!aim && aimK > 0.15;
       if (aiming) {
         if (!this._aimOn || Math.hypot(aim.x - this._aimX, aim.z - this._aimZ) > 1.5) refocusHit = true;
         this._aimX = aim.x;
@@ -1572,22 +1576,17 @@ export function createFriend(scene) {
         this._aimOn = false;
         refocusHit = true;
       }
-      this.zoomUiT = Math.max(0, this.zoomUiT - stepDt);
-      const nextZoom = zoomStepFor(this.zoomIdx, wantFov);
-      if (nextZoom !== this.zoomIdx) {
-        this.zoomIdx = nextZoom;
-        // Индикатор зума в кадре ролика показывается после каждого переключения ступени
-        this.zoomUiT = 2.8;
+      this.zoomHold = Math.max(0, this.zoomHold - stepDt);
+      if (wantIdx !== this.zoomIdx && this.zoomHold <= 0) {
+        this.zoomIdx = wantIdx;
+        this.zoomHold = FRIEND_ZOOM_HOLD;
         this.zoomChanged += 1;
         refocusHit = true;
       }
-      // В начале записи индикатор зума тоже мелькает, как при запуске камеры телефона
-      if (info.recording && !this._recWas) this.zoomUiT = Math.max(this.zoomUiT, 2.4);
-      this._recWas = !!info.recording;
       if (refocusHit) this.refocusK = 1;
       else {
-        this.refocusK *= Math.exp(-stepDt * 7.2);
-        if (this.refocusK < 0.01) this.refocusK = 0;
+        this.refocusK *= Math.exp(-stepDt * 4.8);
+        if (this.refocusK < 0.008) this.refocusK = 0;
       }
       // Пружина зуму: быстрый довод до ступени с лёгким перелётом, как у объектива телефона.
       // Шаг интегрирования дробим, чтобы пружина не разошлась на редких кадрах
@@ -1640,13 +1639,13 @@ const SELFIE_POSES = [
     ll: [0.22, 0, -0.34], lr: [0.16, 0, -0.3],
     lookK: 0.8,
   }),
-  // 2. Мир с лопатой: лопата в правой руке, левая поднята знаком V, лёгкий крен
+  // 2. Мир: обе руки подняты знаком V, лёгкий крен (в селфи-режиме лопаты в руках нет)
   (look, sway) => ({
     u: [-0.04, 0.14, -0.12 + sway * 0.6],
     h: [-0.04, -0.12, 0.12 + sway * 0.5],
     ls: [-2.3, 0.25, -0.62], le: 1.2,
+    rs: [-2.3, -0.25, 0.62], re: 1.2,
     ll: [0, -0.08, 0], lr: [0, 0.08, 0],
-    keepR: true, shovel: true,
   }),
   // 3. Обнимашки: щекой к морде, обе руки обнимают
   (look, sway) => ({
@@ -2596,7 +2595,8 @@ export function createAvatar(scene) {
         Math.sin(time * 0.6 + 1.1) * 0.06 * idle + 0.07 * Math.sin(time * 1.55) * fidget;
 
       // Лопата: покой, груз на штыке, замах, рубящий удар сверху вниз, копание и перелаз
-      const carryT = st.sandLoad > 0.05 || st.poopLoaded ? 1 : 0;
+      // Яйцо на штыке держим той же позой «груз на штыке»: лопата наклонена вперёд, штык с яйцом виден
+      const carryT = st.sandLoad > 0.05 || st.poopLoaded || st.carriedEgg ? 1 : 0;
       carryCurA += (carryT - carryCurA) * (1 - Math.exp(-stepDt * 10));
       let poseA = AV.rest;
       let poseB = AV.rest;
@@ -2814,7 +2814,7 @@ export function createAvatar(scene) {
       tiltZ += (wantTilt - tiltZ) * (1 - Math.exp(-stepDt * 26));
 
       // Селфи-режим: герой позирует перед камерой у морды спящего крокодила.
-      // Позы заданы таблицей SELFIE_POSES, лопата остаётся только в позе «Мир с лопатой»,
+      // Позы заданы таблицей SELFIE_POSES, лопаты в руках нет: она спрятана на всё время селфи,
       // а голова в каждой позе сама доворачивается в сторону объектива.
       const selfieTgt = st.selfieK ? clamp(st.selfieK, 0, 1) : 0;
       selfieCur += (selfieTgt - selfieCur) * (1 - Math.exp(-stepDt * 9));
@@ -2854,8 +2854,8 @@ export function createAvatar(scene) {
           armR.elbow.quaternion.slerp(_avProcE, sk);
           armR.wrist.quaternion.slerp(_avIdQ, sk);
         }
-        // Лопата в селфи не мешает: она только в позе «Мир с лопатой»
-        shovel.visible = !!pd.shovel && !st.dead;
+        // В селфи-режиме лопату убираем из рук: герой позирует без неё
+        shovel.visible = false;
         // Герой смотрит в камеру: голова доворачивается в сторону объектива
         if (st.lookAt) {
           const la = st.lookAt;

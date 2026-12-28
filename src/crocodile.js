@@ -88,6 +88,8 @@ export class Crocodile {
     this.night = !!opts.night;
     this.sleepy = opts.sleepy !== undefined ? !!opts.sleepy : !!opts.night && !this.isBoss;
     this.stirTime = opts.stirTime ?? NIGHT.stirTime;
+    // Режим яиц: крокодилы стерегут гнездо и не убегают в бассейн, даже получив по морде
+    this.noFlee = !!opts.noFlee;
     // Патрульный крокодил селфи-режима: ходит по маршруту, смотрит конусом и копит внимание
     this.patrol = !!opts.patrol;
     this.patrolPts = opts.patrolPts || [];
@@ -161,6 +163,8 @@ export class Crocodile {
     this.rageT = 0;
     this.rageDur = 2.6;
     this.defeated = false;
+    // Плавный переход к красным глазам и бровям разъярённого крокодила
+    this.angerK = 0;
     // Вторая фаза босса: на половине здоровья звереет и ускоряется
     this.enraged = false;
     this.enrageAt = this.isBoss ? Math.max(1, Math.ceil(this.maxHp * 0.5)) : 0;
@@ -255,12 +259,20 @@ export class Crocodile {
       tongue: new THREE.MeshStandardMaterial({ color: 0xd95762, roughness: 0.68, flatShading: true, emissive: 0xffffff, emissiveIntensity: 0 }),
       tooth: new THREE.MeshStandardMaterial({ color: 0xfff3d6, roughness: 0.45, flatShading: true }),
       eye: new THREE.MeshStandardMaterial({ color: 0xffc233, emissive: 0x8a4a00, emissiveIntensity: 0.55, roughness: 0.3, flatShading: true }),
+      brow: std(darkColor),
       pupil: new THREE.MeshBasicMaterial({ color: 0x130c08 }),
       nostril: new THREE.MeshBasicMaterial({ color: 0x1c110b }),
       ringRim: new THREE.MeshBasicMaterial({ color: 0xff3b2f, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }),
       ringFill: new THREE.MeshBasicMaterial({ color: 0xff3b2f, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }),
     };
     const M = this.mats;
+    // Цвета разъяренного крокодила: глаза наливаются красным, брови темнеют до багрового
+    this._eyeBase = M.eye.color.clone();
+    this._eyeBaseEm = M.eye.emissive.clone();
+    this._eyeAngry = new THREE.Color(0xff2412);
+    this._eyeAngryEm = new THREE.Color(0xff1808);
+    this._browBase = M.brow.color.clone();
+    this._browAngry = new THREE.Color(0x7a1409);
     // Общая кожа с вершинными цветами (п.17): туловище, брюхо, челюсть, пасть,
     // язык, зубы и тёмные шипы сливаются в один меш на каждую жёсткую часть.
     // Свечение при ударе идёт через emissiveIntensity этой кожи.
@@ -338,7 +350,7 @@ export class Crocodile {
       this.eyes.push({ eye, pupil });
       keepHead.push(eye, pupil);
       // Бровастая надбровная дуга: двигается отдельно, показывая злость, испуг или сон
-      const brow = addPart(hp, new THREE.BoxGeometry(0.26, 0.085, 0.27), M.dark, [side * 0.25, 0.315, 0.23]);
+      const brow = addPart(hp, new THREE.BoxGeometry(0.26, 0.085, 0.27), M.brow, [side * 0.25, 0.315, 0.23]);
       brow.rotation.z = -side * 0.16;
       brow.rotation.x = -0.12;
       keepHead.push(brow);
@@ -726,7 +738,18 @@ export class Crocodile {
   }
 
   startFlee() {
-    if (this.inPool || this.state === 'flee' || this.state === 'dive') return;
+    if (this.inPool || this.state === 'flee' || this.state === 'dive') return false;
+    if (this.noFlee) {
+      // В режиме яиц убегать некуда: крокодил злится, встряхивается и остаётся на суше
+      this.hp = Math.max(1, this.hp);
+      this.baskOpen = false;
+      this.stunOpen = false;
+      this.defeated = false;
+      this.rageT = this.rageDur;
+      this.stunTime = 0.36;
+      this.setState('stunned');
+      return false;
+    }
     this.hp = 0;
     this.baskOpen = false;
     this.stunOpen = false;
@@ -734,6 +757,7 @@ export class Crocodile {
     this.defeated = true;
     this.rageT = 0;
     this.setState('flee');
+    return true;
   }
 
   /**
@@ -772,8 +796,8 @@ export class Crocodile {
   takeShovelHit(dirX, dirZ, opts = {}) {
     const crit = !!opts.crit;
     const stink = !!opts.stink;
-    // noFlee: не даём крокодилу сбежать в бассейн (режим селфи — его ещё надо сфотографировать)
-    const noFlee = !!opts.noFlee;
+    // noFlee: не даём крокодилу сбежать в бассейн (селфи — его ещё надо сфотографировать, яйца — он стережёт гнездо)
+    const noFlee = !!opts.noFlee || this.noFlee;
     // Броня: обычный бонк отскакивает без урона, пробивают только криты и говно
     if (this.armor && !crit && !stink) {
       this.flash = 0.6;
@@ -827,7 +851,7 @@ export class Crocodile {
     }
     if (this.hp <= 0) {
       this.startFlee();
-      return { fled: true, hpLeft: 0, dmg, crit };
+      return { fled: !noFlee, hpLeft: 0, dmg, crit };
     }
 
     // Живой, но получил по морде: бесится, потом кинется мстить
@@ -870,8 +894,8 @@ export class Crocodile {
       this.setState('stunned');
       return { fled: false, boss: true };
     }
-    this.startFlee();
-    return { fled: true, boss: false };
+    const fled = this.startFlee();
+    return { fled, boss: false };
   }
 
   /**
@@ -898,10 +922,10 @@ export class Crocodile {
       this.headShakeT = Math.max(this.headShakeT, 1.4);
     }
 
-    this.hp = Math.max(0, this.hp - dmg);
+    this.hp = Math.max(this.noFlee ? 1 : 0, this.hp - dmg);
     if (this.hp <= 0) {
-      this.startFlee();
-      return { hit: true, fled: true, hpLeft: 0 };
+      const fled = this.startFlee();
+      return { hit: true, fled, hpLeft: 0 };
     }
 
     // Получил по морде и остался жив: злится. Атака сбивается, а босс ещё и
@@ -1480,8 +1504,8 @@ export class Crocodile {
     }
     if (this.blink > 0) this.blink = Math.max(0, this.blink - dt);
     const lidBase = this.blink > 0 ? Math.sin(clamp(this.blink / 0.16, 0, 1) * Math.PI) : 0;
-    // Ярость после удара по морде и трусливое поражение (убегает или добит)
-    const raging = this.rageT > 0 && !this.defeated && !sleeping;
+    // Ярость после удара по морде, вторая фаза босса и трусливое поражение (убегает или добит)
+    const raging = (this.rageT > 0 || this.enraged) && !this.defeated && !sleeping;
     const coward = this.defeated && !sleeping;
     let lidTarget = lidBase;
     if (sleeping) lidTarget = 1;
@@ -1592,7 +1616,15 @@ export class Crocodile {
     const targetGlow = sleeping ? 0 : state === 'windup' ? 1 : state === 'lunge' ? 0.85 : raging ? 0.6 : state === 'chase' ? 0.3 : state === 'recover' ? 0.2 : 0;
     this.eyeGlow += (targetGlow - this.eyeGlow) * (1 - Math.exp(-dt * 8));
     const nightEye = this.night ? (sleeping ? 0.05 : state === 'idle' ? 0.55 : 1.15) : 0;
-    this.mats.eye.emissiveIntensity = 0.55 + this.eyeGlow * 1.15 + nightEye;
+    // Красные глаза и багровые брови у яростного крокодила (обычный удар или вторая фаза босса)
+    const angryNow = raging && !coward ? 1 : 0;
+    this.angerK += (angryNow - this.angerK) * (1 - Math.exp(-dt * 9));
+    if (Math.abs(this.angerK - angryNow) < 0.002) this.angerK = angryNow;
+    const aK = clamp(this.angerK, 0, 1);
+    this.mats.eye.color.copy(this._eyeBase).lerp(this._eyeAngry, aK);
+    this.mats.eye.emissive.copy(this._eyeBaseEm).lerp(this._eyeAngryEm, aK);
+    this.mats.brow.color.copy(this._browBase).lerp(this._browAngry, aK);
+    this.mats.eye.emissiveIntensity = 0.55 + this.eyeGlow * 1.15 + nightEye + aK * 0.95;
 
     // Пасть (селфи-режим может приоткрыть её для позы «голова в пасть»)
     if (typeof this.mouthOverride === 'number') this.mouthTarget = this.mouthOverride;

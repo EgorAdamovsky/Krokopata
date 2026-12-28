@@ -81,6 +81,10 @@ const CLIMB = {
 };
 // Тексты чата, оператора и зрителей лежат в src/texts.js
 const DEATH_LINES = TEXTS.death.operatorLines;
+// Слоу-мо отлёта после укуса: пока герой летит кубарем (и в смертельном укусе тоже),
+// мир идёт медленнее, чтобы полёт и приземление успели прочитаться
+const BITE_SLOW_SCALE = 0.42;
+const BITE_SLOW_TIME = KNOCK_AIR / BITE_SLOW_SCALE + 0.08;
 // Части тела, которые крокодилы отрывают и съедают по очереди (торс - последним).
 // Часть летит в пасть 0.24 с, держится в челюстях HOLD и проглатывается за SWALLOW.
 const DEATH_PARTS = ['armL', 'armR', 'legL', 'legR', 'head', 'torso'];
@@ -188,7 +192,9 @@ export class Game {
     // круги атаки крокодилов, кольца гнезда и яиц, яйцо перед камерой
     if (this.recorder) {
       this.recorder.markersOf = () => [
-        this.eggCarryRig,
+        // Риг яйца у камеры нужен только кадру с камеры на лбу: там это единственное яйцо на лопате.
+        // В кадре оператора его прячем, чтобы яйцо не двоилось с яйцом на лопате модели героя
+        this.clipCam === 'head' ? null : this.eggCarryRig,
         this.eggNest ? this.eggNest.ring : null,
         ...this.crocs.map((c) => c.alertRing),
         ...this.eggs.map((e) => e.ring),
@@ -247,8 +253,6 @@ export class Game {
       csNext: document.getElementById('csNext'),
       csSkip: document.getElementById('csSkip'),
       hud: document.getElementById('hud'),
-      hudShift: document.getElementById('hudShift'),
-      hudScore: document.getElementById('hudScore'),
       hudCombo: document.getElementById('hudCombo'),
       hudRemaining: document.getElementById('hudRemaining'),
       hudTotal: document.getElementById('hudTotal'),
@@ -453,6 +457,8 @@ export class Game {
     this.ending = null;
     this.crocGrace = 0;
     this.deathT = 0;
+    // Время анимации полёта тела в гибели: идёт вместе с физикой отлёта, с учётом слоу-мо
+    this.deathAnimT = 0;
     this.deathRollSign = 1;
     this.pendingGameoverSound = -1;
     // Гибель в записи: друг ругается, убегает к забору, а может и сам попасть в пасть
@@ -1150,33 +1156,22 @@ export class Game {
   }
 
   /**
-   * Мини-игра «не урони»: движение мыши качает яйцо на штыке, шаги и дрейф
-   * подталкивают наклон к краю. Перевалило за единицу — яйцо падает и бьётся.
+   * Яйцо на штыке: спокойно лежит и лишь чуть покачивается в такт шагам.
+   * Мышь, повороты камеры и ветер его не роняют: сорвать яйцо может только укус
+   * (или жёсткий толчок), поэтому мини-игра простая и не мешает целиться.
    */
   updateEggBalance(dt, time) {
     const p = this.player;
-    const kick = clamp(this.eggMouseDX, -140, 140);
     this.eggMouseDX = 0;
     this.eggCarryT += dt;
-    // Первые полсекунды после подхвата яйцо спокойно: дай игроку освоиться
-    const ramp = clamp((this.eggCarryT - 0.5) / 1.1, 0, 1);
-    // Shift - красться: шаги реже, яйцо качается почти вдвое слабее
-    const steady = this.keys.sneak ? 0.55 : 1;
     const speed = clamp(p.speedFactor || 0, 0, 1);
-    // Медленный ветерок и быстрый шорох качают яйцо в разные стороны;
-    // бег раскачивает сильнее, красться (Shift) - почти вдвое ровнее
-    const drift = Math.sin(time * 0.9 + this.eggDriftPh) * 0.55 + Math.sin(time * 2.3 + 1.7) * 0.35;
-    const walk = Math.sin((p.bobPhase || 0) * 2) * 0.45 * speed;
-    const sway = (drift + walk) * ramp * steady * (1 + 0.45 * speed);
-    // Наклон ведёт себя как яйцо на ладони: пока оно близко к центру (EGG_CENTER),
-    // пружина сама возвращает его обратно, а ближе к краю (EGG_EDGE) пружина слабеет
-    // и становится опрокидывающей. Мышь двигает яйцо в сторону движения: веди её
-    // против наклона, чтобы выровнять, и не дёргай резко у самого края.
-    const edge = eggSmooth(EGG_CENTER, EGG_EDGE, Math.abs(this.eggTilt));
-    this.eggTiltV += (-this.eggTilt * (0.8 * (1 - edge) - 1.0 * edge) + sway) * dt;
-    this.eggTiltV *= Math.exp(-dt * 1.3);
-    this.eggTilt += this.eggTiltV * dt + kick * 0.0014;
+    const steady = this.keys.sneak ? 0.55 : 1;
+    // Крепкая пружина возвращает яйцо в центр; остаётся только лёгкое покачивание для вида
+    this.eggTiltV += (-this.eggTilt * 8.0) * dt;
+    this.eggTiltV *= Math.exp(-dt * 5.2);
+    this.eggTilt += this.eggTiltV * dt;
     if (Math.abs(this.eggTilt) >= 1) {
+      this.eggTilt = clamp(this.eggTilt, -0.999, 0.999);
       this.breakEgg();
       return;
     }
@@ -1184,12 +1179,13 @@ export class Game {
     if (rig && rig.visible) {
       const bob = p.bobPhase || 0;
       const sf = p.speedFactor || 0;
+      const sway = Math.cos(bob * 2) * 0.05 * speed * steady;
       rig.position.set(
         EGG_CARRY_X + Math.sin(bob) * 0.008 * sf,
         EGG_CARRY_Y + Math.abs(Math.sin(bob)) * 0.018 * sf,
         EGG_CARRY_Z
       );
-      rig.rotation.z = -this.eggTilt * 0.72;
+      rig.rotation.z = -clamp(this.eggTilt + sway, -1, 1) * 0.72;
       rig.rotation.x = -0.12 + Math.cos(bob * 2) * 0.05 * sf;
       if (this.carriedEgg && this.carriedEgg.group) this.carriedEgg.group.rotation.y += dt * 0.25;
     }
@@ -1316,7 +1312,6 @@ export class Game {
     const pts = (150 + this.shift * 20) * Math.max(1, this.registerCombo());
     this.score += pts;
     this.stats.eggs = taken + 1;
-    this.punchScore();
     const P = TEXTS.modes.popups;
     this.popup(pos, P.eggDelivered, 'crit', P.eggSub(pts));
     this.fx.ring(pos, 0xffe066, 1.4, 0.32);
@@ -1716,7 +1711,6 @@ export class Game {
     const pts = 300 + this.shift * 30 + poseBonus;
     this.score += pts;
     this.stats.selfies = (this.stats.selfies || 0) + 1;
-    this.punchScore();
     // Финальный кадр делаем до вспышки и эффектов: на нём чистый герой в позе и спящий крокодил
     this.selfiePhoto = this.takeSelfiePhoto();
     this.popup(new THREE.Vector3(c.x, 2.25 * c.worldScale + 0.5, c.z), P.selfie, 'crit', `${poseName} +${pts}`);
@@ -2063,6 +2057,7 @@ export class Game {
         aggroRadius: Math.min(11.5, 8.2 + (lvl - 1) * 0.25),
         night: this.night,
         isGuard,
+        noFlee: gm === 'eggs',
         armor: !!(def && def.armor),
         sleepy: isGuard ? true : isPatrol ? false : isTarget ? true : undefined,
         patrol: isPatrol,
@@ -2371,8 +2366,6 @@ export class Game {
       p.pitch = clamp(p.pitch - my * 0.0021, -1.15, 0.9);
       this.swayX = clamp(this.swayX + mx, -45, 45);
       this.swayY = clamp(this.swayY + my, -45, 45);
-      // Сырое движение мыши качает яйцо на лопате (не зависит от прицела и слоу-мо)
-      if (this.carriedEgg) this.eggMouseDX += mx;
     });
 
     document.addEventListener('mousedown', (e) => {
@@ -2639,7 +2632,6 @@ export class Game {
           p.pitch = clamp(p.pitch - my * 0.0052, -1.15, 0.9);
           this.swayX = clamp(this.swayX + mx * 0.8, -45, 45);
           this.swayY = clamp(this.swayY + my * 0.8, -45, 45);
-          if (this.carriedEgg) this.eggMouseDX += mx * 0.9;
         }
         e.preventDefault();
       }, { passive: false });
@@ -2752,6 +2744,7 @@ export class Game {
     this.endDelay = 0;
     this.ending = null;
     this.deathT = 0;
+    this.deathAnimT = 0;
     this.pendingGameoverSound = -1;
     this.deathFriendEaten = false;
     this.deathBiteT = -1;
@@ -3140,9 +3133,10 @@ export class Game {
     this.qteCamK = 0;
     this.ending = null;
     this.deathT = 0;
-    // Полёт после смертельного укуса идёт сразу, без стоп-кадра: dying его не ждёт
+    this.deathAnimT = 0;
+    // Полёт после смертельного укуса идёт сразу, без стоп-кадра, но в том же слоу-мо, что и обычный отлёт
     this.hitStop = 0;
-    this.hitSlow = 0;
+    this.hitSlow = this.player && this.player.hitT >= 0 ? BITE_SLOW_TIME : 0;
     this.deathRollSign = Math.random() < 0.5 ? 1 : -1;
     this.deathOrbitSide = Math.random() < 0.5 ? 1 : -1;
     // Степень разрывания тела (0..1), оторванные части и крокодилы, которые рвут героя
@@ -3558,7 +3552,7 @@ export class Game {
     const headCam = this.clipCam === 'head';
     const openLine = (headCam ? HERO.climbLines : TEXTS.tiktok.climbLines)[0];
     this.pushChat(openLine, false, headCam ? HERO.name : TEXTS.tiktok.operatorName);
-    if (headCam) this._heroSpeak(openLine, 'climbLine');
+    if (headCam) this._heroSpeak(openLine, 'climbLine', 0);
     else this._operatorSpeak(openLine, 'climbLine', 0);
   }
 
@@ -4266,13 +4260,13 @@ export class Game {
       });
       // Селфи-режим: пока герой позирует, герой виден, лопата убрана, а камера - фотоаппарат
       if (mode === 'playing' && this.gameMode === 'selfie') {
+        // Лопаты в руках нет весь селфи-режим: в позе герой виден без неё, вне позы камера-фотоаппарат
+        this.viewmodel.setVisible(false);
         if (this.selfiePose) {
           if (this.avatar) this.avatar.group.visible = true;
-          this.viewmodel.setVisible(false);
           this.updateSelfieCamera(dt, time);
-        } else {
-          if (this.avatar) this.avatar.group.visible = false;
-          this.viewmodel.setVisible(true);
+        } else if (this.avatar) {
+          this.avatar.group.visible = false;
         }
       }
     }
@@ -4314,7 +4308,8 @@ export class Game {
         lift: climb ? climb.lift : 0,
         climb: climb ? climb.climb : -1,
         dead: mode === 'dying' || mode === 'gameover' || mode === 'clip',
-        deathT: this.deathT,
+        // Полёт и приземление модели идут в темпе физики отлёта, включая слоу-мо после укуса
+        deathT: mode === 'dying' ? this.deathAnimT || 0 : this.deathT,
         deathSide: this.deathRollSign,
         tearK: this.deathTear || 0,
         // Оторванные части тела (только в сцене гибели): имя, возраст, прогресс поедания, пасть
@@ -4560,21 +4555,12 @@ export class Game {
     const pts = POOP.scoopScore;
     this.score += pts;
     this.stats.poops += 1;
-    this.punchScore();
     this.pushChat(TEXTS.popups.scoopToast);
     this.popup(pos, pick(SCOOP_WORDS), 'poop', TEXTS.popups.scoopSub(pts, this.mobile ? TEXTS.popups.scoopKeyMobile : TEXTS.popups.scoopKeyDesktop));
     this.viewmodel.onHit(false);
     this.trauma = Math.min(1, this.trauma + 0.12);
     if (this.night) this.emitNoise(p.x, p.z, POOP.throwNoise);
     return true;
-  }
-
-  punchScore() {
-    const box = this.dom.hudScore.parentElement;
-    if (!box) return;
-    box.classList.remove('is-bump');
-    void box.offsetWidth;
-    box.classList.add('is-bump');
   }
 
   registerCombo() {
@@ -4712,7 +4698,7 @@ export class Game {
       dmg,
       stink,
       stunTime: stink ? POOP.stun : undefined,
-      noFlee: this.gameMode === 'selfie',
+      noFlee: this.gameMode === 'selfie' || this.gameMode === 'eggs',
     });
     const impact = target.getImpactWorld(new THREE.Vector3());
 
@@ -4798,7 +4784,6 @@ export class Game {
     this.trauma = Math.min(1, this.trauma + (heavy ? 0.92 : 0.7));
     this.fovPunch += heavy ? 14 : 10;
     this.hitStop = Math.max(this.hitStop, heavy ? 0.115 : 0.085);
-    this.punchScore();
     this.pushChat(result.chased ? pt.chaseToast : stink ? pt.poopBonkToast : isCrit ? pt.critToast : pt.bonkToast, heavy);
     if (mult >= 4) this.operatorSay('combo');
     else this.operatorSay(sneak ? 'sneak' : stink ? 'poop' : isCrit || result.chased ? 'crit' : 'bonk');
@@ -4969,7 +4954,6 @@ export class Game {
     this.score += pts;
     this.stats.sandHits += 1;
     if (isPoop) this.stats.poops += 1;
-    this.punchScore();
 
     if (isPoop) {
       this.fx.poopBurst(mouth, this.camera.position);
@@ -5014,7 +4998,6 @@ export class Game {
       const pts = (POOP.missScore + (res.fled ? 220 : 0)) * mult;
       this.score += pts;
       this.stats.poops += 1;
-      this.punchScore();
       this.fx.poopBurst(face, this.camera.position);
       this.fx.stinkPuff(face, 8);
       this.fx.ring(face, 0x8a6b2f, 1.3, 0.26);
@@ -5056,7 +5039,6 @@ export class Game {
     this.fx.ring(ringPos, 0xbffcf4, 2.2, 0.42);
     this.sound.play('splash', { vol: 0.9, minGap: 60 });
     this.trauma = Math.min(1, this.trauma + 0.26);
-    this.punchScore();
 
     const pts = 250;
     this.score += pts;
@@ -5443,7 +5425,6 @@ export class Game {
     this.stats.bonks += 1;
     this.stats.crits += 1;
     this.hideTutorial();
-    this.punchScore();
 
     // Импакт как в аниме: вспышка со звездой в точке касания, кольца, песок и искры
     this.fx.critBurst(impact, this.camera.position);
@@ -5526,11 +5507,11 @@ export class Game {
     p.digProgress = 0;
     p.poopDigT = -1;
     p.poopProgress = 0;
-    // Укус выбивает яйцо из равновесия на лопате
+    // Укус выбивает яйцо из равновесия на лопате: сильный толчок может его уронить
     if (this.carriedEgg) {
       const side = Math.random() < 0.5 ? -1 : 1;
-      this.eggTiltV += side * 1.15;
-      this.eggTilt += (Math.random() - 0.5) * 0.18;
+      this.eggTiltV += side * 2.6;
+      this.eggTilt += (Math.random() - 0.5) * 0.24;
     }
     this.viewmodel.onHurt();
     // Удар чувствуется всем телом: сильная тряска, рывок FOV, стоп-кадр и короткое
@@ -5538,7 +5519,7 @@ export class Game {
     this.trauma = Math.min(1, this.trauma + 0.95);
     this.fovPunch += 11;
     this.hitStop = Math.max(this.hitStop, 0.11);
-    this.hitSlow = 0.2;
+    this.hitSlow = BITE_SLOW_TIME;
     this.hurtCamT = 0.62;
 
     let dx = p.x - croc.x;
@@ -6716,15 +6697,44 @@ export class Game {
     this._heroLast = now;
     this._heroKindAt[kind] = now;
     this.pushChat(line, false, HERO.name);
-    this._heroSpeak(line, kind);
+    this._heroSpeak(line, kind, idx);
     return true;
   }
 
-  /** Озвучка героя: только синтезатор (записанных реплик героя нет), тон ниже и спокойнее, чем у оператора. */
-  _heroSpeak(text, kind = '') {
+  /**
+   * Озвучка героя. Записанные реплики (public/audio/voice/{lang}/hero-*.mp3) играют через
+   * WebAudio и попадают в звуковую дорожку ролика, как у оператора. Синтезатор браузера
+   * остаётся запасным вариантом для фраз, файла которых нет.
+   */
+  _heroSpeak(text, kind = '', lineIndex = -1) {
     if (!text || this.sound.muted) return;
     this.operatorShutUp();
-    this._operatorSpeakSynth(text, kind, HERO);
+    const seq = this._opVoiceSeq;
+    const key = lineIndex >= 0 && kind ? `hero-${kind}-${lineIndex}` : '';
+    const hasFile = !!key && typeof this.sound.hasVoice === 'function' && this.sound.hasVoice(key);
+    const synth = () => {
+      if (seq !== this._opVoiceSeq) return;
+      this._operatorSpeakSynth(text, kind, HERO);
+    };
+    if (hasFile && typeof this.sound.playVoice === 'function') {
+      const dur = this.sound.playVoice(key, { vol: 0.95, rate: 1 });
+      if (dur > 0) return;
+      if (typeof this.sound.voiceReady === 'function') {
+        this.sound.voiceReady(key).then(
+          (ok) => {
+            if (seq !== this._opVoiceSeq) return;
+            if (ok) {
+              const again = this.sound.playVoice(key, { vol: 0.95, rate: 1 });
+              if (again > 0) return;
+            }
+            synth();
+          },
+          () => synth(),
+        );
+        return;
+      }
+    }
+    synth();
   }
 
   /** Реплика друга-оператора: строка в чат (и в оверлей ролика) плюс озвучка браузером. */
@@ -6888,20 +6898,11 @@ export class Game {
 
     const gm = this.gameMode;
     const info = this.modeInfo();
-    set('shift', `${this.shift}|${this.night ? 1 : 0}|${gm}|${this.bossDef ? this.bossDef.id : ''}`, () => {
-      const num = TEXTS.announce.shift(this.shift);
-      let t = this.night ? `${num} · ${TEXTS.announce.nightTag}` : num;
-      if (gm === 'boss' && this.bossDef) t += ` · ${this.bossDef.trait.toUpperCase()}`;
-      d.hudShift.textContent = t;
-    });
     set('objLabel', info.label, (v) => {
       if (d.hudObjectiveLabel) d.hudObjectiveLabel.textContent = v;
     });
     set('objWord', info.word, (v) => {
       if (d.hudObjectiveWord) d.hudObjectiveWord.textContent = v;
-    });
-    set('score', this.score, (v) => {
-      d.hudScore.textContent = formatScore(v);
     });
 
     const comboOn = this.combo >= 2 && this.comboTimer > 0;
@@ -7350,6 +7351,10 @@ export class Game {
 
     if (this.mode === 'dying') {
       this.deathT += realDt;
+      // Слоу-мо отлёта: полёт и крокодилы рядом идут в замедленном темпе, пока герой в воздухе
+      if (this.hitSlow > 0) this.hitSlow = Math.max(0, this.hitSlow - realDt);
+      const deathSimDt = realDt * (this.hitSlow > 0 ? BITE_SLOW_SCALE : 1);
+      this.deathAnimT = (this.deathAnimT || 0) + deathSimDt;
       if (this.pendingGameoverSound > 0) {
         this.pendingGameoverSound -= realDt;
         if (this.pendingGameoverSound <= 0) {
@@ -7363,14 +7368,14 @@ export class Game {
       while (this._deathChat < dieLines.length && this.deathT >= dieLines[this._deathChat][0]) {
         const dieText = dieLines[this._deathChat][1];
         this.pushChat(dieText, false, dieHead ? HERO.name : TEXTS.death.operatorName);
-        if (dieHead) this._heroSpeak(dieText, 'deathLine');
+        if (dieHead) this._heroSpeak(dieText, 'deathLine', this._deathChat);
         else this._operatorSpeak(dieText, 'deathLine', this._deathChat);
         this._deathChat += 1;
       }
-      this.updateDeathFlight(realDt);
+      this.updateDeathFlight(deathSimDt);
       this.world.update(realDt, time);
       this.fx.update(realDt);
-      this.updateDyingCrocs(realDt);
+      this.updateDyingCrocs(deathSimDt);
       this.updateCamera(realDt, time, true);
       this.camera.updateMatrixWorld(true);
       this.updateFriend(realDt, time);
@@ -7382,7 +7387,7 @@ export class Game {
           if (dieHead) {
             const hl = HERO.climbLines[ci] || HERO.climbLines[0];
             this.pushChat(hl, false, HERO.name);
-            this._heroSpeak(hl, 'climbLine');
+            this._heroSpeak(hl, 'climbLine', ci);
           } else {
             this.pushChat(TEXTS.tiktok.climbLines[ci], false, TEXTS.tiktok.operatorName);
             this._operatorSpeak(TEXTS.tiktok.climbLines[ci], 'climbLine', ci);
@@ -7485,8 +7490,8 @@ export class Game {
     if (slowActive) worldScale = superActive ? SLOWMO.superScale : SLOWMO.scale;
     if (qFinisher) worldScale = slowActive ? SLOWMO.finishScale : 1;
     let simDt = realDt * (qFailed ? 1 : worldScale);
-    // Короткое замедление в момент укуса: полёт кубарем читается целиком, даже в первом лице
-    if (this.hitSlow > 0) simDt *= 0.38;
+    // Замедление на весь полёт кубарем после укуса: отлёт читается целиком и в первом лице, и со стороны
+    if (this.hitSlow > 0) simDt *= BITE_SLOW_SCALE;
     if (this.hitStop > 0) {
       this.hitStop -= realDt;
       simDt = 0;

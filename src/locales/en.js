@@ -153,7 +153,7 @@ export default {
       names: [
         'Six-seven',
         'Head in jaws',
-        'Peace with shovel',
+        'Peace',
         'Croc hug',
         'Double biceps',
         'Sweet dream',
@@ -305,7 +305,6 @@ export default {
     close: 'GOT IT',
   },
   hud: {
-    views: 'Views',
     objectiveLabel: '🌊 Into the pool',
     onLand: 'on land',
     health: 'Health',
