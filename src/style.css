@@ -5746,3 +5746,92 @@ a.title-kicker:hover {
     font-size: 12px;
   }
 }
+
+/* ============ Пасхалка на титуле: взрыв крокодила ============ */
+
+.title-boom {
+  position: absolute;
+  inset: 0;
+  z-index: 70;
+  display: none;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.title-boom.is-on {
+  display: block;
+}
+
+.title-boom__ball,
+.title-boom__flash,
+.title-boom__smoke {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+
+.title-boom__ball {
+  background: radial-gradient(
+    circle at var(--bx, 72%) var(--by, 52%),
+    #ffffff 0%,
+    #fff6c9 14%,
+    #ffd84d 30%,
+    #ff9f1c 48%,
+    #ff4d2e 62%,
+    rgba(96, 36, 12, 0.6) 76%,
+    rgba(40, 20, 10, 0) 88%
+  );
+  transform-origin: var(--bx, 72%) var(--by, 52%);
+}
+
+.title-boom__flash {
+  background: radial-gradient(
+    circle at var(--bx, 72%) var(--by, 52%),
+    #ffffff 0%,
+    #fff3b0 26%,
+    #ffd166 50%,
+    rgba(255, 130, 44, 0.6) 76%,
+    rgba(255, 80, 20, 0) 100%
+  );
+}
+
+.title-boom__smoke {
+  background:
+    radial-gradient(circle at var(--bx, 72%) calc(var(--by, 52%) - 8%), rgba(60, 50, 46, 0.9) 0%, rgba(60, 50, 46, 0.45) 24%, rgba(60, 50, 46, 0) 48%),
+    radial-gradient(circle at 70% 58%, rgba(36, 30, 28, 0.82) 0%, rgba(36, 30, 28, 0.4) 22%, rgba(36, 30, 28, 0) 46%),
+    radial-gradient(circle at 80% 44%, rgba(70, 58, 50, 0.72) 0%, rgba(70, 58, 50, 0.34) 20%, rgba(70, 58, 50, 0) 42%),
+    radial-gradient(circle at 58% 64%, rgba(96, 78, 66, 0.6) 0%, rgba(96, 78, 66, 0.28) 18%, rgba(96, 78, 66, 0) 40%);
+}
+
+.title-boom.is-on .title-boom__ball {
+  animation: titleBoomBall 0.8s cubic-bezier(0.16, 0.9, 0.3, 1) both;
+}
+
+.title-boom.is-on .title-boom__flash {
+  animation: titleBoomFlash 0.55s ease-out both;
+}
+
+.title-boom.is-on .title-boom__smoke {
+  animation: titleBoomSmoke 1.9s ease-out both;
+}
+
+@keyframes titleBoomBall {
+  0% { opacity: 1; transform: scale(0.06); }
+  42% { opacity: 1; transform: scale(0.8); }
+  100% { opacity: 0; transform: scale(1.55); }
+}
+
+@keyframes titleBoomFlash {
+  0% { opacity: 0; }
+  9% { opacity: 0.97; }
+  30% { opacity: 0.6; }
+  100% { opacity: 0; }
+}
+
+@keyframes titleBoomSmoke {
+  0% { opacity: 0; transform: scale(0.7); }
+  16% { opacity: 0.92; }
+  58% { opacity: 0.55; }
+  100% { opacity: 0; transform: scale(1.25); }
+}
+

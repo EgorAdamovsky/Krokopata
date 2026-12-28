@@ -256,6 +256,7 @@ export class Game {
       muteBtn: document.getElementById('muteBtn'),
       musicBtn: document.getElementById('musicBtn'),
       screenTitle: document.getElementById('screenTitle'),
+      titleBoom: document.getElementById('titleBoom'),
       screenPause: document.getElementById('screenPause'),
       screenResult: document.getElementById('screenResult'),
       screenGameover: document.getElementById('screenGameover'),
@@ -672,6 +673,7 @@ export class Game {
   init() {
     this.mode = 'title';
     this.night = false;
+    this.resetTitleBoomFx();
     if (this.trailer) this.trailer.stop();
     if (this.world.setNight) this.world.setNight(false);
     this.viewmodel.setVisible(false);
@@ -1858,6 +1860,33 @@ export class Game {
       document.addEventListener(ev, unlockOnGesture, { capture: true, passive: true });
     }
 
+    // Пасхалка на титуле: клик или тап по крокодилу на фоне меню взрывает его
+    let titleDown = null;
+    window.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (this.mode !== 'title' || this.isGuideOpen()) return;
+        if (e.button != null && e.button !== 0) return;
+        const t = e.target;
+        if (t && t.closest && t.closest('button, a, input, select, textarea, label, .title-content, .title-foot, .controls-panel, .screen--modal, .trailer')) return;
+        titleDown = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      },
+      true
+    );
+    window.addEventListener(
+      'pointerup',
+      (e) => {
+        const down = titleDown;
+        titleDown = null;
+        if (!down || this.mode !== 'title' || this.isGuideOpen()) return;
+        if (e.pointerId != null && down.id != null && e.pointerId !== down.id) return;
+        if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 16) return;
+        this.tryTitleCrocBoom(e.clientX, e.clientY);
+      },
+      true
+    );
+    window.addEventListener('pointercancel', () => { titleDown = null; }, true);
+
     d.btnStart.addEventListener('click', () => {
       this.sound.unlock();
       this.startNewGame({ intro: true });
@@ -2313,6 +2342,7 @@ export class Game {
 
   startShift(n, opts = {}) {
     this.shift = n;
+    this.resetTitleBoomFx();
     const gm = this.gameMode;
     const bossDef = this.bossForShift(n, gm);
     // Ночь больше не включается по чётным сменам: она только в селфи со спящими и у ночных боссов.
@@ -2512,6 +2542,7 @@ export class Game {
   toMenu() {
     if (this.trailer) this.trailer.stop();
     this.operatorShutUp();
+    this.resetTitleBoomFx();
     this.mode = 'title';
     this.cutscene = null;
     this.dom.screenCutscene.classList.add('hidden');
@@ -5568,16 +5599,197 @@ export class Game {
 
   updateTitleCamera(time) {
     const t = time * 0.06;
-    const x = 6.8 + Math.sin(t) * 0.9;
-    const z = 11.6 + Math.cos(t * 0.8) * 0.35;
-    const y = 2.9 + Math.sin(t * 0.6) * 0.15;
+    // Пасхалка: взрыв в меню трясёт камеру и на миг расширяет кадр
+    const b = this.titleBoom;
+    const sh = b ? b.shake : 0;
+    const s = sh * sh;
+    const x = 6.8 + Math.sin(t) * 0.9 + Math.sin(time * 83.0) * 0.34 * s;
+    const z = 11.6 + Math.cos(t * 0.8) * 0.35 + Math.sin(time * 71.0 + 0.9) * 0.24 * s;
+    const y = 2.9 + Math.sin(t * 0.6) * 0.15 + Math.sin(time * 67.0 + 2.0) * 0.22 * s;
     this.camera.position.set(x, y, z);
-    this.camera.lookAt(-0.6 + Math.sin(t * 0.5) * 0.35, 1.15, -5.2);
+    this.camera.lookAt(
+      -0.6 + Math.sin(t * 0.5) * 0.35 + Math.sin(time * 77.0) * 0.32 * s,
+      1.15 + Math.sin(time * 73.0) * 0.26 * s,
+      -5.2
+    );
+    this.camera.rotateZ(Math.sin(time * 91.0) * 0.055 * s);
+    const wantFov = ARENA.titleFov - 7 * s;
+    if (Math.abs(this.camera.fov - wantFov) > 0.02) {
+      this.camera.fov = wantFov;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   updateTitle(dt) {
     const far = { x: 0, z: 90 };
-    for (const c of this.crocs) c.update(dt, { playerPos: far, playerActive: false });
+    for (const c of this.crocs) {
+      if (c.root && c.root.visible === false) continue;
+      c.update(dt, { playerPos: far, playerActive: false });
+    }
+    // Пасхалка: цепочка взрывов крокодилов и возвращение меню в исходный вид
+    const b = this.titleBoom;
+    if (!b) return;
+    b.t += dt;
+    b.shake = Math.max(0, b.shake - dt * 1.9);
+    if (b.queue.length && b.t >= b.nextAt) {
+      const c = b.queue.shift();
+      b.nextAt = b.t + 0.12 + Math.random() * 0.06;
+      this.explodeTitleCroc(c, false);
+      b.shake = Math.max(b.shake, 0.8);
+      this.pulseTitleBoomFx(b.x, b.y);
+    }
+    if (!b.queue.length && !b.endAt) {
+      b.endAt = b.t + 1.3;
+      this.pulseTitleBoomFx(b.x, b.y);
+    }
+    if (b.endAt && b.t >= b.endAt) {
+      this.titleBoom = null;
+      this.restoreTitleCrocs();
+    }
+  }
+
+  /** Убирает слой и таймер взрывной вспышки на титуле (при входе в меню и старте игры). */
+  resetTitleBoomFx() {
+    this.titleBoom = null;
+    if (this._titleBoomTimer) {
+      clearTimeout(this._titleBoomTimer);
+      this._titleBoomTimer = null;
+    }
+    if (this.dom && this.dom.titleBoom) this.dom.titleBoom.classList.remove('is-on');
+  }
+
+  /** Пасхалка в меню: клик или тап по крокодилу на фоне титула взрывает его. */
+  tryTitleCrocBoom(clientX, clientY) {
+    if (this.mode !== 'title' || (this.titleBoom && this.titleBoom.active) || this.isGuideOpen()) return false;
+    const crocs = this.crocs.filter((c) => c.root && c.root.visible && !c.inPool);
+    if (!crocs.length) return false;
+    const gl = this.renderer && this.renderer.domElement;
+    const rect = gl && gl.getBoundingClientRect ? gl.getBoundingClientRect() : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+    const w = rect.width || window.innerWidth;
+    const h = rect.height || window.innerHeight;
+    if (!w || !h) return false;
+    const nx = ((clientX - rect.left) / w) * 2 - 1;
+    const ny = -(((clientY - rect.top) / h) * 2 - 1);
+    if (nx < -1 || nx > 1 || ny < -1 || ny > 1) return false;
+    this.camera.updateMatrixWorld();
+    if (!this._titleRay) this._titleRay = new THREE.Raycaster();
+    const ray = this._titleRay;
+    ray.setFromCamera({ x: nx, y: ny }, this.camera);
+    let hit = null;
+    let hitDist = Infinity;
+    for (const c of crocs) {
+      const list = ray.intersectObject(c.root, true);
+      if (list.length && list[0].distance < hitDist) {
+        hitDist = list[0].distance;
+        hit = c;
+      }
+    }
+    // Промахнуться по мелкому крокодилу вдалеке легко: засчитываем и клик рядом с его силуэтом
+    if (!hit) {
+      const v = this._titleBoomVec || (this._titleBoomVec = new THREE.Vector3());
+      const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+      const slack = touch ? 1.3 : 1;
+      let bestPx = Infinity;
+      for (const c of crocs) {
+        c.getCoreWorld(v);
+        v.y += 0.2;
+        v.project(this.camera);
+        if (v.z < -1 || v.z > 1) continue;
+        const px = (v.x * 0.5 + 0.5) * w;
+        const py = (-v.y * 0.5 + 0.5) * h;
+        const dist = Math.hypot(c.x - this.camera.position.x, c.z - this.camera.position.z) || 1;
+        const rad = Math.min(120, Math.max(44, 760 / dist)) * slack;
+        const d = Math.hypot(px - clientX, py - clientY);
+        if (d <= rad && d < bestPx) {
+          bestPx = d;
+          hit = c;
+        }
+      }
+    }
+    if (!hit) return false;
+    this.startTitleBoom(hit, clientX, clientY);
+    return true;
+  }
+
+  /** Запускает пасхалку: первый крокодил взрывается сразу, остальные по цепочке. */
+  startTitleBoom(croc, clientX, clientY) {
+    const rest = this.crocs
+      .filter((c) => c !== croc && c.root && c.root.visible)
+      .sort((a, b) => Math.hypot(a.x - croc.x, a.z - croc.z) - Math.hypot(b.x - croc.x, b.z - croc.z));
+    this.titleBoom = {
+      active: true,
+      t: 0,
+      nextAt: 0.13,
+      queue: rest,
+      shake: 1,
+      endAt: 0,
+      x: clientX,
+      y: clientY,
+    };
+    this.sound.unlock();
+    this.explodeTitleCroc(croc, true);
+    this.pulseTitleBoomFx(clientX, clientY);
+  }
+
+  /** Один взрыв крокодила: огонь, дым, кусочки, искры, ударные волны, звук и «БУМ!». */
+  explodeTitleCroc(croc, first = false) {
+    if (!croc || !croc.root || croc.root.visible === false) return;
+    const pos = this._titleBoomVec || (this._titleBoomVec = new THREE.Vector3());
+    croc.getCoreWorld(pos);
+    const sc = Math.max(0.6, croc.worldScale || 0.6);
+    pos.y = Math.max(0.5, pos.y + 0.15);
+    croc.root.visible = false;
+    const fx = this.fx;
+    if (!fx) return;
+    fx.burst([0xfff3b0, 0xffd166, 0xff9f1c, 0xff6a2b, 0xff4d2e], pos, {
+      count: 28, speed: 12, speedMin: 3, up: 5.4, upVar: 3.4, size: [0.06 * sc, 0.22 * sc],
+      life: [0.4, 0.85], gravity: 3.5, drag: 1.5, bounce: false, spread: 0.5,
+    });
+    fx.burst([0x3a3230, 0x4a423f, 0x2a2422, 0x5c5049], pos, {
+      count: 14, speed: 5, speedMin: 1.2, up: 3.2, upVar: 2.0, size: [0.2 * sc, 0.44 * sc],
+      life: [0.8, 1.45], gravity: -1.6, drag: 1.3, bounce: false, spread: 0.6,
+    });
+    fx.burst([0x537d3a, 0x3f622c, 0x7a9e4f, 0x2f4a24, 0xfff3d6], pos, {
+      count: 18, speed: 13, speedMin: 3.5, up: 6.4, upVar: 3.4, size: [0.055 * sc, 0.15 * sc],
+      life: [0.7, 1.3], gravity: 14, drag: 0.25, bounce: true, spread: 0.35,
+    });
+    fx.burst([0xffffff, 0xffe066, 0xffb347], pos, {
+      count: 12, speed: 16, speedMin: 6, up: 6, upVar: 3, size: [0.028, 0.06],
+      life: [0.3, 0.6], gravity: 5, drag: 0.7, bounce: false, spread: 0.3,
+    });
+    fx.ring(pos, 0xffe066, 4.6 * sc, 0.3);
+    fx.ring(pos, 0xff9f1c, 7.2 * sc, 0.45);
+    fx.ring(pos, 0xffffff, 9.5 * sc, 0.6);
+    if (this.sound && this.sound.synthExplosion) this.sound.synthExplosion({ vol: first ? 1 : 0.72 });
+    if (first) fx.popup(pos, TEXTS.title.boom || 'БУМ!', 'crit');
+  }
+
+  /** Вспышка, огненный шар и дым поверх всего меню в точке взрыва. */
+  pulseTitleBoomFx(clientX, clientY) {
+    const el = this.dom && this.dom.titleBoom;
+    if (!el) return;
+    el.style.setProperty('--bx', `${clientX}px`);
+    el.style.setProperty('--by', `${clientY}px`);
+    el.classList.remove('is-on');
+    // Принудительный рефлоу перезапускает CSS-анимацию для следующего взрыва цепочки
+    void el.offsetWidth;
+    el.classList.add('is-on');
+    if (this._titleBoomTimer) clearTimeout(this._titleBoomTimer);
+    this._titleBoomTimer = setTimeout(() => {
+      el.classList.remove('is-on');
+      this._titleBoomTimer = null;
+    }, 1950);
+  }
+
+  /** Возвращает крокодилов на место, когда дым рассеялся: пасхалку можно повторить. */
+  restoreTitleCrocs() {
+    if (this.mode !== 'title') return;
+    if (this.fx) this.fx.reset();
+    this.populateShift(1, true);
+    this.hideLabels();
+    const far = { x: 0, z: 90 };
+    for (const c of this.crocs) c.update(0.016, { playerPos: far, playerActive: false });
+    this.titleBoom = null;
   }
 
   // ============================================================

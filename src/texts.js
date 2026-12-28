@@ -145,6 +145,7 @@ const RU = {
   title: {
     handle: '@krokopata_live',
     live: 'LIVE',
+    boom: 'БУМ!',
     leadHtml: 'Лопата vs крокодилы. <strong>Хайпую, пока не сожрут.</strong>',
     start: 'В ЭФИР ▶',
     startKey: 'Enter',

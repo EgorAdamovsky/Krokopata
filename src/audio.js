@@ -478,6 +478,21 @@ export class AudioManager {
     this._toneSweep(ctx, out, { from: 1320, to: 640, dur: 0.18, vol: vol * 0.16, type: 'triangle', delay: 0.01 });
   }
 
+  /**
+   * Взрыв из меню: низкий раскатистый бум, плотный грохот и хвост-рокот.
+   * Синтезируется на лету, чтобы пасхалка звучала сразу по клику.
+   */
+  synthExplosion(opts = {}) {
+    const s = this._synthStart(opts);
+    if (!s) return;
+    const { ctx, out, vol } = s;
+    this._toneSweep(ctx, out, { from: 130, to: 26, dur: 0.7, vol: vol * 0.85, delay: 0 });
+    this._toneSweep(ctx, out, { from: 62, to: 20, dur: 0.95, vol: vol * 0.6, delay: 0.03 });
+    this._noiseBurst(ctx, out, { dur: 0.55, freq: 1900, sweepTo: 120, q: 0.6, vol: vol * 0.72, attack: 0.004, curve: 1.4 });
+    this._noiseBurst(ctx, out, { dur: 0.12, freq: 4400, sweepTo: 600, q: 0.8, vol: vol * 0.5, attack: 0.002, curve: 2 });
+    this._noiseBurst(ctx, out, { dur: 0.95, freq: 240, sweepTo: 60, q: 0.7, type: 'lowpass', vol: vol * 0.34, attack: 0.05, delay: 0.08, curve: 0.8 });
+  }
+
   /** Короткий шумовой всплеск с фильтром: основа шагов, песка и скрежета. */
   _noiseBurst(ctx, out, opts = {}) {
     const { dur = 0.1, freq = 900, q = 0.8, type = 'bandpass', vol = 0.3, sweepTo = 0, attack = 0.008, delay = 0, curve = 1 } = opts;

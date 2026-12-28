@@ -24,6 +24,7 @@ export default {
   },
   title: {
     live: 'LIVE',
+    boom: 'БАБАХ!',
     leadHtml: 'Лапата супраць кракадзілаў. <strong>Хайпую, пакуль не зжэруць.</strong>',
     start: 'У ЭФІР ▶',
     startKey: 'Enter',

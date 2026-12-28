@@ -24,6 +24,7 @@ export default {
   },
   title: {
     live: 'LIVE',
+    boom: 'BOOM!',
     leadHtml: 'Shovel vs crocodiles. <strong>Farming hype before I get eaten.</strong>',
     start: 'GO LIVE ▶',
     startKey: 'Enter',
