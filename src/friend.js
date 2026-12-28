@@ -20,7 +20,7 @@ const FRONT_LEAD = 0.3;
 // На вступительном перелазе герой лезет через пролёт левее центрального столба,
 // а оператор бежит следом за ним и забирается в вольер тем же пролётом (см. beginClimb в game.js).
 const FRIEND_BOUND = ARENA.playerBound + 0.5;
-const FRIEND_FOV = 56;
+const FRIEND_FOV = 52;
 // Гибель героя в записи: друг пятится, ругается по чату, бежит к забору, а если
 // за ним погнался крокодил, оборачивается и получает укус. Телефон падает на песок.
 export const DEATH = {
@@ -1425,8 +1425,16 @@ export function createFriend(scene) {
         oopsRoll;
       this.camRoll += (wantRoll - this.camRoll) * (1 - Math.exp(-stepDt * 6));
       camera.rotateZ(this.camRoll);
-      // Зум: покой и селфи шире, на крокодиле и броске камера подъезжает ближе
-      const wantFov = mix(FRIEND_FOV + selfie * 10 + fear * 6, 43, ak * 0.85) + oopsFov;
+      // Зум: покой и селфи шире, на крокодиле и броске камера подъезжает ближе.
+      // В режиме яиц оператор ждёт у сумки и подзумивает по мере приближения героя:
+      // издалека широкий кадр, у сумки - крупный план яйца на штыке
+      let wantFov = mix(FRIEND_FOV + selfie * 10 + fear * 6, 39, ak);
+      if (bagK > 0.001) {
+        const bagDist = Math.hypot(p.x - this.x, p.z - this.z);
+        const eggFov = clamp(24 + bagDist * 1.6, 30, 52);
+        wantFov = mix(wantFov, eggFov, bagK);
+      }
+      wantFov += oopsFov;
       if (Math.abs(camera.fov - wantFov) > 0.02) {
         camera.fov += (wantFov - camera.fov) * (1 - Math.exp(-stepDt * 7));
         camera.updateProjectionMatrix();
