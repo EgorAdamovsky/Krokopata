@@ -55,6 +55,8 @@ const STAMP_EMOJI = {
 };
 
 const CONFETTI_COLORS = ['#ffe600', '#00f2ea', '#ff4d6d', '#50fa7b', '#ffffff', '#ff9f1c'];
+// События, на которых в монтаж влетает фото-карточка с кадром этого момента
+const PHOTO_KINDS = new Set(['crit', 'ko', 'win', 'selfie', 'egg']);
 
 /** Малый детерминированный генератор: монтаж должен выглядеть одинаково при повторном просмотре кадров. */
 function seeded(seed) {
@@ -196,6 +198,14 @@ export class ClipRecorder {
     // Буферы для RGB-расслоения и глитч-полос: создаются при первом использовании
     this._tmpA = null;
     this._tmpB = null;
+    this._tmpS = null;
+    // Зерно плёнки и сканлайны: тайл создаётся один раз
+    this._grainTile = null;
+    this._grainPat = null;
+    // Моментальные фото-карточки и вспышка на селфи-кадре
+    this._photoReq = null;
+    this._photos = [];
+    this._selfieFlash = 0;
   }
 
   /**
@@ -212,6 +222,11 @@ export class ClipRecorder {
     this._hitColor = this._pulseColor;
     this._hitKind = kind || '';
     this._hitSeq += 1;
+    // Селфи-кадр: короткая вспышка и фото-карточка, как будто оператор щёлкнул затвором
+    if (kind === 'selfie') this._selfieFlash = 1;
+    if (PHOTO_KINDS.has(kind)) {
+      this._photoReq = { kind, color: STAMP_COLORS[kind] || this._hitColor, seq: this._hitSeq };
+    }
     this._onEdit(kind || '', amount, this._hitColor);
   }
 
@@ -678,15 +693,20 @@ export class ClipRecorder {
     const entryK = line && line.t < 0.34 ? Math.exp(-line.t * 8.5) : 0;
     this._pulse = Math.max(0, (this._pulse || 0) * Math.exp(-usedDt * 6.2));
     const pulse = this._pulse || 0;
+    this._selfieFlash = Math.max(0, (this._selfieFlash || 0) - usedDt * 3.8);
+    const selfieFlash = this._selfieFlash || 0;
     const hitAge = this._hitT;
     const hitAmt = this._hitAmt;
     // Сильный удар: короткий глитч с RGB-расслоением и полосами плюс один инвертированный кадр
     const strongHit = hitAmt >= 0.7 && hitAge < 0.18;
     const glitchK = strongHit ? clamp(1 - hitAge / 0.18, 0, 1) : 0;
+    // Средний удар: слабый RGB-сдвиг без полос, чтобы монтаж не был плоским
+    const softHit = hitAmt >= 0.34 && hitAmt < 0.7 && hitAge < 0.09;
+    const softK = softHit ? clamp(1 - hitAge / 0.09, 0, 1) : 0;
     const invertK = hitAmt >= 0.85 && hitAge < 0.06 ? 1 : 0;
     // Лёгкое дыхание кадра (медленный наезд), плюс резкие зумы на событиях, как в коротких видео
     const breath = 0.5 + 0.5 * Math.sin(this._fxT * 1.9);
-    const zoom = 1.012 + 0.012 * breath + 0.055 * entryK + 0.075 * pulse + 0.035 * glitchK;
+    const zoom = 1.012 + 0.012 * breath + 0.055 * entryK + 0.075 * pulse + 0.035 * glitchK + 0.065 * selfieFlash;
     const shakeAmp = 0.006 * entryK + 0.02 * pulse + 0.014 * glitchK;
     const shx = Math.sin(this._fxT * 73) * shakeAmp * w + Math.sin(this._fxT * 0.6) * 0.005 * w;
     const shy = Math.cos(this._fxT * 61) * shakeAmp * h + Math.cos(this._fxT * 0.5) * 0.004 * h;
@@ -710,8 +730,15 @@ export class ClipRecorder {
       return;
     }
 
+    // Фото-карточка: снимок делаем с чистого кадра, до глитчей и надписей
+    if (this._photoReq) {
+      this._makePhotoCard(this._photoReq);
+      this._photoReq = null;
+    }
+
     // Глитч на сильном ударе: цветные каналы разъезжаются в стороны, часть полос кадра сдвинута
     if (strongHit) this._drawGlitch(ctx, gl, 0, sy, rw, rh, w, h, glitchK);
+    else if (softHit) this._drawSoftGlitch(ctx, gl, 0, sy, rw, rh, w, h, softK);
     // Инвертированный кадр удара: один короткий кадр «негатив», как в эдитах
     if (invertK) {
       ctx.save();
@@ -754,6 +781,15 @@ export class ClipRecorder {
       ctx.restore();
     }
 
+    // Вспышка затвора на селфи-кадре: короткая белая засветка, как от настоящей вспышки
+    if (selfieFlash > 0.02) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(0.62, selfieFlash * selfieFlash * 0.62);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
+
     // Виньетка: на импульсе и ударе края кадра темнеют, взгляд держится в центре
     const vig = clamp(pulse * 0.55 + glitchK * 0.5 + 0.12, 0, 1);
     if (vig > 0.03) {
@@ -766,11 +802,15 @@ export class ClipRecorder {
       ctx.restore();
     }
 
-    // Конфетти на победе, стикеры, верхняя мемная подпись, эмодзи-акценты и полоска прогресса
+    // Плёночное зерно и сканлайны поверх картинки: кадр выглядит как живая съёмка с камеры
+    this._drawGrain(ctx, w, h);
+
+    // Конфетти на победе, стикеры, верхняя мемная подпись, эмодзи-акценты, фото-карточки и полоска прогресса
     this._drawConfetti(ctx, w, h, usedDt);
     this._drawStamps(ctx, w, h, usedDt);
     this._drawMeme(ctx, w, h, usedDt);
     this._drawEmojiBursts(ctx, w, h, usedDt);
+    this._drawPhotoCards(ctx, w, h, usedDt);
     this._drawProgress(ctx, w, h);
 
     // Затемнение в конце записи при гибели героя
@@ -790,6 +830,195 @@ export class ClipRecorder {
     } else if (cost < 5) {
       this.capInterval = Math.max(CAPTURE_STEP, interval * 0.94);
     }
+  }
+
+  /** Снимок чистого кадра для фото-карточки: маленький канвас, как моментальный снимок. */
+  _makePhotoCard(req) {
+    if (typeof document === 'undefined') return;
+    const w = this.w;
+    const h = this.h;
+    const cw = Math.max(48, Math.round(w * 0.36));
+    const ch = Math.round(cw * 1.24);
+    let img = null;
+    try {
+      const c = document.createElement('canvas');
+      c.width = cw;
+      c.height = ch;
+      const cx = c.getContext('2d');
+      if (!cx) return;
+      // Берём центральную часть кадра: там герой и главное действие
+      const srcH = Math.min(h, (w * ch) / cw);
+      const srcW = Math.min(w, (srcH * cw) / ch);
+      const sx0 = (w - srcW) / 2;
+      const sy0 = clamp(h * 0.46 - srcH / 2, 0, Math.max(0, h - srcH));
+      cx.drawImage(this.canvas, sx0, sy0, srcW, srcH, 0, 0, cw, ch);
+      img = c;
+    } catch {
+      return; // без снимка карточка не нужна
+    }
+    const seq = req.seq || 0;
+    const side = seq % 2 ? 1 : -1;
+    const jitter = ((seq * 37) % 13) / 13 - 0.5;
+    const kind = req.kind || '';
+    const card = {
+      img,
+      t: 0,
+      dur: kind === 'win' || kind === 'selfie' ? 1.45 : 1.15,
+      side,
+      x: 0.5 + side * (0.225 + Math.abs(jitter) * 0.02),
+      y: 0.565 + jitter * 0.03,
+      rot: side * (0.085 + Math.abs(jitter) * 0.07),
+      color: req.color || STAMP_COLORS[kind] || '#ffe600',
+      kind,
+    };
+    this._photos = this._photos || [];
+    while (this._photos.length >= 2) this._photos.shift();
+    this._photos.push(card);
+  }
+
+  /** Фото-карточки на важных событиях: влетают с края кадра, покачиваются и улетают. */
+  _drawPhotoCards(ctx, w, h, dt) {
+    const list = this._photos;
+    if (!list || !list.length) return;
+    const k = w / 540;
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const c = list[i];
+      c.t += dt;
+      if (c.t >= c.dur) {
+        list.splice(i, 1);
+        continue;
+      }
+      const t = c.t;
+      const left = c.dur - t;
+      const inK = clamp(t / 0.22, 0, 1);
+      const outK = clamp(left / 0.24, 0, 1);
+      const alpha = clamp(t / 0.07, 0, 1) * outK;
+      if (alpha <= 0.01) continue;
+      const img = c.img;
+      if (!img) continue;
+      const border = Math.max(5, Math.round(img.width * 0.075));
+      const fw = img.width + border * 2;
+      const fh = img.height + border * 3.8;
+      const enter = 1 - easeOutBack(inK);
+      const cx = c.x * w + c.side * enter * w * 0.42;
+      const cy = c.y * h - enter * h * 0.05 + (1 - outK) * h * 0.05;
+      const rot = c.rot + c.side * enter * 0.35 + Math.sin(t * 5 + i) * 0.012 * inK;
+      const sc = (0.55 + 0.45 * easeOutBack(inK)) * (0.92 + 0.08 * outK) * (c.kind === 'selfie' ? 1.04 : 1);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(cx, cy);
+      ctx.rotate(rot);
+      ctx.scale(sc, sc);
+      // Мягкая тень под карточкой
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+      ctx.fillRect(-fw / 2 + 4 * k, -fh / 2 + 6 * k, fw, fh);
+      // Белая рамка моментального снимка
+      ctx.fillStyle = '#fbf8f1';
+      ctx.fillRect(-fw / 2, -fh / 2, fw, fh);
+      // Цветная полоска в цвет события внизу рамки
+      ctx.fillStyle = c.color;
+      const stripY = fh / 2 - border * 1.05;
+      ctx.fillRect(-fw / 2 + border * 0.4, stripY, fw - border * 0.8, Math.max(2, border * 0.45));
+      try {
+        ctx.drawImage(img, -img.width / 2, -fh / 2 + border, img.width, img.height);
+      } catch {
+        /* снимок не нарисовался, рамка всё равно остаётся */
+      }
+      // Тонкая рамка вокруг самого снимка
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.16)';
+      ctx.lineWidth = Math.max(1, 1.2 * k);
+      ctx.strokeRect(-img.width / 2, -fh / 2 + border, img.width, img.height);
+      ctx.restore();
+    }
+  }
+
+  /** Плёночное зерно и едва заметные сканлайны: картинка выглядит как живая съёмка с камеры. */
+  _drawGrain(ctx, w, h) {
+    if (typeof document === 'undefined') return;
+    try {
+      if (!this._grainTile) {
+        const size = 128;
+        const c = document.createElement('canvas');
+        c.width = size;
+        c.height = size;
+        const g = c.getContext('2d');
+        if (!g || typeof g.createImageData !== 'function') return;
+        const im = g.createImageData(size, size);
+        const rnd = seeded(9001);
+        for (let i = 0; i < im.data.length; i += 4) {
+          const v = rnd() < 0.5 ? 0 : 255;
+          im.data[i] = v;
+          im.data[i + 1] = v;
+          im.data[i + 2] = v;
+          im.data[i + 3] = Math.floor(rnd() * 46);
+        }
+        g.putImageData(im, 0, 0);
+        this._grainTile = c;
+        this._grainPat = typeof ctx.createPattern === 'function' ? ctx.createPattern(c, 'repeat') : null;
+      }
+      if (this._grainPat) {
+        // Тайл зерна каждый кадр сдвигается, поэтому плёнка «шевелится»
+        const ox = Math.floor((this._frame * 37) % 128);
+        const oy = Math.floor((this._frame * 53) % 128);
+        ctx.save();
+        ctx.globalAlpha = 0.5;
+        ctx.translate(-ox, -oy);
+        ctx.fillStyle = this._grainPat;
+        ctx.fillRect(ox, oy, w, h);
+        ctx.restore();
+      }
+    } catch {
+      /* зерно не критично для ролика */
+    }
+    // Сканлайны: тонкие тёмные строки через каждые несколько пикселей
+    try {
+      const step = Math.max(3, Math.round(h / 240));
+      ctx.save();
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.055)';
+      for (let y = this._frame % step; y < h; y += step) ctx.fillRect(0, y, w, 1);
+      ctx.restore();
+    } catch {
+      /* сканлайны не критичны */
+    }
+  }
+
+  /** Слабый RGB-сдвиг на средних ударах: цветные кромки без полос и инверсии. */
+  _drawSoftGlitch(ctx, gl, sx, sy, sw, sh, w, h, k) {
+    if (typeof document === 'undefined') return;
+    if (!this._tmpS || this._tmpS.width !== w || this._tmpS.height !== h) {
+      this._tmpS = document.createElement('canvas');
+      this._tmpS.width = w;
+      this._tmpS.height = h;
+    }
+    if (!this._tmpB || this._tmpB.width !== w || this._tmpB.height !== h) {
+      this._tmpB = document.createElement('canvas');
+      this._tmpB.width = w;
+      this._tmpB.height = h;
+    }
+    const a = this._tmpS.getContext('2d');
+    const b = this._tmpB.getContext('2d');
+    if (!a || !b) return;
+    a.globalCompositeOperation = 'copy';
+    try {
+      a.drawImage(gl, sx, sy, sw, sh, 0, 0, w, h);
+    } catch {
+      return;
+    }
+    const shift = Math.round(w * (0.004 + 0.006 * k) * (Math.sin(this._fxT * 67) >= 0 ? 1 : -1));
+    const ghost = (tint, dx) => {
+      b.globalCompositeOperation = 'copy';
+      b.drawImage(this._tmpS, 0, 0);
+      b.globalCompositeOperation = 'multiply';
+      b.fillStyle = tint;
+      b.fillRect(0, 0, w, h);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.12 + 0.06 * k;
+      ctx.drawImage(this._tmpB, dx, 0);
+      ctx.restore();
+    };
+    ghost('#ff3a3a', shift);
+    ghost('#33e0ff', -shift);
   }
 
   /** RGB-расслоение и сдвинутые глитч-полосы кадра на сильном ударе. */
