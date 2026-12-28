@@ -47,6 +47,8 @@ const POOL = ARENA.pool;
 const CROC_GRACE = 4.0;
 const BEST_KEY = 'krokopata.best.v1';
 const MODE_KEY = 'krokopata.mode.v1';
+// Выбор камеры ролика: оператор со стороны или камера на лбу героя
+const CLIP_CAM_KEY = 'krokopata.clipcam.v1';
 const GAME_MODES = ['normal', 'eggs', 'selfie', 'sand', 'poop', 'boss'];
 // Дистанция, с которой можно начать селфи-съёмку у спящего крокодила
 const SELFIE_RANGE = 3.7;
@@ -77,6 +79,7 @@ const TT_VIEWERS = TEXTS.viewerNames;
 const TT_USER_COLORS = TEXTS.viewerColors;
 const TT_AUTO_CHAT = TEXTS.autoChat;
 const OPERATOR = TEXTS.operator;
+const HERO = TEXTS.hero;
 const icoText = (s) => String(s ?? '').replace(/⛏️?/g, SHOVEL_ICO);
 const escapeHtml = (s) =>
   String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -171,6 +174,12 @@ export class Game {
         ...this.crocs.map((c) => c.alertRing),
         ...this.eggs.map((e) => e.ring),
       ];
+    }
+    // Камера ролика: 'operator' - оператор снимает со стороны, 'head' - камера на лбу героя
+    this.clipCam = this.loadClipCam();
+    if (this.recorder) {
+      this.recorder.isNight = () => !!this.night;
+      if (typeof this.recorder.setClipCam === 'function') this.recorder.setClipCam(this.clipCam);
     }
     // Чат для оверлея ролика и готовый клип текущего дубля
     this.chatLines = [];
@@ -303,6 +312,7 @@ export class Game {
       btnResume: document.getElementById('btnResume'),
       btnPauseRestart: document.getElementById('btnPauseRestart'),
       btnPauseMenu: document.getElementById('btnPauseMenu'),
+      btnClipCam: document.getElementById('btnClipCam'),
       btnNext: document.getElementById('btnNext'),
       btnRetry: document.getElementById('btnRetry'),
       btnMenu: document.getElementById('btnMenu'),
@@ -448,6 +458,10 @@ export class Game {
     this._opKindAt = {};
     this._opPick = {};
     this._opVoice = null;
+    // Герой от первого лица: свои паузы и память последних фраз по типу события
+    this._heroLast = -1e9;
+    this._heroKindAt = {};
+    this._heroPick = {};
     this.tt = {
       likes: 0,
       comments: 0,
@@ -2063,6 +2077,8 @@ export class Game {
       this.startNewGame({ intro: true });
     });
     d.btnPauseMenu.addEventListener('click', () => this.toMenu());
+    d.btnClipCam?.addEventListener('click', () => this.toggleClipCam());
+    this.updateClipCamBtn();
     d.btnNext.addEventListener('click', () => this.nextShift());
     d.btnRetry.addEventListener('click', () => {
       this.sound.unlock();
@@ -3228,8 +3244,12 @@ export class Game {
         });
       }
     }
-    this.pushChat(TEXTS.tiktok.climbLines[0], false, TEXTS.tiktok.operatorName);
-    this._operatorSpeak(TEXTS.tiktok.climbLines[0], 'climbLine', 0);
+    // Камера на лбу героя: первая реплика от лица героя, а не оператора
+    const headCam = this.clipCam === 'head';
+    const openLine = (headCam ? HERO.climbLines : TEXTS.tiktok.climbLines)[0];
+    this.pushChat(openLine, false, headCam ? HERO.name : TEXTS.tiktok.operatorName);
+    if (headCam) this._heroSpeak(openLine, 'climbLine');
+    else this._operatorSpeak(openLine, 'climbLine', 0);
   }
 
   /** Остановить запись и показать кнопку видео, когда ролик будет готов. */
@@ -6327,8 +6347,85 @@ export class Game {
     }
   }
 
+  /** Выбор камеры ролика из localStorage: 'operator' или 'head'. */
+  loadClipCam() {
+    try {
+      return localStorage.getItem(CLIP_CAM_KEY) === 'head' ? 'head' : 'operator';
+    } catch {
+      return 'operator';
+    }
+  }
+
+  saveClipCam() {
+    try {
+      localStorage.setItem(CLIP_CAM_KEY, this.clipCam);
+    } catch {
+      /* приватный режим, переживём */
+    }
+  }
+
+  /** Переключить камеру ролика: 'operator' (со стороны) или 'head' (на лбу героя). */
+  setClipCam(mode) {
+    this.clipCam = mode === 'head' ? 'head' : 'operator';
+    this.saveClipCam();
+    if (this.recorder && typeof this.recorder.setClipCam === 'function') this.recorder.setClipCam(this.clipCam);
+    this.updateClipCamBtn();
+  }
+
+  toggleClipCam() {
+    this.setClipCam(this.clipCam === 'head' ? 'operator' : 'head');
+    return this.clipCam;
+  }
+
+  updateClipCamBtn() {
+    const btn = this.dom && this.dom.btnClipCam;
+    if (!btn) return;
+    const head = this.clipCam === 'head';
+    btn.textContent = head ? TEXTS.pause.clipCamHead : TEXTS.pause.clipCamOperator;
+    btn.title = TEXTS.pause.clipCamHint;
+    btn.setAttribute('aria-pressed', head ? 'true' : 'false');
+  }
+
+  /** Личный комментарий героя (камера ролика на лбу): чат, субтитр ролика и озвучка браузером. */
+  heroSay(kind, opts = {}) {
+    const lines = HERO.lines[kind];
+    if (!lines || !lines.length) return false;
+    if (this.mode === 'title' || this.mode === 'trailer' || this.mode === 'paused' || this.mode === 'cutscene') return false;
+    const now = performance.now();
+    const base = (HERO.cooldown || 3) * 1000;
+    const combat = kind === 'crit' || kind === 'counter' || kind === 'hurt' || kind === 'combo' || kind === 'win';
+    const cd = base * (combat ? 0.5 : 0.62);
+    if (!opts.force) {
+      const since = now - this._heroLast;
+      const sinceKind = now - (this._heroKindAt[kind] ?? -1e9);
+      if (combat) {
+        if (since < cd * 0.45 || sinceKind < cd * 1.2) return false;
+      } else if (since < cd || sinceKind < cd * 1.4) {
+        return false;
+      }
+    }
+    let idx = Math.floor(Math.random() * lines.length);
+    if (lines.length > 1 && this._heroPick[kind] === idx) idx = (idx + 1) % lines.length;
+    this._heroPick[kind] = idx;
+    const line = lines[idx];
+    this._heroLast = now;
+    this._heroKindAt[kind] = now;
+    this.pushChat(line, false, HERO.name);
+    this._heroSpeak(line, kind);
+    return true;
+  }
+
+  /** Озвучка героя: только синтезатор (записанных реплик героя нет), тон ниже и спокойнее, чем у оператора. */
+  _heroSpeak(text, kind = '') {
+    if (!text || this.sound.muted) return;
+    this.operatorShutUp();
+    this._operatorSpeakSynth(text, kind, HERO);
+  }
+
   /** Реплика друга-оператора: строка в чат (и в оверлей ролика) плюс озвучка браузером. */
   operatorSay(kind, opts = {}) {
+    // Камера ролика на лбу героя: вместо реплик оператора звучат личные комментарии героя
+    if (this.clipCam === 'head') return this.heroSay(kind, opts);
     const lines = OPERATOR.lines[kind];
     if (!lines || !lines.length) return false;
     if (this.mode === 'title' || this.mode === 'trailer' || this.mode === 'paused' || this.mode === 'cutscene') return false;
@@ -6395,8 +6492,8 @@ export class Game {
     synth();
   }
 
-  /** Запасной браузерный синтезатор для реплик оператора, которых нет в записанных файлах. */
-  _operatorSpeakSynth(text, kind = '') {
+  /** Запасной браузерный синтезатор для реплик оператора (и героя), которых нет в записанных файлах. */
+  _operatorSpeakSynth(text, kind = '', cfg = OPERATOR) {
     try {
       const synth = window.speechSynthesis;
       const Utter = window.SpeechSynthesisUtterance;
@@ -6412,11 +6509,11 @@ export class Game {
         kind === 'combo' || kind === 'win' || kind === 'start' || kind === 'climb';
       const ex = (text.match(/!/g) || []).length;
       u.rate = clamp(
-        (OPERATOR.rate || 1.15) * (hot ? 1.09 : 1) + rand(-0.05, 0.07) + Math.min(ex, 3) * 0.02,
+        (cfg.rate || 1.15) * (hot ? 1.09 : 1) + rand(-0.05, 0.07) + Math.min(ex, 3) * 0.02,
         0.85,
         1.5,
       );
-      u.pitch = clamp((OPERATOR.pitch || 1.05) + (hot ? 0.1 : 0.02) + rand(-0.05, 0.08), 0.6, 1.6);
+      u.pitch = clamp((cfg.pitch || 1.05) + (hot ? 0.1 : 0.02) + rand(-0.05, 0.08), 0.6, 1.6);
       u.volume = 1;
       const voices = synth.getVoices ? synth.getVoices() : [];
       const pre = speech.slice(0, 2);
@@ -6941,10 +7038,14 @@ export class Game {
           this.sound.play('gameover', { vol: 0.85, minGap: 0 });
         }
       }
-      // Друг ругается в чат по ходу гибели
-      while (this._deathChat < DEATH_LINES.length && this.deathT >= DEATH_LINES[this._deathChat][0]) {
-        this.pushChat(DEATH_LINES[this._deathChat][1], false, TEXTS.death.operatorName);
-        this._operatorSpeak(DEATH_LINES[this._deathChat][1], 'deathLine', this._deathChat);
+      // Друг ругается в чат по ходу гибели; с камерой на лбу герой говорит сам
+      const dieHead = this.clipCam === 'head';
+      const dieLines = dieHead ? HERO.deathLines : DEATH_LINES;
+      while (this._deathChat < dieLines.length && this.deathT >= dieLines[this._deathChat][0]) {
+        const dieText = dieLines[this._deathChat][1];
+        this.pushChat(dieText, false, dieHead ? HERO.name : TEXTS.death.operatorName);
+        if (dieHead) this._heroSpeak(dieText, 'deathLine');
+        else this._operatorSpeak(dieText, 'deathLine', this._deathChat);
         this._deathChat += 1;
       }
       this.updateDeathFlight(realDt);
@@ -6959,8 +7060,14 @@ export class Game {
       if (fp !== this._prevFriendPhase) {
         if (fp === 'turn') {
           const ci = this.deathFriendEaten ? 1 : 0;
-          this.pushChat(TEXTS.tiktok.climbLines[ci], false, TEXTS.tiktok.operatorName);
-          this._operatorSpeak(TEXTS.tiktok.climbLines[ci], 'climbLine', ci);
+          if (dieHead) {
+            const hl = HERO.climbLines[ci] || HERO.climbLines[0];
+            this.pushChat(hl, false, HERO.name);
+            this._heroSpeak(hl, 'climbLine');
+          } else {
+            this.pushChat(TEXTS.tiktok.climbLines[ci], false, TEXTS.tiktok.operatorName);
+            this._operatorSpeak(TEXTS.tiktok.climbLines[ci], 'climbLine', ci);
+          }
         }
         this._prevFriendPhase = fp;
       }

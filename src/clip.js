@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { clamp } from './config.js';
 import { TEXTS } from './texts.js';
 
@@ -130,6 +131,12 @@ export class ClipRecorder {
     // Хук игры: возвращает служебные объекты, которых нет в реальности (круги атаки,
     // кольца гнезда и яиц, яйцо на риге перед камерой). На время кадра ролика они скрываются
     this.markersOf = null;
+    // Камера ролика: 'operator' - друг снимает героя со стороны, 'head' - камера на лбу героя (вид от первого лица)
+    this.clipCam = 'operator';
+    // Хук игры: идёт ли сейчас ночь (для налобного фонарика в режиме камеры на лбу)
+    this.isNight = null;
+    // Налобный фонарик: создаётся при первом ночном кадре в режиме 'head'
+    this._headLamp = null;
 
     this.supported =
       typeof MediaRecorder !== 'undefined' &&
@@ -610,6 +617,34 @@ export class ClipRecorder {
     this._line = null;
   }
 
+  /** Выбрать камеру ролика: 'operator' или 'head'. Действует сразу, в том числе во время записи. */
+  setClipCam(mode) {
+    this.clipCam = mode === 'head' ? 'head' : 'operator';
+    if (this._headLamp) this._headLamp.visible = false;
+  }
+
+  /** Налобный фонарик на камере героя: тёплый луч вперёд, без теней. */
+  _ensureHeadLamp() {
+    if (this._headLamp || typeof THREE === 'undefined' || !this.camera || typeof this.camera.add !== 'function') return this._headLamp;
+    try {
+      const lamp = new THREE.SpotLight(0xffe6b0, 48, 30, 0.5, 0.72, 1.6);
+      lamp.name = 'clipHeadLamp';
+      lamp.castShadow = false;
+      lamp.visible = false;
+      lamp.position.set(0.12, 0.14, 0.05);
+      const target = new THREE.Object3D();
+      target.position.set(0, -0.12, -6);
+      lamp.target = target;
+      // Фонарик висит на камере игрока: светит туда, куда смотрит герой
+      this.camera.add(lamp);
+      this.camera.add(target);
+      this._headLamp = lamp;
+    } catch {
+      this._headLamp = null;
+    }
+    return this._headLamp;
+  }
+
   /** Отрисовать кадр с камеры друга в канвас ролика. Вызывать до основного рендера. */
   capture(dt = CAPTURE_STEP) {
     if (!this.recording || this.paused) return;
@@ -630,14 +665,17 @@ export class ClipRecorder {
     const h = this.h;
     if (!sw || !sh) return;
 
-    // Кадр со стороны: прячем лопату от первого лица и самого оператора, показываем игрока.
-    // Видимость модели игрока возвращаем как была: в начале смены он виден и так.
+    // Камера оператора: прячем лопату от первого лица и самого оператора, показываем игрока.
+    // Камера на лбу героя: наоборот, вид от первого лица с лопатой, тело героя скрыто, друг виден.
+    // Видимость возвращаем как была: в начале смены герой виден и так.
+    const headMode = this.clipCam === 'head';
+    const nightNow = typeof this.isNight === 'function' ? !!this.isNight() : !!(this.meta && this.meta.night);
     const vmWas = viewmodel.root.visible;
     const friendWas = friend.group.visible;
     const avWas = avatar.group.visible;
-    viewmodel.root.visible = false;
-    friend.group.visible = false;
-    avatar.group.visible = true;
+    viewmodel.root.visible = headMode;
+    friend.group.visible = headMode;
+    avatar.group.visible = !headMode;
     const shadowAuto = renderer.shadowMap.autoUpdate;
     renderer.shadowMap.autoUpdate = false;
 
@@ -649,13 +687,25 @@ export class ClipRecorder {
     const scale = Math.min(1, sw / w, sh / h);
     const rw = Math.max(1, Math.floor(w * scale));
     const rh = Math.max(1, Math.floor(h * scale));
-    const cam = friend.camera;
+    const cam = headMode ? this.camera : friend.camera;
     const aspect = w / h;
+    // В режиме камеры на лбу у основной камеры на время кадра ролика вертикальный aspect:
+    // после рендера возвращаем экранный, чтобы основной вид не искажался
+    const mainAspectWas = headMode ? cam.aspect : 0;
     if (Math.abs(cam.aspect - aspect) > 0.0001) {
       cam.aspect = aspect;
       cam.updateProjectionMatrix();
     }
     cam.updateMatrixWorld(true);
+    // Ночью в режиме камеры на лбу включаем налобный фонарик только на время кадра ролика
+    let headLamp = null;
+    if (headMode && nightNow) {
+      headLamp = this._ensureHeadLamp();
+      if (headLamp) {
+        headLamp.visible = true;
+        if (headLamp.target) headLamp.target.updateMatrixWorld(true);
+      }
+    }
     const scissorWas = renderer.getScissorTest();
     renderer.setScissorTest(true);
     renderer.setViewport(0, 0, rw / pr, rh / pr);
@@ -678,6 +728,11 @@ export class ClipRecorder {
       }
     }
     renderer.render(scene, cam);
+    if (headLamp) headLamp.visible = false;
+    if (headMode) {
+      cam.aspect = mainAspectWas;
+      cam.updateProjectionMatrix();
+    }
     if (rings) for (let i = 0; i < rings.length; i += 1) rings[i].mesh.visible = ringWas[i];
     for (const [m, was] of markerWas) m.visible = was;
     renderer.setScissorTest(scissorWas);
@@ -793,6 +848,9 @@ export class ClipRecorder {
       ctx.restore();
     }
 
+    // Ночью в кадре с камеры на лбу: тёплый блик налобного фонарика поверх картинки
+    if (headMode && nightNow) this._drawHeadLamp(ctx, w, h);
+
     // Виньетка: на импульсе и ударе края кадра темнеют, взгляд держится в центре
     const vig = clamp(pulse * 0.55 + glitchK * 0.5 + 0.12, 0, 1);
     if (vig > 0.03) {
@@ -831,6 +889,51 @@ export class ClipRecorder {
       this.capInterval = Math.min(CAPTURE_SLOW_STEP, interval * 1.18);
     } else if (cost < 5) {
       this.capInterval = Math.max(CAPTURE_STEP, interval * 0.94);
+    }
+  }
+
+  /** Тёплый блик налобного фонарика в ночном кадре с камеры на лбу героя. */
+  _drawHeadLamp(ctx, w, h) {
+    try {
+      const ft = this._fxT || 0;
+      // Едва заметное мерцание, как у настоящего светодиода в темноте
+      const flick = 0.9 + 0.1 * Math.sin(ft * 21.7) * Math.sin(ft * 7.1 + 1.3);
+      const cx = w * 0.5;
+      const cy = h * 0.46;
+      const g = ctx.createRadialGradient(cx, cy, Math.min(w, h) * 0.02, cx, cy, Math.max(w, h) * 0.62);
+      g.addColorStop(0, `rgba(255, 232, 176, ${(0.28 * flick).toFixed(3)})`);
+      g.addColorStop(0.35, `rgba(255, 224, 160, ${(0.13 * flick).toFixed(3)})`);
+      g.addColorStop(0.7, 'rgba(255, 214, 140, 0.035)');
+      g.addColorStop(1, 'rgba(255, 210, 130, 0)');
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+      // Мягкий конус луча от верхнего края кадра к центру: два вложенных луча без резких границ
+      const cone = ctx.createLinearGradient(0, 0, 0, h * 0.86);
+      cone.addColorStop(0, `rgba(255, 236, 190, ${(0.16 * flick).toFixed(3)})`);
+      cone.addColorStop(0.55, `rgba(255, 236, 190, ${(0.05 * flick).toFixed(3)})`);
+      cone.addColorStop(1, 'rgba(255, 236, 190, 0)');
+      ctx.fillStyle = cone;
+      ctx.globalAlpha = 0.42;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.46, 0);
+      ctx.lineTo(w * 0.54, 0);
+      ctx.lineTo(w * 0.86, h * 0.86);
+      ctx.lineTo(w * 0.14, h * 0.86);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = 0.24;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.4, 0);
+      ctx.lineTo(w * 0.6, 0);
+      ctx.lineTo(w, h * 0.86);
+      ctx.lineTo(0, h * 0.86);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    } catch {
+      /* блик не повод ронять кадр */
     }
   }
 
