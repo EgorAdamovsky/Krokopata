@@ -21,6 +21,45 @@ const FRONT_LEAD = 0.3;
 // а оператор бежит следом за ним и забирается в вольер тем же пролётом (см. beginClimb в game.js).
 const FRIEND_BOUND = ARENA.playerBound + 0.5;
 const FRIEND_FOV = 52;
+// Дискретные ступени зума телефона оператора: ширина кадра (FOV) и подпись для индикатора в ролике.
+// 0.8x - широкий угол для селфи и испуга, 1x - основной кадр, 1.5x - крокодил рядом, 2x - крупный план яйца
+const FRIEND_ZOOM = [
+  { fov: 62.7, label: '0.8×' },
+  { fov: 52.0, label: '1×' },
+  { fov: 36.0, label: '1.5×' },
+  { fov: 27.4, label: '2×' },
+];
+const FRIEND_ZOOM_BASE = 1;
+const FRIEND_ZOOM_HYST = 1.0;
+// Ближайшая ступень зума с гистерезисом: на границе ступень не дребезжит туда-сюда
+function zoomStepFor(cur, fov) {
+  let i = cur;
+  while (i < FRIEND_ZOOM.length - 1) {
+    const mid = (FRIEND_ZOOM[i].fov + FRIEND_ZOOM[i + 1].fov) / 2;
+    if (fov < mid - FRIEND_ZOOM_HYST) i += 1;
+    else break;
+  }
+  while (i > 0) {
+    const mid = (FRIEND_ZOOM[i - 1].fov + FRIEND_ZOOM[i].fov) / 2;
+    if (fov > mid + FRIEND_ZOOM_HYST) i -= 1;
+    else break;
+  }
+  return i;
+}
+// Авто-баланс белого и авто-экспозиция телефона по погоде смены:
+// [тёплый сдвиг -1..+1 (камера греет холодную сцену), множитель яркости]
+const FRIEND_AWB_AE = {
+  sunset: [-0.35, 1.0],
+  dawn: [-0.3, 1.03],
+  day: [0.06, 0.97],
+  overcast: [0.22, 1.06],
+  night: [0.6, 1.22],
+  fogNight: [0.52, 1.2],
+  storm: [0.66, 1.24],
+};
+// Пружина зуму: телефон доводит ступень за ~0.2 с с лёгким перелётом
+const ZOOM_SPRING_K = 230;
+const ZOOM_SPRING_C = 21.5;
 // Гибель героя в записи: друг пятится, ругается по чату, бежит к забору, а если
 // за ним погнался крокодил, оборачивается и получает укус. Телефон падает на песок.
 export const DEATH = {
@@ -585,6 +624,24 @@ export function createFriend(scene) {
     selfieK: 0,
     aimK: 0,
     fearK: 0,
+    // Телефонный зум оператора: активная ступень, пружина довода и таймер индикатора в кадре
+    zoomIdx: FRIEND_ZOOM_BASE,
+    zoomFov: FRIEND_FOV,
+    zoomVel: 0,
+    zoomUiT: 0,
+    zoomChanged: 0,
+    // Расфокус при перефокусировке: 1 сразу после смены ступени или цели, гаснет за ~0.4 с
+    refocusK: 0,
+    _aimOn: false,
+    _aimX: 0,
+    _aimZ: 0,
+    _recWas: false,
+    // Авто-баланс белого (wb: минус - холоднее, плюс - теплее) и авто-экспозиция (ae: множитель яркости):
+    // текущее значение догоняет цель с задержкой, как у настоящей камеры телефона
+    wb: 0,
+    wbT: 0,
+    ae: 1,
+    aeT: 1,
     // Неидеальная съёмка: иногда оператор путается с фокусом, перепановывает или ловит дальнего крокодила
     oopsOn: false,
     oopsKind: 0,
@@ -651,6 +708,21 @@ export function createFriend(scene) {
       this.selfieK = 0;
       this.aimK = 0;
       this.fearK = 0;
+      // Зум и авто-настройки телефона возвращаем к исходным: к началу смены камера ещё настраивается
+      this.zoomIdx = FRIEND_ZOOM_BASE;
+      this.zoomFov = FRIEND_FOV;
+      this.zoomVel = 0;
+      this.zoomUiT = 0;
+      this.zoomChanged = 0;
+      this.refocusK = 0;
+      this._aimOn = false;
+      this._aimX = 0;
+      this._aimZ = 0;
+      this._recWas = false;
+      this.wb = 0;
+      this.wbT = 0;
+      this.ae = 1;
+      this.aeT = 1;
       // Сглаженная точка взгляда и крен камеры: без рывков на поворотах
       this.camX = null;
       this.camY = null;
@@ -916,6 +988,10 @@ export function createFriend(scene) {
           camera.fov = FRIEND_FOV;
           camera.updateProjectionMatrix();
         }
+        this.zoomIdx = FRIEND_ZOOM_BASE;
+        this.zoomFov = FRIEND_FOV;
+        this.zoomVel = 0;
+        this.refocusK = 0;
       }
       group.visible = info.mode !== 'cutscene';
       const p = info;
@@ -924,6 +1000,16 @@ export function createFriend(scene) {
 
       const stepDt = clamp(dt, 0, 0.1);
       const moveDt = info.frozen ? 0 : stepDt;
+      // Авто-баланс белого и авто-экспозиция: телефон подстраивается под погоду смены
+      // не мгновенно, а за полсекунды-секунду, как настоящая камера (в кадре ролика это видно)
+      const wKey = info.weather || (info.night ? 'night' : 'sunset');
+      const wbw = FRIEND_AWB_AE[wKey] || FRIEND_AWB_AE.sunset;
+      this.wbT = wbw[0];
+      this.aeT = wbw[1];
+      this.wb += (this.wbT - this.wb) * (1 - Math.exp(-stepDt * 1.9));
+      this.ae += (this.aeT - this.ae) * (1 - Math.exp(-stepDt * 2.6));
+      if (Math.abs(this.wb - this.wbT) < 0.002) this.wb = this.wbT;
+      if (Math.abs(this.ae - this.aeT) < 0.002) this.ae = this.aeT;
 
       // В покое выбегает снимать лицо, при движении и опасности уходит за спину.
       // На паузе и в отчёте остаётся там, где его застали.
@@ -1362,7 +1448,7 @@ export function createFriend(scene) {
       const orbit = clamp(this.orbitK, 0, 1);
       oopsX += Math.sin(time * 0.23) * 0.12 * orbit;
       oopsZ += (Math.sin(time * 0.31 + 0.8) * 0.08 - 0.06) * orbit;
-      oopsFov += Math.sin(time * 0.19) * 1.2 * orbit;
+      // Дыхание зумом убрано: ступени зума на телефоне стоят на месте, пока оператор сам не переключит
 
       // Когда герой лезет наверх, оператор чуть поднимает телефон, чтобы видеть его поверх жерди
       const bounce = Math.abs(Math.sin(this.phase)) * 0.03 * this.moveK;
@@ -1429,18 +1515,58 @@ export function createFriend(scene) {
         oopsRoll;
       this.camRoll += (wantRoll - this.camRoll) * (1 - Math.exp(-stepDt * 6));
       camera.rotateZ(this.camRoll);
-      // Зум: покой и селфи шире, на крокодиле и броске камера подъезжает ближе.
+      // Зум как на телефоне: оператор переключает дискретные ступени (0.8x / 1x / 1.5x / 2x).
+      // Целевой FOV считается по сцене: покой - 1x, селфи и испуг - шире, крокодил рядом - ближе.
       // В режиме яиц оператор ждёт у сумки и подзумивает по мере приближения героя:
-      // издалека широкий кадр, у сумки - крупный план яйца на штыке
-      let wantFov = mix(FRIEND_FOV + selfie * 10 + fear * 6, 39, ak);
+      // издалека 1x, ближе к сумке 1.5x, у сумки - 2x (крупный план яйца на штыке)
+      let wantFov = mix(FRIEND_FOV + selfie * 10 + fear * 7, 39, ak);
       if (bagK > 0.001) {
         const bagDist = Math.hypot(p.x - this.x, p.z - this.z);
         const eggFov = clamp(24 + bagDist * 1.6, 30, 52);
         wantFov = mix(wantFov, eggFov, bagK);
       }
-      wantFov += oopsFov;
-      if (Math.abs(camera.fov - wantFov) > 0.02) {
-        camera.fov += (wantFov - camera.fov) * (1 - Math.exp(-stepDt * 7));
+      // Перефокусировка: смена ступени зума или новой цели (крокодил / возврат к герою)
+      let refocusHit = false;
+      const aiming = !!aim && aimK > 0.15;
+      if (aiming) {
+        if (!this._aimOn || Math.hypot(aim.x - this._aimX, aim.z - this._aimZ) > 1.5) refocusHit = true;
+        this._aimX = aim.x;
+        this._aimZ = aim.z;
+        this._aimOn = true;
+      } else if (this._aimOn) {
+        this._aimOn = false;
+        refocusHit = true;
+      }
+      this.zoomUiT = Math.max(0, this.zoomUiT - stepDt);
+      const nextZoom = zoomStepFor(this.zoomIdx, wantFov);
+      if (nextZoom !== this.zoomIdx) {
+        this.zoomIdx = nextZoom;
+        // Индикатор зума в кадре ролика показывается после каждого переключения ступени
+        this.zoomUiT = 2.8;
+        this.zoomChanged += 1;
+        refocusHit = true;
+      }
+      // В начале записи индикатор зума тоже мелькает, как при запуске камеры телефона
+      if (info.recording && !this._recWas) this.zoomUiT = Math.max(this.zoomUiT, 2.4);
+      this._recWas = !!info.recording;
+      if (refocusHit) this.refocusK = 1;
+      else {
+        this.refocusK *= Math.exp(-stepDt * 7.2);
+        if (this.refocusK < 0.01) this.refocusK = 0;
+      }
+      // Пружина зуму: быстрый довод до ступени с лёгким перелётом, как у объектива телефона.
+      // Шаг интегрирования дробим, чтобы пружина не разошлась на редких кадрах
+      const stepFov = FRIEND_ZOOM[this.zoomIdx].fov;
+      const sub = Math.max(1, Math.ceil(stepDt / 0.02));
+      const subDt = stepDt / sub;
+      for (let i = 0; i < sub; i++) {
+        this.zoomVel += ((stepFov - this.zoomFov) * ZOOM_SPRING_K - this.zoomVel * ZOOM_SPRING_C) * subDt;
+        this.zoomFov += this.zoomVel * subDt;
+      }
+      // Ошибки оператора (охота фокуса, перелёт, наезд) накладываются поверх ступени
+      const finalFov = this.zoomFov + oopsFov;
+      if (Math.abs(camera.fov - finalFov) > 0.004) {
+        camera.fov = finalFov;
         camera.updateProjectionMatrix();
       }
     },

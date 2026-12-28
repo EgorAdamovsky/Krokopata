@@ -778,7 +778,22 @@ export class ClipRecorder {
     const tilt =
       (hitAmt >= 0.8 ? Math.sin(this._fxT * 47) * 0.035 * glitchK : 0) +
       (pulse > 0.2 ? Math.sin(this._fxT * 37) * 0.008 * pulse : 0);
+    // Телефон оператора: зум, расфокус при перефокусировке, авто-баланс белого и авто-экспозиция.
+    // В режиме камеры на лбу героя этих эффектов нет: там своя камера с налобным фонариком
+    const phone = !headMode && friend ? friend : null;
+    const zoomIdx = phone && typeof phone.zoomIdx === 'number' ? clamp(phone.zoomIdx, 0, 3) : 1;
+    const zoomUiT = phone && typeof phone.zoomUiT === 'number' ? phone.zoomUiT : 0;
+    const refocusK = phone && typeof phone.refocusK === 'number' ? clamp(phone.refocusK, 0, 1) : 0;
+    const wb = phone && typeof phone.wb === 'number' ? clamp(phone.wb, -1, 1) : 0;
+    const ae = phone && typeof phone.ae === 'number' ? clamp(phone.ae, 0.8, 1.4) : 1;
+    // Расфокус при перефокусировке (смена ступени зума или цели) и яркость авто-экспозиции
+    const blurPx = refocusK > 0.02 ? w * 0.011 * Math.pow(refocusK, 0.9) : 0;
+    let frameFilter = '';
+    if (blurPx > 0.05) frameFilter += `blur(${blurPx.toFixed(2)}px) `;
+    if (Math.abs(ae - 1) > 0.004) frameFilter += `brightness(${ae.toFixed(3)})`;
+    frameFilter = frameFilter.trim();
     try {
+      if (frameFilter) ctx.filter = frameFilter;
       if (zoom > 1.001 || Math.abs(tilt) > 0.0005) {
         const dw = w * zoom;
         const dh = h * zoom;
@@ -790,7 +805,9 @@ export class ClipRecorder {
       } else {
         ctx.drawImage(gl, 0, sy, rw, rh, 0, 0, w, h);
       }
+      if (frameFilter) ctx.filter = 'none';
     } catch {
+      if (frameFilter) ctx.filter = 'none';
       return;
     }
 
@@ -814,6 +831,17 @@ export class ClipRecorder {
       ctx.fillStyle = 'rgba(0, 0, 0, 0.92)';
       ctx.fillRect(0, 0, w, bh);
       ctx.fillRect(0, h - bh, w, bh);
+      ctx.restore();
+    }
+
+    // Авто-баланс белого телефона: холодную сцену (ночь, гроза) камера прогревает,
+    // тёплый закат подстуживает. Сдвиг мягкий, через soft-light, как цветокор в камере
+    if (phone && Math.abs(wb) > 0.01) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'soft-light';
+      ctx.globalAlpha = Math.min(0.5, Math.abs(wb) * 0.62);
+      ctx.fillStyle = wb > 0 ? '#ff9a3d' : '#4c86ff';
+      ctx.fillRect(0, 0, w, h);
       ctx.restore();
     }
 
@@ -872,6 +900,12 @@ export class ClipRecorder {
     this._drawMeme(ctx, w, h, usedDt);
     this._drawEmojiBursts(ctx, w, h, usedDt);
     this._drawProgress(ctx, w, h);
+    // Ползунок зума телефона: виден пару секунд после смены ступени и в начале записи
+    if (phone && zoomUiT > 0.001) {
+      const uiA = clamp(zoomUiT / 0.35, 0, 1);
+      const fresh = clamp((zoomUiT - 2.45) / 0.35, 0, 1);
+      this._drawZoomUi(ctx, w, h, zoomIdx, uiA, fresh);
+    }
 
     // Затемнение в конце записи при гибели героя
     const fade = clamp(this.fade || 0, 0, 1);
@@ -1364,6 +1398,63 @@ export class ClipRecorder {
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.arc(hx, y + barH / 2, barH * 0.75, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /** Ползунок зума телефона в кадре ролика: вертикальная шкала со ступенями 0.8x..2x. */
+  _drawZoomUi(ctx, w, h, zoomIdx, alpha, fresh = 0) {
+    const labels = ['0.8×', '1×', '1.5×', '2×'];
+    const n = labels.length;
+    const a = clamp(alpha, 0, 1);
+    if (a <= 0.01) return;
+    const s = w / 360;
+    const trackX = w - 26 * s;
+    const top = h * 0.3;
+    const bot = h * 0.58;
+    const span = bot - top;
+    // Верх шкалы - максимальное приближение (2x), низ - широкий угол (0.8x)
+    const yOf = (i) => bot - (i / (n - 1)) * span;
+    const idx = Math.round(clamp(zoomIdx, 0, n - 1));
+    ctx.save();
+    ctx.globalAlpha = a;
+    // Тёмная капсула под шкалой, чтобы читалась на любом фоне
+    ctx.fillStyle = 'rgba(10, 7, 12, 0.36)';
+    roundRect(ctx, trackX - 58 * s, top - 30 * s, 76 * s, span + 60 * s, 16 * s);
+    ctx.fill();
+    // Дорожка ползунка
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
+    roundRect(ctx, trackX - 2.5 * s, top, 5 * s, span, 2.5 * s);
+    ctx.fill();
+    // Заполнение от максимума до активной ступени
+    const ky = yOf(idx);
+    ctx.fillStyle = 'rgba(255, 230, 0, 0.9)';
+    roundRect(ctx, trackX - 2.5 * s, top, 5 * s, Math.max(5 * s, ky - top), 2.5 * s);
+    ctx.fill();
+    // Деления ступеней и подписи слева от дорожки
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < n; i += 1) {
+      const y = yOf(i);
+      const on = i === idx;
+      ctx.fillStyle = on ? '#ffe600' : 'rgba(255, 255, 255, 0.8)';
+      ctx.beginPath();
+      ctx.arc(trackX, y, (on ? 3.2 : 2) * s, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = `800 ${(on ? 15 : 12) * s}px "Arial Black", Arial, sans-serif`;
+      ctx.fillText(labels[i], trackX - 13 * s, y);
+    }
+    // Бегунок на активной ступени; после переключения он на миг увеличивается
+    ctx.shadowColor = 'rgba(255, 230, 0, 0.9)';
+    ctx.shadowBlur = 12 * s;
+    ctx.fillStyle = '#ffe600';
+    ctx.beginPath();
+    ctx.arc(trackX, ky, (8.5 + 3.5 * fresh) * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#1a1408';
+    ctx.beginPath();
+    ctx.arc(trackX, ky, 3 * s, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }

@@ -3930,6 +3930,9 @@ export class Game {
         lift: climb ? climb.lift : 0,
         climb: climb ? climb.climb : -1,
         follow,
+        // Погода смены: по ней телефон оператора подстраивает баланс белого и экспозицию
+        night: !!this.night,
+        weather: this.world && this.world.weather ? this.world.weather : '',
         eaten: mode === 'dying' && this.deathFriendEaten,
         biteT: mode === 'dying' ? this.deathBiteT : -1,
         threat:
