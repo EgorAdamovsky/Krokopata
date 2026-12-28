@@ -53,7 +53,7 @@ export default {
       selfie: {
         chip: '🤳 SELFIE',
         name: 'SELFIE WITH A CROCODILE',
-        desc: 'Sneak up quietly (Shift) to a sleeper, strike a pose right at its jaws and take the shot: six poses - six-seven, head-in-jaws, peace-with-shovel, croc hug, double biceps and sweet dream. Make noise near a crocodile - you are eaten on the spot and it is over.',
+        desc: 'Sneak up quietly (Shift) to a sleeper from the front: the operator will stand in front of the hero, pick the pose from the task (Q/E or 1-6), let the hero freeze and take the shot (Space or LMB). You need one final photo per shift, and the shovel makes no noise in selfie mode.',
       },
       sand: {
         chip: '🏖️ SAND',
@@ -84,7 +84,7 @@ export default {
       selfie: {
         label: '🤳 Selfies with sleepers',
         word: 'selfies left',
-        rule: 'Sneak up to a sleeper on Shift, pick a pose (Q/E or 1-6): the operator shoots over his shoulder - take the shot (Space or LMB). Noise or a swing nearby = eaten',
+        rule: 'Approach a sleeper from the front (Shift - quiet step): the operator will stand opposite, pick the pose from the task (Q/E or 1-6), freeze and take the shot (Space or LMB)',
       },
       sand: {
         label: '🏖️ Sand only',
@@ -131,10 +131,16 @@ export default {
       onlyPoopSub: 'scoop the poop',
       onlySelfie: 'SELFIE ONLY!',
       onlySelfieSub: "don't hit sleepers — take a photo",
+      selfieWrong: 'WRONG POSE!',
+      selfieWrongSub: (name) => `need the pose: ${name}`,
+      selfieTooSoon: 'FREEZE!',
+      selfieTooSoonSub: 'hold the pose for a second',
     },
     selfiePoses: {
       title: '🤳 POSE FOR THE SHOT',
       hint: 'Q / E or 1–6 — switch pose · Space or LMB — take the shot · S — step back',
+      task: 'Task',
+      photoAlt: 'Final selfie with a crocodile',
       names: [
         'Six-seven',
         'Head in jaws',

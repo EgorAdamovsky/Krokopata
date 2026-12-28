@@ -2036,6 +2036,28 @@ button {
   width: min(520px, 100%);
 }
 
+/* Финальное селфи на экране результата: маленький снимок 9:16 в белой рамке */
+.result-photo {
+  margin: 4px auto 10px;
+  width: clamp(72px, 17vh, 150px);
+  padding: 5px;
+  border-radius: 12px;
+  background: #fbf8f1;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.4);
+  transform: rotate(-1.5deg);
+}
+
+.result-photo.hidden { display: none; }
+
+.result-photo__img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 9 / 16;
+  object-fit: cover;
+  border-radius: 8px;
+  background: #1a120d;
+}
+
 .modal__kicker {
   font-size: 11px;
   font-weight: 800;
@@ -4535,6 +4557,14 @@ a.title-kicker:hover {
     font-size: 18px;
   }
 
+  .modal--result .result-photo {
+    width: 62px;
+    margin: 2px auto 4px;
+    padding: 3px;
+    border-radius: 8px;
+    transform: none;
+  }
+
   .modal--result .btn--video,
   .modal--gameover .btn--video {
     margin-top: 7px;
@@ -5720,6 +5750,27 @@ a.title-kicker:hover {
   border-color: var(--sand);
   color: var(--ink);
   box-shadow: 0 0 0 2px rgba(255, 209, 102, 0.25), 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+/* Поза из задания: зелёная рамка, а когда герой встал и замер - мягкое свечение */
+.selfie-pose.is-task {
+  border-color: rgba(125, 255, 138, 0.85);
+  color: #d9ffdd;
+}
+
+.selfie-pose.is-task.is-active {
+  background: #7dff8a;
+  border-color: #7dff8a;
+  color: var(--ink);
+}
+
+.selfie-pose.is-ready {
+  animation: selfie-pose-ready 0.62s ease-in-out infinite alternate;
+}
+
+@keyframes selfie-pose-ready {
+  from { box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.3), 0 4px 12px rgba(0, 0, 0, 0.3); }
+  to { box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.55), 0 0 18px rgba(125, 255, 138, 0.85); }
 }
 
 .selfie-hud__hint {
