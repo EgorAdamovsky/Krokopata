@@ -1726,12 +1726,14 @@ export function createAvatar(scene) {
     carry: avPoseG(0.08, 0.17, -0.29, 0.02, 0.74, -0.67, 0.0, 1, 0.35),
     // Замах: черенок через правое плечо вверх-назад, штык над плечом
     windup: avPoseG(0.15, 0.18, -0.33, 0.34, 0.86, 0.38, 1, 0.2, -0.2),
-    // Верх дуги: штык поднят над головой и наклонён вперёд
-    over: avPoseG(0.05, 0.42, -0.34, 0.05, 0.76, -0.65, 1, 0, 0),
-    // Контакт: штык всей плоскостью падает вперёд-вниз перед героем
-    strike: avPoseG(0.08, 0.36, -0.28, 0.0, -0.42, -0.91, 1, 0, 0),
-    // Проводка: штык уходит ещё ниже, вбивая цель в песок
-    follow: avPoseG(0.05, 0.30, -0.26, 0.0, -0.55, -0.835, 1, 0, 0),
+    // Верх дуги: штык поднят над головой и наклонён вперёд, плоскость развёрнута к обеим камерам
+    over: avPoseG(0.05, 0.42, -0.34, 0.05, 0.76, -0.65, 0.98, -0.15, -0.10),
+    // Контакт: штык всей плоскостью с правой руки падает вниз-вперёд перед героем.
+    // Дуга идёт чуть по диагонали вправо, чтобы широкая плоскость штыка не была ребром к оператору:
+    // так её видно и сзади-справа (бой), и спереди-справа (спокойный замах рядом со спящими)
+    strike: avPoseG(0.06, 0.36, -0.28, 0.45, -0.48, -0.76, 0.89, 0.24, 0.38),
+    // Проводка: штык уходит ещё ниже, вбивая цель в песок, плоскость остаётся к камере
+    follow: avPoseG(0.04, 0.30, -0.26, 0.42, -0.62, -0.66, 0.91, 0.29, 0.31),
     // Копание: обе руки на черенке, замах штыком вверх и тычок в песок
     digUp: avPoseG(0.07, 0.26, -0.32, 0.0, 0.62, -0.78, 0.2, 0.8, 0.55),
     digDown: avPoseG(0.05, 0.32, -0.26, 0.0, -0.60, -0.80, 0.2, 0.7, 0.65),
@@ -1890,6 +1892,59 @@ export function createAvatar(scene) {
       // Отдельная фаза «нетерпения»: короткие подпрыгивания и оглядывания, чтобы ожидание не было монотонным
       const fidget = idle * (0.55 + 0.45 * Math.sin(time * 0.37 + 1.3));
 
+      // Корпус наклоняется вперёд на бегу, в приседе и на перелазе.
+      // На замахе герой откидывается чуть назад, на ударе плашмя подаётся вперёд всем телом.
+      let swingLean = 0;
+      let swingTwist = 0;
+      // Сочность удара: шаг-выпад корпусом вперёд (м), присед на контакте (м) и вложение веса
+      // в ноги (0..1). Замах чуть откатывает вес назад, спуск выстреливает героя вперёд,
+      // проводка дожимает, возврат плавно ставит обратно.
+      let swingStep = 0;
+      let swingDip = 0;
+      let swingPush = 0;
+      const swingAmp = st.qteCounter ? 1.5 : 1;
+      // На контратаке QTE герой и так делает свой выпад, поэтому шаг лопаты добавляем вполсилы
+      const lungeAmp = st.qteCounter ? 0.45 : 1;
+      if (!climbing && st.swingT >= 0) {
+        const t = st.swingT;
+        const tWind = SHOVEL.hitTime - 0.09;
+        const tHit = SHOVEL.hitTime;
+        const tFollow = tHit + 0.09;
+        if (t < tWind) {
+          const w = easeOut(t / tWind);
+          swingLean = 0.10 * w;
+          // Замах: корпус доворачивает правое плечо назад, под занесённую лопату
+          swingTwist = -0.28 * w;
+          swingStep = -0.07 * w;
+          swingPush = -0.25 * w;
+          swingDip = 0.035 * w;
+        } else if (t < tHit) {
+          const k = (t - tWind) / (tHit - tWind);
+          swingLean = 0.10 - 0.40 * k * k;
+          // Удар: плечи разворачиваются влево-вперёд, вкладывая вес корпуса в штык
+          swingTwist = -0.28 + 0.50 * k * k;
+          swingStep = -0.07 + 0.42 * k * k;
+          swingPush = -0.25 + 1.25 * k * k;
+          swingDip = 0.035 + 0.065 * k * k;
+        } else if (t < tFollow) {
+          const k = (t - tHit) / (tFollow - tHit);
+          swingLean = -0.30 * (1 - 0.3 * k);
+          swingTwist = 0.22 * (1 - 0.25 * k);
+          swingStep = 0.35 - 0.05 * k;
+          swingPush = 1 - 0.08 * k;
+          swingDip = 0.10 - 0.01 * k;
+        } else {
+          const w = easeInOut(clamp((t - tFollow) / (SHOVEL.duration - tFollow), 0, 1));
+          swingLean = -0.21 * (1 - w);
+          swingTwist = 0.165 * (1 - w);
+          swingStep = 0.30 * (1 - w);
+          swingPush = 0.92 * (1 - w);
+          swingDip = 0.09 * (1 - w);
+        }
+        // Контратака бьёт шире и злее обычного взмаха: корпус вкладывается в удар всем весом
+        swingLean *= swingAmp;
+        swingTwist *= swingAmp;
+      }
       // Присед: бёдра вперёд, колени назад, корпус ниже.
       const hipBase = 0.95 * crEff;
       const kneeBase = -1.75 * crEff;
@@ -1924,6 +1979,19 @@ export function createAvatar(scene) {
       legR.hip.rotation.x += (dodgeLeadL ? -0.04 : 0.18) * dodgeK + 1.2 * dodgeTuck;
       legL.knee.rotation.x -= 1.55 * dodgeTuck;
       legR.knee.rotation.x -= 1.55 * dodgeTuck;
+
+      // Сочность удара: на спуске и проводке вес уходит в левую ногу-выпад (бедро вперёд,
+      // колено пружинит), правая нога отъезжает назад и служит опорой. На замахе вес,
+      // наоборот, откатывается на правую ногу, а левая чуть сгибается перед шагом.
+      {
+        const lungeLeg = swingPush * lungeAmp;
+        const pushPos = Math.max(0, lungeLeg);
+        const pushNeg = Math.max(0, -lungeLeg);
+        legL.hip.rotation.x += 0.46 * lungeLeg;
+        legL.knee.rotation.x -= 0.52 * pushPos + 0.14 * pushNeg;
+        legR.hip.rotation.x -= 0.34 * lungeLeg;
+        legR.knee.rotation.x -= 0.20 * pushPos + 0.22 * pushNeg;
+      }
 
       // Укус: удар отбрасывает героя спиной вперёд кубарем. Сначала резкий толчок с
       // поджатыми от боли ногами, затем высокий полёт с двумя оборотами назад,
@@ -1976,39 +2044,6 @@ export function createAvatar(scene) {
       legL.foot.rotation.z = 0.15 * dodgeDir * dodgeK;
       legR.foot.rotation.z = 0.15 * dodgeDir * dodgeK;
 
-      // Корпус наклоняется вперёд на бегу, в приседе и на перелазе.
-      // На замахе герой откидывается чуть назад, на ударе плашмя подаётся вперёд всем телом.
-      let swingLean = 0;
-      let swingTwist = 0;
-      const swingAmp = st.qteCounter ? 1.5 : 1;
-      if (!climbing && st.swingT >= 0) {
-        const t = st.swingT;
-        const tWind = SHOVEL.hitTime - 0.09;
-        const tHit = SHOVEL.hitTime;
-        const tFollow = tHit + 0.09;
-        if (t < tWind) {
-          const w = easeOut(t / tWind);
-          swingLean = 0.10 * w;
-          // Замах: корпус доворачивает правое плечо назад, под занесённую лопату
-          swingTwist = -0.28 * w;
-        } else if (t < tHit) {
-          const k = (t - tWind) / (tHit - tWind);
-          swingLean = 0.10 - 0.40 * k * k;
-          // Удар: плечи разворачиваются влево-вперёд, вкладывая вес корпуса в штык
-          swingTwist = -0.28 + 0.50 * k * k;
-        } else if (t < tFollow) {
-          const k = (t - tHit) / (tFollow - tHit);
-          swingLean = -0.30 * (1 - 0.3 * k);
-          swingTwist = 0.22 * (1 - 0.25 * k);
-        } else {
-          const w = easeInOut(clamp((t - tFollow) / (SHOVEL.duration - tFollow), 0, 1));
-          swingLean = -0.21 * (1 - w);
-          swingTwist = 0.165 * (1 - w);
-        }
-        // Контратака бьёт шире и злее обычного взмаха: корпус вкладывается в удар всем весом
-        swingLean *= swingAmp;
-        swingTwist *= swingAmp;
-      }
       // Бросок груза: короткий замах с поворотом плеч и хлёсткий выброс лопаты вперёд
       let throwTwist = 0;
       let throwLean = 0;
@@ -2072,7 +2107,7 @@ export function createAvatar(scene) {
         dodgeDir * 0.4 * dodgeK +
         hitShake * 0.3;
       head.rotation.x =
-        0.06 * crEff - 0.04 * moveK + 0.3 * cTuck + 0.2 * cOver + 0.12 * cLand +
+        0.06 * crEff - 0.04 * moveK + 0.3 * cTuck + 0.2 * cOver + 0.12 * cLand - 0.6 * swingLean +
         0.1 * dodgeK + 0.4 * dodgeTuck + 0.38 * painK - 0.5 * tuckK - 0.12 * landK - 0.25 * hitK + 0.07 * rk - 0.28 * vk +
         0.05 * Math.sin(time * 3.1) * vk + 0.04 * Math.sin(time * 1.3) * idle;
       // В покое герой оглядывается: медленный обзор по сторонам плюс быстрый любопытный доворот
@@ -2553,6 +2588,9 @@ export function createAvatar(scene) {
         const fwdStep = Math.cos(time * 0.58) * 0.04 * idle;
         let px = st.x + Math.cos(st.yaw) * sideStep - bx * fwdStep;
         let pz = st.z - bx * sideStep - bz * fwdStep;
+        // Сочность удара: замах откатывает вес назад, спуск швыряет корпус вперёд на шаг-выпад
+        px -= bx * swingStep * lungeAmp;
+        pz -= bz * swingStep * lungeAmp;
         // В боковом выпаде вес уходит в сторону уворота, а не только в крен
         px += Math.cos(st.yaw) * dodgeDir * 0.12 * dodgeK;
         pz -= Math.sin(st.yaw) * dodgeDir * 0.12 * dodgeK;
@@ -2571,6 +2609,7 @@ export function createAvatar(scene) {
         const rollLift = 0.11 * Math.abs(Math.sin(tiltZ));
         const crouchHit =
           0.34 * crEff + 0.24 * hitK * (1 - 0.5 * flyK) + 0.34 * landK + rollLift +
+          swingDip * lungeAmp +
           0.05 * Math.max(0, Math.sin(time * 1.15 + 0.4)) * idle;
         const pyBase = -crouchHit + bob + lift + hop + climbDropY;
         const yawR = st.yaw + rootYawClimb + qteAim + 0.18 * hitShake + dodgeDir * 0.42 * dodgeK;
