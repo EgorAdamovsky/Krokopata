@@ -5784,25 +5784,27 @@ export class Game {
       if (c.root && c.root.visible === false) continue;
       c.update(dt, { playerPos: far, playerActive: false });
     }
-    // Пасхалка: цепочка взрывов крокодилов и возвращение меню в исходный вид
+    // Пасхалка: цепочка взрывов крокодилов. После неё на песке остаются кратеры,
+    // крокодилы не возвращаются, а музыка не играет до выхода с титула
     const b = this.titleBoom;
     if (!b) return;
     b.t += dt;
-    b.shake = Math.max(0, b.shake - dt * 1.9);
+    b.shake = Math.max(0, b.shake - dt * 1.05);
     if (b.queue.length && b.t >= b.nextAt) {
       const c = b.queue.shift();
-      b.nextAt = b.t + 0.12 + Math.random() * 0.06;
+      // Пауза между взрывами длиннее: огненные шары и дым успевают развернуться
+      b.nextAt = b.t + 0.42 + Math.random() * 0.16;
       this.explodeTitleCroc(c, false);
-      b.shake = Math.max(b.shake, 0.8);
+      b.shake = Math.max(b.shake, 0.88);
       this.pulseTitleBoomFx(b.x, b.y);
     }
     if (!b.queue.length && !b.endAt) {
-      b.endAt = b.t + 1.3;
-      this.pulseTitleBoomFx(b.x, b.y);
+      b.endAt = b.t + 2.9;
     }
     if (b.endAt && b.t >= b.endAt) {
+      // Крокодилы остаются взорванными, кратеры и пустой титул на месте
       this.titleBoom = null;
-      this.restoreTitleCrocs();
+      if (this.dom && this.dom.popups && this.dom.popups.classList) this.dom.popups.classList.remove('is-title-boom');
     }
   }
 
@@ -5813,7 +5815,35 @@ export class Game {
       clearTimeout(this._titleBoomTimer);
       this._titleBoomTimer = null;
     }
-    if (this.dom && this.dom.titleBoom) this.dom.titleBoom.classList.remove('is-on');
+    this.clearTitleCraters();
+    if (this.dom && this.dom.titleBoom) {
+      const el = this.dom.titleBoom;
+      if (typeof el.replaceChildren === 'function') el.replaceChildren();
+      el.classList.remove('is-on');
+    }
+    if (this.dom && this.dom.popups && this.dom.popups.classList) this.dom.popups.classList.remove('is-title-boom');
+    // Возврат на титул или старт смены включает музыку обратно
+    if (this.sound && this.sound.resumeMusic) this.sound.resumeMusic();
+  }
+
+  /** Удаляет кратеры от взрывов на титуле (при старте игры и возврате в меню). */
+  clearTitleCraters() {
+    const g = this.titleCraters;
+    if (g) {
+      if (g.parent) g.parent.remove(g);
+      g.traverse((o) => {
+        if (o.geometry && typeof o.geometry.dispose === 'function') o.geometry.dispose();
+        if (o.material) {
+          const list = Array.isArray(o.material) ? o.material : [o.material];
+          for (const m of list) if (m && typeof m.dispose === 'function') m.dispose();
+        }
+      });
+      this.titleCraters = null;
+    }
+    if (this._titleCraterTex) {
+      if (typeof this._titleCraterTex.dispose === 'function') this._titleCraterTex.dispose();
+      this._titleCraterTex = null;
+    }
   }
 
   /** Пасхалка в меню: клик или тап по крокодилу на фоне титула взрывает его. */
@@ -5877,7 +5907,7 @@ export class Game {
     this.titleBoom = {
       active: true,
       t: 0,
-      nextAt: 0.13,
+      nextAt: 0.42,
       queue: rest,
       shake: 1,
       endAt: 0,
@@ -5885,69 +5915,219 @@ export class Game {
       y: clientY,
     };
     this.sound.unlock();
+    // «БУМ!» должен быть поверх взрывного слоя, а не под ним
+    if (this.dom && this.dom.popups && this.dom.popups.classList) this.dom.popups.classList.add('is-title-boom');
+    // Музыка смолкает под гром первого взрыва и не возвращается, пока титул пуст
+    if (this.sound.stopMusic) this.sound.stopMusic();
     this.explodeTitleCroc(croc, true);
     this.pulseTitleBoomFx(clientX, clientY);
   }
 
-  /** Один взрыв крокодила: огонь, дым, кусочки, искры, ударные волны, звук и «БУМ!». */
+  /** Один взрыв крокодила: огонь, дым, кусочки, искры, ударные волны, звук, «БУМ!» и кратер. */
   explodeTitleCroc(croc, first = false) {
     if (!croc || !croc.root || croc.root.visible === false) return;
     const pos = this._titleBoomVec || (this._titleBoomVec = new THREE.Vector3());
     croc.getCoreWorld(pos);
-    const sc = Math.max(0.6, croc.worldScale || 0.6);
-    pos.y = Math.max(0.5, pos.y + 0.15);
+    const sc = Math.max(0.65, croc.worldScale || 0.65);
+    const gx = pos.x;
+    const gz = pos.z;
+    pos.y = Math.max(0.6, pos.y + 0.15);
     croc.root.visible = false;
+    // На песке остаётся выжженный кратер с валиком и обломками
+    this.addTitleCrater(gx, gz, sc);
     const fx = this.fx;
     if (!fx) return;
+    // Раскалённое ядро: белые искры и жёлто-оранжевые всполохи, живут дольше
+    fx.burst([0xffffff, 0xfff6c9, 0xffe066], pos, {
+      count: 16, speed: 6.5, speedMin: 1.2, up: 4.6, upVar: 2.2, size: [0.07 * sc, 0.24 * sc],
+      life: [0.35, 0.7], gravity: 1.2, drag: 1.7, bounce: false, spread: 0.3,
+    });
+    // Огненный шар: крупные медленные клубы пламени, поднимаются и оседают
     fx.burst([0xfff3b0, 0xffd166, 0xff9f1c, 0xff6a2b, 0xff4d2e], pos, {
-      count: 28, speed: 12, speedMin: 3, up: 5.4, upVar: 3.4, size: [0.06 * sc, 0.22 * sc],
-      life: [0.4, 0.85], gravity: 3.5, drag: 1.5, bounce: false, spread: 0.5,
+      count: 38, speed: 10.5, speedMin: 2.4, up: 5.8, upVar: 3.2, size: [0.08 * sc, 0.32 * sc],
+      life: [0.75, 1.35], gravity: 2.2, drag: 1.25, bounce: false, spread: 0.5,
     });
+    // Густой чёрный дым: большой, всплывает и долго висит над кратером
     fx.burst([0x3a3230, 0x4a423f, 0x2a2422, 0x5c5049], pos, {
-      count: 14, speed: 5, speedMin: 1.2, up: 3.2, upVar: 2.0, size: [0.2 * sc, 0.44 * sc],
-      life: [0.8, 1.45], gravity: -1.6, drag: 1.3, bounce: false, spread: 0.6,
+      count: 24, speed: 3.6, speedMin: 0.6, up: 3.4, upVar: 1.8, size: [0.28 * sc, 0.78 * sc],
+      life: [1.3, 2.5], gravity: -1.5, drag: 1.0, bounce: false, spread: 0.65,
     });
+    // Кусочки крокодила: разлетаются далеко, подпрыгивают и оседают на песок
     fx.burst([0x537d3a, 0x3f622c, 0x7a9e4f, 0x2f4a24, 0xfff3d6], pos, {
-      count: 18, speed: 13, speedMin: 3.5, up: 6.4, upVar: 3.4, size: [0.055 * sc, 0.15 * sc],
-      life: [0.7, 1.3], gravity: 14, drag: 0.25, bounce: true, spread: 0.35,
+      count: 26, speed: 11.5, speedMin: 2.6, up: 7.0, upVar: 3.2, size: [0.06 * sc, 0.18 * sc],
+      life: [1.0, 1.9], gravity: 12.5, drag: 0.3, bounce: true, spread: 0.35,
     });
+    // Искры-угольки: веером вверх и в стороны
     fx.burst([0xffffff, 0xffe066, 0xffb347], pos, {
-      count: 12, speed: 16, speedMin: 6, up: 6, upVar: 3, size: [0.028, 0.06],
-      life: [0.3, 0.6], gravity: 5, drag: 0.7, bounce: false, spread: 0.3,
+      count: 18, speed: 15, speedMin: 4, up: 6.6, upVar: 3, size: [0.03, 0.075],
+      life: [0.45, 1.0], gravity: 4.5, drag: 0.6, bounce: false, spread: 0.25,
     });
-    fx.ring(pos, 0xffe066, 4.6 * sc, 0.3);
-    fx.ring(pos, 0xff9f1c, 7.2 * sc, 0.45);
-    fx.ring(pos, 0xffffff, 9.5 * sc, 0.6);
-    if (this.sound && this.sound.synthExplosion) this.sound.synthExplosion({ vol: first ? 1 : 0.72 });
+    // Пыль и песок из воронки по земле
+    fx.burst([0xe8b567, 0xd59b4f, 0xf2c983, 0x8a6b45], new THREE.Vector3(gx, 0.25, gz), {
+      count: 20, speed: 7.5, speedMin: 2.4, up: 1.7, upVar: 1.5, size: [0.07 * sc, 0.2 * sc],
+      life: [0.8, 1.5], gravity: 5, drag: 1.2, bounce: false, spread: 0.55,
+    });
+    // Ударные волны расходятся медленнее и шире
+    fx.ring(pos, 0xffffff, 4.6 * sc, 0.55);
+    fx.ring(pos, 0xffe066, 6.4 * sc, 0.85);
+    fx.ring(pos, 0xff9f1c, 8.4 * sc, 1.15);
+    if (this.sound && this.sound.synthExplosion) this.sound.synthExplosion({ vol: first ? 1 : 0.78 });
     if (first) fx.popup(pos, TEXTS.title.boom || 'БУМ!', 'crit');
   }
 
-  /** Вспышка, огненный шар и дым поверх всего меню в точке взрыва. */
+  /** Неровный выжженный след для кратера: одна общая текстура на все взрывы. */
+  _craterTexture() {
+    if (this._titleCraterTex) return this._titleCraterTex;
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext && c.getContext('2d');
+    if (!ctx) return null;
+    const cx = 128;
+    const cy = 128;
+    const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, 122);
+    grad.addColorStop(0, 'rgba(10,8,6,0.98)');
+    grad.addColorStop(0.3, 'rgba(24,17,12,0.96)');
+    grad.addColorStop(0.52, 'rgba(48,32,21,0.86)');
+    grad.addColorStop(0.68, 'rgba(88,58,34,0.58)');
+    grad.addColorStop(0.84, 'rgba(146,98,54,0.26)');
+    grad.addColorStop(1, 'rgba(146,98,54,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    const n = 22;
+    for (let i = 0; i < n; i += 1) {
+      const a = (i / n) * Math.PI * 2;
+      const rr = 106 + Math.sin(a * 3.1 + 0.7) * 7 + Math.sin(a * 5.3) * 4 + Math.random() * 6;
+      const x = cx + Math.cos(a) * rr;
+      const y = cy + Math.sin(a) * rr;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fill();
+    // Копоть и разлёты от центра
+    ctx.globalCompositeOperation = 'source-atop';
+    for (let i = 0; i < 26; i += 1) {
+      const a = Math.random() * Math.PI * 2;
+      const r0 = 14 + Math.random() * 26;
+      const r1 = 60 + Math.random() * 72;
+      ctx.strokeStyle = `rgba(${10 + Math.floor(Math.random() * 16)},${8 + Math.floor(Math.random() * 12)},6,${0.18 + Math.random() * 0.3})`;
+      ctx.lineWidth = 1.5 + Math.random() * 5;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+      ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+      ctx.stroke();
+    }
+    // Тёмные подпалины
+    for (let i = 0; i < 16; i += 1) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 30 + Math.random() * 68;
+      ctx.fillStyle = `rgba(14,10,7,${0.25 + Math.random() * 0.35})`;
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 3 + Math.random() * 10, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this._titleCraterTex = tex;
+    return tex;
+  }
+
+  /** Оставляет на песке кратер от взрыва: выжженный диск, валик и обломки. */
+  addTitleCrater(x, z, sc) {
+    if (!this.scene) return;
+    let g = this.titleCraters;
+    if (!g) {
+      g = new THREE.Group();
+      g.name = 'titleCraters';
+      this.titleCraters = g;
+      this.scene.add(g);
+    }
+    const R = Math.max(1.7, 2.75 * sc);
+    const crater = new THREE.Group();
+    crater.position.set(x, 0, z);
+    crater.rotation.y = Math.random() * Math.PI * 2;
+    const tex = this._craterTexture();
+    const decal = new THREE.Mesh(
+      new THREE.PlaneGeometry(R * 2, R * 2),
+      new THREE.MeshBasicMaterial({
+        map: tex || null,
+        color: tex ? 0xffffff : 0x1a120c,
+        transparent: true,
+        opacity: tex ? 1 : 0.9,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+    );
+    decal.rotation.x = -Math.PI / 2;
+    decal.position.y = 0.028;
+    decal.renderOrder = 1;
+    crater.add(decal);
+    // Приподнятый песчаный валик по краю воронки
+    const rim = new THREE.Mesh(
+      new THREE.TorusGeometry(R * 0.62, R * 0.1, 7, 30),
+      new THREE.MeshBasicMaterial({ color: 0xa06c3a, transparent: true, opacity: 0.72, depthWrite: false }),
+    );
+    rim.rotation.x = -Math.PI / 2;
+    rim.position.y = 0.03;
+    rim.scale.z = 0.45;
+    rim.renderOrder = 2;
+    crater.add(rim);
+    // Спекшиеся комья и обломки вокруг воронки
+    const chunkGeo = new THREE.DodecahedronGeometry(1, 0);
+    const chunkMats = [
+      new THREE.MeshStandardMaterial({ color: 0x1c1511, roughness: 1 }),
+      new THREE.MeshStandardMaterial({ color: 0x3a2a1e, roughness: 1 }),
+      new THREE.MeshStandardMaterial({ color: 0x2c3a20, roughness: 1 }),
+    ];
+    for (let i = 0; i < 7; i += 1) {
+      const a = (i / 7) * Math.PI * 2 + Math.random() * 0.8;
+      const rr = R * (0.55 + Math.random() * 0.5);
+      const s = 0.07 + Math.random() * 0.11;
+      const m = new THREE.Mesh(chunkGeo, chunkMats[i % chunkMats.length]);
+      m.position.set(Math.cos(a) * rr, s * 0.45, Math.sin(a) * rr);
+      m.scale.set(s * (0.8 + Math.random() * 0.7), s * (0.55 + Math.random() * 0.35), s * (0.8 + Math.random() * 0.7));
+      m.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+      crater.add(m);
+    }
+    g.add(crater);
+  }
+
+  /** Вспышка, огненный шар, ударные волны и дым поверх меню в точке взрыва. */
   pulseTitleBoomFx(clientX, clientY) {
     const el = this.dom && this.dom.titleBoom;
     if (!el) return;
     el.style.setProperty('--bx', `${clientX}px`);
     el.style.setProperty('--by', `${clientY}px`);
-    el.classList.remove('is-on');
-    // Принудительный рефлоу перезапускает CSS-анимацию для следующего взрыва цепочки
-    void el.offsetWidth;
+    // В браузере у каждого взрыва свой слой, чтобы вспышки цепочки накладывались друг на друга
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function' && typeof el.appendChild === 'function') {
+      const fxEl = document.createElement('div');
+      fxEl.className = 'title-boom__fx';
+      fxEl.style.setProperty('--bx', `${clientX}px`);
+      fxEl.style.setProperty('--by', `${clientY}px`);
+      // Порядок слоёв: дым позади, затем кольца, огненный шар и вспышка сверху
+      for (const name of ['smoke', 'ring', 'ring title-boom__ring--2', 'ball', 'flash']) {
+        const layer = document.createElement('div');
+        layer.className = `title-boom__${name}`;
+        fxEl.appendChild(layer);
+      }
+      el.classList.add('is-on');
+      el.appendChild(fxEl);
+      setTimeout(() => {
+        if (fxEl.parentNode) fxEl.parentNode.removeChild(fxEl);
+        if (el.children && !el.children.length) el.classList.remove('is-on');
+      }, 3800);
+      return;
+    }
     el.classList.add('is-on');
     if (this._titleBoomTimer) clearTimeout(this._titleBoomTimer);
     this._titleBoomTimer = setTimeout(() => {
       el.classList.remove('is-on');
       this._titleBoomTimer = null;
-    }, 1950);
-  }
-
-  /** Возвращает крокодилов на место, когда дым рассеялся: пасхалку можно повторить. */
-  restoreTitleCrocs() {
-    if (this.mode !== 'title') return;
-    if (this.fx) this.fx.reset();
-    this.populateShift(1, true);
-    this.hideLabels();
-    const far = { x: 0, z: 90 };
-    for (const c of this.crocs) c.update(0.016, { playerPos: far, playerActive: false });
-    this.titleBoom = null;
+    }, 2200);
   }
 
   // ============================================================

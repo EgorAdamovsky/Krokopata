@@ -38,6 +38,8 @@ export class AudioManager {
   constructor() {
     this.muted = false;
     this.musicMuted = false;
+    // Музыка отдельно от эмбиента: пасхалка на титуле гасит именно музыку
+    this.musicStopped = false;
     this.unlocked = false;
     this.duck = 1;
     this.ctx = null;
@@ -58,7 +60,7 @@ export class AudioManager {
       for (const def of entries) this._load(def.file);
     }
     for (const [name, def] of Object.entries(LOOP_DEFS)) {
-      this.loops[name] = { ...def, src: null, gain: null };
+      this.loops[name] = { ...def, name, src: null, gain: null };
       this._load(def.file);
     }
   }
@@ -124,7 +126,7 @@ export class AudioManager {
       src.buffer = buf;
       src.loop = true;
       const gain = ctx.createGain();
-      gain.gain.value = this.musicMuted ? 0 : loop.vol * this.duck;
+      gain.gain.value = this._loopGain(loop);
       src.connect(gain).connect(this.loopBus);
       src.start(0);
       loop.src = src;
@@ -486,11 +488,15 @@ export class AudioManager {
     const s = this._synthStart(opts);
     if (!s) return;
     const { ctx, out, vol } = s;
-    this._toneSweep(ctx, out, { from: 130, to: 26, dur: 0.7, vol: vol * 0.85, delay: 0 });
-    this._toneSweep(ctx, out, { from: 62, to: 20, dur: 0.95, vol: vol * 0.6, delay: 0.03 });
-    this._noiseBurst(ctx, out, { dur: 0.55, freq: 1900, sweepTo: 120, q: 0.6, vol: vol * 0.72, attack: 0.004, curve: 1.4 });
-    this._noiseBurst(ctx, out, { dur: 0.12, freq: 4400, sweepTo: 600, q: 0.8, vol: vol * 0.5, attack: 0.002, curve: 2 });
-    this._noiseBurst(ctx, out, { dur: 0.95, freq: 240, sweepTo: 60, q: 0.7, type: 'lowpass', vol: vol * 0.34, attack: 0.05, delay: 0.08, curve: 0.8 });
+    // Долгий саб-бум: тон падает вниз и раскатывается дольше секунды
+    this._toneSweep(ctx, out, { from: 150, to: 24, dur: 1.05, vol: vol * 0.9, delay: 0 });
+    this._toneSweep(ctx, out, { from: 70, to: 18, dur: 1.35, vol: vol * 0.65, delay: 0.04 });
+    // Основной грохот и хлёсткий треск в момент взрыва
+    this._noiseBurst(ctx, out, { dur: 0.75, freq: 2200, sweepTo: 110, q: 0.55, vol: vol * 0.78, attack: 0.004, curve: 1.3 });
+    this._noiseBurst(ctx, out, { dur: 0.16, freq: 5200, sweepTo: 700, q: 0.9, vol: vol * 0.55, attack: 0.002, curve: 2 });
+    // Низкий рокот и осыпающийся песок в хвосте
+    this._noiseBurst(ctx, out, { dur: 1.5, freq: 280, sweepTo: 55, q: 0.7, type: 'lowpass', vol: vol * 0.4, attack: 0.06, delay: 0.1, curve: 0.75 });
+    this._noiseBurst(ctx, out, { dur: 1.1, freq: 1500, sweepTo: 320, q: 0.8, vol: vol * 0.16, attack: 0.2, delay: 0.55, curve: 1.2 });
   }
 
   /** Короткий шумовой всплеск с фильтром: основа шагов, песка и скрежета. */
@@ -649,11 +655,45 @@ export class AudioManager {
     this._toneSweep(ctx, out, { from: 1760 * rate, to: 2340 * rate, dur: 0.11, vol: vol * 0.22, type: 'sine', delay: 0.055 });
   }
 
-  _applyLoopVolumes() {
+  /** Целевая громкость фонового цикла: глушилка, остановка музыки и приглушение. */
+  _loopGain(loop) {
+    if (this.musicMuted) return 0;
+    if (loop.name === 'music' && this.musicStopped) return 0;
+    return loop.vol * this.duck;
+  }
+
+  _applyLoopVolumes(fade = 0) {
+    const ctx = this.ctx;
+    const now = ctx ? ctx.currentTime : 0;
     for (const loop of Object.values(this.loops)) {
       if (!loop.gain) continue;
-      loop.gain.gain.value = this.musicMuted ? 0 : loop.vol * this.duck;
+      const target = this._loopGain(loop);
+      const param = loop.gain.gain;
+      if (fade > 0 && ctx && typeof param.linearRampToValueAtTime === 'function') {
+        try {
+          param.cancelScheduledValues(now);
+          param.setValueAtTime(param.value, now);
+          param.linearRampToValueAtTime(target, now + fade);
+          continue;
+        } catch {
+          /* ниже поставим громкость сразу */
+        }
+      }
+      param.value = target;
     }
+  }
+
+  /** Остановить музыку (пасхалка на титуле): плавно уходит в тишину, эмбиент остаётся. */
+  stopMusic(fade = 0.9) {
+    this.musicStopped = true;
+    this._applyLoopVolumes(fade);
+  }
+
+  /** Вернуть музыку после пасхалки или при выходе с пустого титула. */
+  resumeMusic(fade = 0.35) {
+    if (!this.musicStopped) return;
+    this.musicStopped = false;
+    this._applyLoopVolumes(fade);
   }
 
   setDuck(value) {
@@ -670,6 +710,8 @@ export class AudioManager {
   /** Отдельная кнопка музыки: глушит только фоновые циклы (музыка и эмбиент), звуки остаются. */
   toggleMusic() {
     this.musicMuted = !this.musicMuted;
+    // Ручное включение музыки после пасхалки тоже возвращает её
+    if (!this.musicMuted && this.musicStopped) this.musicStopped = false;
     this._applyLoopVolumes();
     return this.musicMuted;
   }
