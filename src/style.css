@@ -2787,30 +2787,12 @@ button {
   font-size: 13px;
 }
 
-/* Кнопка QTE прячется, пока крокодил не бросился: свободного рывка больше нет */
-.mobile-btn--qte {
-  grid-area: 2 / 1;
+/* Во время QTE кнопка лопаты остаётся на своём месте и становится кнопкой уворота:
+   не гаснет и не переезжает, только пульсирует и светится */
+#app.is-qte .mobile-btn--swing {
   background: linear-gradient(180deg, #ffb347, #ffe066);
   box-shadow: 0 4px 0 #8f6b16, 0 8px 16px rgba(0, 0, 0, 0.3), 0 0 22px rgba(255, 220, 120, 0.65);
-  opacity: 0;
-  pointer-events: none;
-  transform: scale(0.7);
-  transition: opacity 0.12s ease, transform 0.16s cubic-bezier(0.2, 1.5, 0.4, 1);
-}
-
-#app.is-qte .mobile-btn--qte {
-  opacity: 1;
-  pointer-events: auto;
-  transform: scale(1);
   animation: qte-key-pulse 0.34s ease-in-out infinite alternate;
-}
-
-/* Во время QTE остаётся одна кнопка: вторая (обычный удар) прячется */
-#app.is-qte .mobile-btn--swing {
-  opacity: 0;
-  pointer-events: none;
-  transform: scale(0.7);
-  animation: none;
 }
 
 .mobile-btn--sneak {
@@ -4088,10 +4070,6 @@ a.title-kicker:hover {
   font-size: 36px;
 }
 
-#app.is-mobile .mobile-btn--qte {
-  font-size: 34px;
-}
-
 /* Карточки в панели «КНОПКИ» на узком экране */
 #app.is-mobile .control-card {
   min-height: 70px;
@@ -4290,10 +4268,6 @@ a.title-kicker:hover {
 
   #app.is-mobile .mobile-btn--swing {
     font-size: 40px;
-  }
-
-  #app.is-mobile .mobile-btn--qte {
-    font-size: 36px;
   }
 
   #app.is-mobile .qte {

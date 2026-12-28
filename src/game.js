@@ -241,7 +241,6 @@ export class Game {
       joyBase: document.getElementById('joyBase'),
       joyKnob: document.getElementById('joyKnob'),
       btnSwing: document.getElementById('btnSwing'),
-      btnQte: document.getElementById('btnQte'),
       btnSneak: document.getElementById('btnSneak'),
       btnPauseMobile: document.getElementById('btnPauseMobile'),
       tutorial: document.getElementById('tutorial'),
@@ -1785,7 +1784,7 @@ export class Game {
       (e) => {
         const target = e.target && e.target.closest ? e.target.closest('button, a.btn') : null;
         if (!target || target.disabled || target.getAttribute('aria-disabled') === 'true') return;
-        if (target.matches('#btnSwing, #btnQte')) return;
+        if (target.matches('#btnSwing')) return;
         this.sound.uiClick({ big: target.classList.contains('btn--primary') });
       },
       true
@@ -2100,19 +2099,13 @@ export class Game {
       canvasEl.addEventListener('touchend', endLook);
       canvasEl.addEventListener('touchcancel', endLook);
 
-      // Кнопка лопаты на телефоне: одна на всё, как ЛКМ на компьютере
+      // Кнопка лопаты на телефоне: одна на всё, как ЛКМ на компьютере.
+      // В QTE она же становится кнопкой уворота (pressAction сам вызывает tryQte) и остаётся на месте.
       if (d.btnSwing) d.btnSwing.addEventListener('touchstart', (e) => {
         e.preventDefault();
         this.sound.unlock();
         if (this.mode !== 'playing') return;
         this.pressAction();
-      }, { passive: false });
-
-      // Кнопка уворота видна только во время QTE
-      if (d.btnQte) d.btnQte.addEventListener('touchstart', (e) => {
-        e.preventDefault();
-        this.sound.unlock();
-        this.tryQte();
       }, { passive: false });
 
       if (d.btnSneak) d.btnSneak.addEventListener('touchstart', (e) => {
