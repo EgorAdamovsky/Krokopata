@@ -88,6 +88,17 @@ export class Crocodile {
     this.night = !!opts.night;
     this.sleepy = opts.sleepy !== undefined ? !!opts.sleepy : !!opts.night && !this.isBoss;
     this.stirTime = opts.stirTime ?? NIGHT.stirTime;
+    // Патрульный крокодил селфи-режима: ходит по маршруту, смотрит конусом и копит внимание
+    this.patrol = !!opts.patrol;
+    this.patrolPts = opts.patrolPts || [];
+    this.patrolIdx = 0;
+    this.patrolWait = rand(0.4, 1.4);
+    this.patrolLook = this.yaw;
+    this.patrolSpeed = opts.patrolSpeed ?? 1.45;
+    this.visionRange = opts.visionRange ?? 6.4;
+    this.visionHalf = opts.visionHalf ?? 0.6;
+    this.watch = 0;
+    this.visionCone = null;
 
     this.x = opts.x;
     this.z = opts.z;
@@ -95,7 +106,7 @@ export class Crocodile {
     this.yaw = opts.yaw ?? 0;
     this.targetYaw = this.yaw;
 
-    this.state = 'idle';
+    this.state = this.patrol ? 'patrol' : 'idle';
     this.stateTime = 0;
     this.inPool = false;
     this.moving = false;
@@ -177,8 +188,42 @@ export class Crocodile {
     scene.add(this.root);
 
     this.buildModel();
+    this.buildVisionCone();
     this.animate(0);
     this.root.updateMatrixWorld(true);
+  }
+
+  /** Конус зрения патрульного: плоский сектор на песке перед мордой, виден только на патруле. */
+  buildVisionCone() {
+    const half = this.visionHalf;
+    const geo = new THREE.CircleGeometry(1, 24, -Math.PI / 2 - half, half * 2);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xffe066,
+      transparent: true,
+      opacity: 0.14,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const cone = new THREE.Mesh(geo, mat);
+    const r = this.visionRange / this.worldScale;
+    cone.scale.set(r, 1, r);
+    cone.position.y = 0.05 / this.worldScale;
+    cone.visible = this.patrol && this.state === 'patrol';
+    cone.renderOrder = 2;
+    this.root.add(cone);
+    this.visionCone = cone;
+  }
+
+  _syncCone() {
+    if (!this.visionCone) return;
+    const on = this.patrol && this.state === 'patrol';
+    this.visionCone.visible = on;
+    if (!on) return;
+    const m = this.visionCone.material;
+    m.opacity = 0.13 + 0.34 * this.watch;
+    m.color.setHex(this.watch > 0.62 ? 0xff5d47 : this.watch > 0.28 ? 0xff9a3d : 0xffe066);
   }
 
   // ============================================================
@@ -596,10 +641,11 @@ export class Crocodile {
         this.alertRing.visible = false;
         break;
     }
+    this._syncCone();
   }
 
   alert() {
-    if (this.photoPacified || this.state !== 'idle' || this.inPool) return;
+    if (this.photoPacified || (this.state !== 'idle' && this.state !== 'patrol') || this.inPool) return;
     this.attackCooldown = rand(0.3, 0.6);
     this.setState('chase');
     this.hooks.onAggro?.(this);
@@ -1005,6 +1051,92 @@ export class Crocodile {
     }
 
     switch (this.state) {
+      case 'patrol': {
+        // Селфи-режим: охранник цели ходит по маршруту и внимательно смотрит по сторонам.
+        // Заметил героя в конусе - копит внимание (полоска над головой), потом бросается в погоню.
+        this.baskOpen = false;
+        this.mouthTarget = 0.035;
+        if (this.photoPacified) {
+          this.setState('idle');
+          break;
+        }
+        // Шум или взгляд в упор уже переполнили внимание: сразу в погоню
+        if (this.watch >= 1) {
+          this.watch = 0;
+          this.attackCooldown = rand(0.35, 0.6);
+          this.setState('chase');
+          this.hooks.onAggro?.(this);
+          ctx.onPatrolSpot?.(this);
+          break;
+        }
+        let seen = 0;
+        if (playerActive && allowAggro && !ctx.posing) {
+          const sneaking = !!ctx.playerSneaking;
+          const range = this.visionRange * (sneaking ? 0.66 : 1);
+          const facing = Math.cos(wrapAngle(targetYaw - this.yaw));
+          const cosHalf = Math.cos(this.visionHalf);
+          if (dist < 1.3) seen = 1;
+          else if (dist < range && facing > cosHalf) {
+            seen = (0.3 + 0.7 * ((facing - cosHalf) / (1 - cosHalf))) * (1 - 0.45 * (dist / range));
+          }
+        }
+        if (seen > 0) {
+          // На свету и на бегу замечает быстро, крадущегося в тени (Shift) - медленно
+          const gain = (ctx.playerSneaking ? 0.55 : 1.35) * seen;
+          this.watch = clamp(this.watch + dt * gain, 0, 1);
+          // Заметил движение: останавливается и медленно поворачивает морду к герою
+          this.yaw = turnToward(this.yaw, targetYaw, 1.35 * dt);
+          this.mouthTarget = 0.07;
+          if (this.watch >= 1) {
+            this.watch = 0;
+            this.attackCooldown = rand(0.35, 0.6);
+            this.setState('chase');
+            this.hooks.onAggro?.(this);
+            ctx.onPatrolSpot?.(this);
+            break;
+          }
+          this._syncCone();
+          break;
+        }
+        this.watch = Math.max(0, this.watch - dt * 0.65);
+        if (this.patrolWait > 0) {
+          // На точке маршрута осматривается: морда медленно ходит из стороны в сторону
+          this.patrolWait -= dt;
+          this.yaw = turnToward(this.yaw, this.patrolLook + Math.sin(this.stateTime * 1.15 + this.id * 1.7) * 0.8, 1.1 * dt);
+          this._syncCone();
+          break;
+        }
+        const pts = this.patrolPts;
+        if (!pts || !pts.length) {
+          this._syncCone();
+          break;
+        }
+        const wp = pts[this.patrolIdx % pts.length];
+        const wdx = wp.x - this.x;
+        const wdz = wp.z - this.z;
+        const wd = Math.hypot(wdx, wdz);
+        if (wd < 0.4) {
+          this.patrolIdx = (this.patrolIdx + 1) % pts.length;
+          this.patrolWait = rand(1.0, 2.2);
+          this.patrolLook = this.yaw;
+          this._syncCone();
+          break;
+        }
+        const wantYaw = Math.atan2(wdx, wdz);
+        this.yaw = turnToward(this.yaw, wantYaw, this.turnSpeed * 0.9 * dt);
+        if (Math.cos(wrapAngle(wantYaw - this.yaw)) > 0.15) {
+          let dirX = wdx / wd;
+          let dirZ = wdz / wd;
+          [dirX, dirZ] = this.avoidPool(dirX, dirZ);
+          this.x += dirX * this.patrolSpeed * dt;
+          this.z += dirZ * this.patrolSpeed * dt;
+          this.walkPhase += dt * 4.4;
+          this.moving = true;
+        }
+        this._syncCone();
+        break;
+      }
+
       case 'idle': {
         if (this.sleepy) {
           // Ночь: спит, пасть закрыта, к игроку не поворачивается
@@ -1074,6 +1206,14 @@ export class Crocodile {
         if (this.attackCooldown > 0) this.attackCooldown -= dt;
         this.mouthTarget = 0.025;
         this.baskOpen = false;
+        // Патрульный в селфи-режиме: герой убежал и спрятался - возвращается на маршрут
+        if (this.patrol && ctx.selfie && dist > 9.5) {
+          this.watch = 0;
+          this.patrolWait = 0.6;
+          this.patrolLook = this.yaw;
+          this.setState('patrol');
+          break;
+        }
         // Тяжёлый разворот: крокодил не юлит, а сначала доворачивает корпус
         this.yaw = turnToward(this.yaw, targetYaw, this.turnSpeed * dt);
 

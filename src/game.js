@@ -60,6 +60,10 @@ const SELFIE_SHOT_HOLD = 0.9;
 const SELFIE_HOLD = 0.6;
 // Передышка после удачного кадра: соседние спящие не просыпаются от шагов, пока герой не отойдёт
 const SELFIE_GRACE = 3.0;
+// Яркость вспышки: в живой сцене (затухает за полсекунды) и на самом снимке
+const SELFIE_FLASH_I = 55;
+const SELFIE_FLASH_PHOTO_I = 95;
+const SELFIE_FLASH_PHOTO_EXP = 2.35;
 // Вступление первого ролика: тиктокер перелазит через южный забор вольера.
 // Точки по оси Z: снаружи, у забора, приземление внутри, старт игрока.
 const CLIMB = {
@@ -160,6 +164,10 @@ export class Game {
     this.scene = scene;
     this.camera = camera;
     this.renderer = renderer;
+    // Вспышка фотокамеры на селфи: точечный свет у объектива, затухает вместе с белым кадром
+    this.flashLight = new THREE.PointLight(0xfff6e0, 0, 26, 1.7);
+    this.flashLight.visible = false;
+    this.scene.add(this.flashLight);
     this.world = world;
     this.fx = fx;
     this.viewmodel = viewmodel;
@@ -293,6 +301,8 @@ export class Game {
       btnPauseMobile: document.getElementById('btnPauseMobile'),
       tutorial: document.getElementById('tutorial'),
       damageFlash: document.getElementById('damageFlash'),
+      selfieFlash: document.getElementById('selfieFlash'),
+      selfieSnap: document.getElementById('selfieSnap'),
       lowHealth: document.getElementById('lowHealth'),
       deathShade: document.getElementById('deathShade'),
       muteBtn: document.getElementById('muteBtn'),
@@ -724,6 +734,12 @@ export class Game {
     this.resetTitleBoomFx();
     if (this.trailer) this.trailer.stop();
     if (this.world.setNight) this.world.setNight(false);
+    this.selfieFlash = 0;
+    if (this.dom.selfieFlash) this.dom.selfieFlash.style.opacity = '0';
+    if (this.flashLight) {
+      this.flashLight.intensity = 0;
+      this.flashLight.visible = false;
+    }
     this.viewmodel.setVisible(false);
     this.setHudVisible(false);
     this.hideLabels();
@@ -1350,9 +1366,16 @@ export class Game {
       if (c === except || c.inPool || c.photoPacified || c.selfieDone) continue;
       if (c.state === 'dive' || c.state === 'swim' || c.state === 'flee') continue;
       const d = Math.hypot(c.x - x, c.z - z);
-      if (d > radius || d >= bestD) continue;
-      best = c;
-      bestD = d;
+      if (c.isSleeping()) {
+        // Шум рядом со спящей целью - мгновенно съеден, как и раньше
+        if (d <= radius && d < bestD) {
+          best = c;
+          bestD = d;
+        }
+      } else if (c.patrol && c.state === 'patrol' && d <= radius + 2.4) {
+        // Патрульный слышит шум: внимание резко подскакивает, но есть миг убежать
+        c.watch = clamp((c.watch || 0) + 0.55, 0, 1);
+      }
     }
     return best ? this.selfieEaten(best) : false;
   }
@@ -1361,7 +1384,7 @@ export class Game {
     if (this.mode !== 'playing' || this.gameMode !== 'selfie' || !croc) return false;
     if (this.selfiePose) {
       if (this.selfiePose.done) return false;
-      this.endSelfiePose();
+      this.endSelfiePose(false);
     }
     const p = this.player;
     // Крокодил в один прыжок ставится вплотную к герою мордой к нему и кусает насмерть
@@ -1393,8 +1416,23 @@ export class Game {
     }
     const p = this.player;
     const clock = typeof time === 'number' ? time : 0;
+    // Пульсирующее золотое кольцо под целью: видно, к кому красться через патрули
+    const tr = this.selfieTargetRing;
+    const tg = this.selfieTarget;
+    if (tr && tg) {
+      const on = !tg.selfieDone && !tg.inPool && tg.state !== 'dive' && tg.state !== 'swim';
+      tr.visible = on;
+      if (on) {
+        tr.position.set(tg.x, 0.055, tg.z);
+        const pulse = 1 + Math.sin(clock * 3.4) * 0.07;
+        tr.scale.setScalar((tg.worldScale / 0.8) * 1.55 * pulse);
+        tr.material.opacity = 0.62 + 0.26 * Math.sin(clock * 3.4);
+      }
+    }
     // Проснувшийся крокодил успокаивается, когда герой отошёл подальше: его снова можно сфотографировать
+    // Патрульные сами возвращаются на маршрут в Crocodile.update, их не трогаем
     for (const c of this.crocs) {
+      if (c.patrol) continue;
       if (c.selfieDone || c.inPool || c.isSleeping()) continue;
       if (this.selfiePose && this.selfiePose.croc === c) continue;
       if (Math.hypot(c.x - p.x, c.z - p.z) <= SELFIE_CALM_DIST) continue;
@@ -1407,6 +1445,8 @@ export class Game {
     let near = null;
     let nearD = Infinity;
     for (const c of this.crocs) {
+      // Фотографируем только цель со звездой; патрульные не спят и в кадр не годятся
+      if (this.selfieTarget && c !== this.selfieTarget) continue;
       if (c.selfieDone || c.inPool || !c.isSleeping()) continue;
       const d = Math.hypot(c.x - p.x, c.z - p.z);
       if (d > SELFIE_RANGE || d >= nearD) continue;
@@ -1469,6 +1509,8 @@ export class Game {
         side,
       };
       if (this.dom.crosshair) this.dom.crosshair.classList.add('hidden');
+      // Пока герой позирует, мышь свободна: игрок выбирает позу мышкой и жмёт «Снять кадр»
+      this.exitPointerLock();
       this.buildSelfieHud();
       this.sound.play('dodge', { vol: 0.3, rate: 1.4, minGap: 120 });
       this.clipPulse(0.3, '#ffffff', 'selfiePose');
@@ -1545,8 +1587,22 @@ export class Game {
       });
       d.selfiePoses.appendChild(btn);
     }
+    if (d.selfieSnap && !d.selfieSnap.dataset.bound) {
+      d.selfieSnap.dataset.bound = '1';
+      d.selfieSnap.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (this.selfiePose && !this.selfiePose.done) this.completeSelfie(this.selfiePose.croc);
+      });
+      // Клик по кнопке не должен уводить фокус с игры на Пробел
+      d.selfieSnap.addEventListener('mousedown', (e) => e.preventDefault());
+    }
     if (d.selfieTitle) d.selfieTitle.textContent = P.title;
     if (d.selfieHint) d.selfieHint.textContent = P.hint;
+    if (d.selfieSnap) {
+      d.selfieSnap.textContent = P.snap;
+      d.selfieSnap.disabled = false;
+    }
   }
 
   updateSelfieHud(sp, time = 0) {
@@ -1564,6 +1620,10 @@ export class Game {
         btn.classList.toggle('is-task', idx === this.selfieTask);
         btn.classList.toggle('is-ready', ready && idx === sp.pose);
       }
+    }
+    if (d.selfieSnap) {
+      d.selfieSnap.disabled = !!sp.done;
+      d.selfieSnap.classList.toggle('is-ready', ready && !sp.done);
     }
   }
 
@@ -1583,19 +1643,22 @@ export class Game {
     this.setSelfiePose(this.selfiePoseIdx + Math.sign(dir || 1));
   }
 
-  endSelfiePose() {
+  endSelfiePose(relock = true) {
     const sp = this.selfiePose;
     const shotDone = !!(sp && sp.done);
     if (sp && sp.croc) sp.croc.mouthOverride = null;
     this.selfiePose = null;
     this.selfieActive = null;
     if (this.dom.selfieHud) this.dom.selfieHud.classList.add('hidden');
+    this.dom.selfieSnap?.classList.remove('is-ready');
     if (this.mode === 'playing' && this.gameMode === 'selfie') {
       // После удачного кадра даём передышку: соседний спящий не съедает героя в ту же секунду.
       // За это время видно, куда идти, и можно зажать Shift, чтобы уйти тихо.
       if (shotDone) this.crocGrace = Math.max(this.crocGrace, SELFIE_GRACE);
       if (this.dom.crosshair) this.dom.crosshair.classList.remove('hidden');
       this.showFirstPersonView();
+      // Возвращаем захват мыши, если герой жив; если браузер не дал без клика - мышь и так работает
+      if (relock && !this.player.dead) this.lockPointer();
     }
   }
 
@@ -1609,6 +1672,12 @@ export class Game {
     if (!c || c.selfieDone || !sp || sp.croc !== c || sp.done) return false;
     const P = TEXTS.modes.popups;
     const PP = TEXTS.modes.selfiePoses;
+    // Фотографируется только крокодил со звездой: чужие кадры не засчитываются
+    if (this.selfieTarget && c !== this.selfieTarget) {
+      this.popup(this.frontPopupPos(1.9), P.selfieNotTarget, 'miss', P.selfieNotTargetSub);
+      this.sound.play('dodge', { vol: 0.24, rate: 0.8, minGap: 160 });
+      return false;
+    }
     // Сначала поза: не та поза - подсказка, какая нужна, и ничего больше
     if (sp.pose !== this.selfieTask) {
       const need = PP.names[this.selfieTask] || '';
@@ -1643,6 +1712,12 @@ export class Game {
     this.sound.play('snap', { vol: 0.85, rate: 1.25, minGap: 0 });
     this.sound.play('dodge', { vol: 0.7, rate: 1.75, minGap: 0 });
     this.trauma = Math.min(1, this.trauma + 0.08);
+    // Вспышка бьёт от объектива в сторону героя и крокодила: на миг светлеет вся сцена
+    this.camera.getWorldDirection(_selfieMouth);
+    this.flashLight.position.copy(this.camera.position).addScaledVector(_selfieMouth, 0.22);
+    this.flashLight.position.y += 0.28;
+    this.flashLight.intensity = SELFIE_FLASH_I;
+    this.flashLight.visible = true;
     this.selfieFlash = 1;
     this.clipPulse(0.55, '#ffffff', 'selfie');
     this.pushChat(`${P.selfie} ${poseName}`, true);
@@ -1683,6 +1758,19 @@ export class Game {
     const cam = this.camera;
     if (!renderer || !renderer.domElement || !cam) return null;
     const saved = this._hideForPhoto();
+    // Ночной кадр со вспышкой: на время рендера снимка поднимаем экспозицию и включаем
+    // мощный импульс света у камеры, иначе на фото остаётся чёрный квадрат
+    const savedExp = renderer.toneMappingExposure;
+    const fl = this.flashLight;
+    const flInt = fl.intensity;
+    const flVis = fl.visible;
+    const flPos = fl.position.clone();
+    cam.getWorldDirection(_selfieMouth);
+    fl.position.copy(cam.position).addScaledVector(_selfieMouth, 0.2);
+    fl.position.y += 0.3;
+    fl.intensity = SELFIE_FLASH_PHOTO_I;
+    fl.visible = true;
+    renderer.toneMappingExposure = Math.max(savedExp, 1.04) * SELFIE_FLASH_PHOTO_EXP;
     try {
       // Камера уже в ракурсе селфи-режима: рендерим полный кадр и вырезаем из него центр 9:16
       renderer.render(this.scene, cam);
@@ -1703,6 +1791,10 @@ export class Game {
       return null;
     } finally {
       for (const [o, v] of saved) o.visible = v;
+      fl.position.copy(flPos);
+      fl.intensity = flInt;
+      fl.visible = flVis;
+      renderer.toneMappingExposure = savedExp;
     }
   }
 
@@ -1715,7 +1807,7 @@ export class Game {
     }
     if (this.gameMode === 'selfie') {
       // Одна финальная фотография за смену: цель либо ждёт кадра, либо уже выполнена
-      const done = this.crocs.some((c) => c.selfieDone);
+      const done = !!(this.selfieTarget && this.selfieTarget.selfieDone);
       return { remaining: done ? 0 : 1, total: 1, progress: done ? 100 : 0 };
     }
     const remaining = this.landCount();
@@ -1726,7 +1818,7 @@ export class Game {
 
   objectiveDone() {
     if (this.gameMode === 'eggs') return !!this.eggsTotal && this.eggsLeft() === 0;
-    if (this.gameMode === 'selfie') return this.crocs.some((c) => c.selfieDone);
+    if (this.gameMode === 'selfie') return !!(this.selfieTarget && this.selfieTarget.selfieDone);
     return this.landCount() === 0;
   }
 
@@ -1770,6 +1862,73 @@ export class Game {
       if (c.labelEl) c.labelEl.remove();
     }
     this.crocs = [];
+    this.selfieTarget = null;
+    this.clearSelfieTargetRing();
+  }
+
+  /** Снять кольцо-метку с целевого крокодила селфи-режима. */
+  clearSelfieTargetRing() {
+    const ring = this.selfieTargetRing;
+    if (!ring) return;
+    this.scene.remove(ring);
+    ring.geometry.dispose();
+    ring.material.dispose();
+    this.selfieTargetRing = null;
+  }
+
+  /** Золотое кольцо под крокодилом-целью: видно, к кому красться через патрули. */
+  buildSelfieTargetRing() {
+    this.clearSelfieTargetRing();
+    const geo = new THREE.RingGeometry(0.92, 1.1, 44);
+    const mat = new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false, toneMapped: false });
+    const ring = new THREE.Mesh(geo, mat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.055;
+    ring.renderOrder = 1;
+    this.scene.add(ring);
+    this.selfieTargetRing = ring;
+  }
+
+  /** Маршрут патруля вокруг цели: три точки на суше в обход бассейна и забора. */
+  buildPatrolRoute(targetPt, i = 0) {
+    const pts = [];
+    const ok = (x, z) => {
+      if (Math.hypot(x, z) > ARENA.crocBound - 0.8) return false;
+      if (Math.hypot(x - ARENA.pool.x, z - ARENA.pool.z) < ARENA.pool.r + 1.3) return false;
+      if (Math.hypot(x - ARENA.playerStart.x, z - ARENA.playerStart.z) < 2.2) return false;
+      for (const q of pts) if (Math.hypot(x - q.x, z - q.z) < 2.4) return false;
+      return true;
+    };
+    const baseA = (i * 2.399) % (Math.PI * 2);
+    const r0 = 4.8 + (i % 3) * 1.5;
+    for (let k = 0; k < 3; k++) {
+      let placed = false;
+      for (let att = 0; att < 18 && !placed; att++) {
+        const a = baseA + k * 2.094 + (Math.floor(att / 2) + 1) * 0.42 * (att % 2 ? 1 : -1) + rand(-0.18, 0.18);
+        const rr = Math.max(2.6, r0 - Math.floor(att / 6) * 1.1);
+        let x = targetPt.x + Math.sin(a) * rr;
+        let z = targetPt.z + Math.cos(a) * rr;
+        const pdx = x - ARENA.pool.x;
+        const pdz = z - ARENA.pool.z;
+        const pd = Math.hypot(pdx, pdz) || 0.001;
+        const pmin = ARENA.pool.r + 1.5;
+        if (pd < pmin) {
+          x = ARENA.pool.x + (pdx / pd) * pmin;
+          z = ARENA.pool.z + (pdz / pd) * pmin;
+        }
+        const cr = Math.hypot(x, z) || 0.001;
+        const cmax = ARENA.crocBound - 1.0;
+        if (cr > cmax) {
+          x *= cmax / cr;
+          z *= cmax / cr;
+        }
+        if (!ok(x, z)) continue;
+        pts.push({ x, z });
+        placed = true;
+      }
+    }
+    if (pts.length >= 2) return pts;
+    return shuffled(SPAWN_POINTS).filter((q) => Math.hypot(q.x - targetPt.x, q.z - targetPt.z) > 3.2).slice(0, 3);
   }
 
   populateShift(n, demo = false) {
@@ -1808,6 +1967,11 @@ export class Game {
     const names = shuffled(CROC_NAMES);
     const baseHp = 3 + Math.floor((lvl - 1) / 2);
     const bossIndex = bossDef ? 0 : -1;
+    // Селфи-режим: один крокодил со звездой - цель съёмки, он спит. Остальные - бодрствующие
+    // патрульные с конусом зрения: к цели надо тихо прокрасться мимо них и не попасться на глаза
+    const selfieMode = !demo && gm === 'selfie';
+    const targetIdx = selfieMode ? Math.floor(Math.random() * count) : -1;
+    const targetPt = targetIdx >= 0 ? points[targetIdx] : null;
 
     const hooks = {
       onBite: (c, dmg) => this.handleBite(c, dmg),
@@ -1854,6 +2018,8 @@ export class Game {
         : baseHp;
       const name = isBoss && def ? def.name : names[i % names.length];
       const isGuard = !!p.guard;
+      const isTarget = i === targetIdx;
+      const isPatrol = selfieMode && !isTarget;
       const yaw = isGuard && guardNest
         ? Math.atan2(p.x - guardNest.x, p.z - guardNest.z) + rand(-0.2, 0.2)
         : Math.atan2(ARENA.playerStart.x - p.x, ARENA.playerStart.z - p.z) + rand(-0.25, 0.25);
@@ -1885,13 +2051,24 @@ export class Game {
         night: this.night,
         isGuard,
         armor: !!(def && def.armor),
-        sleepy: isGuard ? true : undefined,
+        sleepy: isGuard ? true : isPatrol ? false : isTarget ? true : undefined,
+        patrol: isPatrol,
+        patrolPts: isPatrol ? this.buildPatrolRoute(targetPt, i) : null,
         openMouth: isGuard ? false : this.night ? false : i === 1 || isBoss ? false : i === 0 ? true : undefined,
         hooks,
       });
 
+      if (isTarget) croc.selfieTarget = true;
       this.crocs.push(croc);
       this.createCrocLabel(croc);
+      if (isTarget) {
+        const nm = croc.labelEl && croc.labelEl.querySelector('.croc-label__name');
+        if (nm) nm.textContent = `★ ${croc.name}`;
+      }
+    }
+    if (selfieMode && this.crocs[targetIdx]) {
+      this.selfieTarget = this.crocs[targetIdx];
+      this.buildSelfieTargetRing();
     }
   }
 
@@ -2156,7 +2333,8 @@ export class Game {
       } else if (
         this.mode === 'playing' &&
         this.everLocked &&
-        performance.now() - this.lockAcquiredAt > 350
+        performance.now() - this.lockAcquiredAt > 350 &&
+        !(this.gameMode === 'selfie' && this.selfiePose)
       ) {
         // Короткий сбой захвата мыши (встроенный предпросмотр, iframe) не должен ставить игру на паузу
         this.pause();
@@ -2195,7 +2373,9 @@ export class Game {
       }
       if (e.button !== 0) return;
       e.preventDefault();
-      if (!this.isLocked()) this.lockPointer();
+      // В селфи-позе мышь свободна: выбирает позы и жмёт кнопку кадра, захват не возвращаем
+      const posingSelfie = this.gameMode === 'selfie' && !!this.selfiePose;
+      if (!this.isLocked() && !posingSelfie) this.lockPointer();
       // Одна кнопка на всё: удар, песок или бросок по ситуации. Зажатая ЛКМ продолжает махать
       if (this.pressAction() === 'swing') this.attackHeld = true;
       else this.attackHeld = false;
@@ -2580,6 +2760,11 @@ export class Game {
     if (this.selfiePose) this.endSelfiePose();
     this.selfieActive = null;
     this.selfieFlash = 0;
+    if (this.flashLight) {
+      this.flashLight.intensity = 0;
+      this.flashLight.visible = false;
+    }
+    if (this.dom.selfieFlash) this.dom.selfieFlash.style.opacity = '0';
     // Селфи: на старте смены выбирается нужная поза, а прошлый снимок с экрана результата убирается
     this.selfieTask = Math.floor(Math.random() * SELFIE_POSE_COUNT);
     this.selfiePhoto = null;
@@ -2916,7 +3101,7 @@ export class Game {
     this.deathStreak = this.streak || 0;
     this.streak = 0;
     this.clearEggs();
-    if (this.selfiePose) this.endSelfiePose();
+    if (this.selfiePose) this.endSelfiePose(false);
     this.selfieActive = null;
     this.clipPulse(1.0, '#ff4d6d', 'death');
     this.operatorShutUp();
@@ -5418,16 +5603,25 @@ export class Game {
     if (dt <= 0) return;
     // Стартовая пауза агрессии тикает только в самой игре, а не в меню, роликах и катсценах
     if (playerActive && this.crocGrace > 0) this.crocGrace = Math.max(0, this.crocGrace - dt);
+    const selfieCtx = this.mode === 'playing' && this.gameMode === 'selfie';
     const ctx = {
       playerPos: this.player,
       playerActive,
       // В селфи-позе герой замирает у пасти, поэтому считается тихим, даже если Shift отпущен
-      playerSneaking: !!this.keys.sneak || (this.gameMode === 'selfie' && !!this.selfiePose),
+      playerSneaking: !!this.keys.sneak || (selfieCtx && !!this.selfiePose),
       allowAggro: this.crocGrace <= 0,
       crocs: this.crocs,
+      // Селфи-режим: цель спит, а патрульные ходят вокруг и смотрят конусом
+      selfie: selfieCtx,
+      posing: selfieCtx && !!this.selfiePose,
       // Селфи-режим: подошёл к спящему без Shift - не погоня, а мгновенно съеден
-      onLoudWake:
-        this.mode === 'playing' && this.gameMode === 'selfie' ? (c) => this.selfieEaten(c) : undefined,
+      onLoudWake: selfieCtx ? (c) => this.selfieEaten(c) : undefined,
+      onPatrolSpot: (c) => {
+        if (!selfieCtx) return;
+        const P = TEXTS.modes.popups;
+        this.popup(new THREE.Vector3(c.x, 2.25 * c.worldScale + 0.5, c.z), P.selfieSpotted, 'fear', P.selfieSpottedSub);
+        this.trauma = Math.min(1, this.trauma + 0.18);
+      },
     };
     for (const c of this.crocs) c.update(dt, ctx);
   }
@@ -6605,9 +6799,11 @@ export class Game {
       const taskName = SP.names[this.selfieTask] || '';
       const sp = this.selfiePose;
       const poseName = sp ? SP.names[sp.pose] || '' : '';
+      const tgt = this.selfieTarget;
+      const tgtTag = tgt ? `★ ${tgt.name} · ` : '';
       if (sp && sp.done) modeText = `📸 ${poseName}`;
-      else if (sp && sp.pose !== this.selfieTask) modeText = `🤳 ${SP.task}: ${taskName} · ${poseName}`;
-      else modeText = `🤳 ${SP.task}: ${taskName}`;
+      else if (sp && sp.pose !== this.selfieTask) modeText = `${tgtTag}🤳 ${SP.task}: ${taskName} · ${poseName}`;
+      else modeText = `${tgtTag}🤳 ${SP.task}: ${taskName}`;
     } else if (gm === 'boss' && this.bossDef) {
       modeText = `👑 ${this.bossDef.name}: ${this.bossDef.trait}`;
     }
@@ -6698,6 +6894,10 @@ export class Game {
       } else if (c.state === 'flee') {
         cls += ' is-flee';
         status = label.flee;
+      } else if (c.patrol && c.state === 'patrol' && (c.watch || 0) > 0.08) {
+        // Патрульный присматривается: точки показывают, сколько осталось до погони
+        cls += ' is-stir';
+        status = `${label.watch} ${'•'.repeat(Math.max(1, Math.min(3, Math.ceil(c.watch * 3))))}`;
       } else if (c.isSleeping()) {
         cls += ' is-sleep';
         status = label.sleep;
@@ -6741,6 +6941,14 @@ export class Game {
   updateOverlays() {
     const d = this.dom;
     d.damageFlash.style.opacity = String(clamp(this.hurtFlash * 0.86, 0, 1));
+    // Вспышка селфи: белая пелена поверх мира и точечный свет у объектива
+    const sf = this.selfieFlash || 0;
+    if (d.selfieFlash) d.selfieFlash.style.opacity = String(clamp(Math.pow(sf, 1.5) * 0.96, 0, 1));
+    if (this.flashLight) {
+      const li = sf * sf * SELFIE_FLASH_I;
+      this.flashLight.intensity = li;
+      this.flashLight.visible = li > 0.02;
+    }
     const low = this.mode === 'playing' && this.player.hp <= 30 && this.player.hp > 0;
     if (low) {
       d.lowHealth.style.opacity = String(0.55 + 0.3 * Math.sin(performance.now() * 0.006));
@@ -7177,6 +7385,8 @@ export class Game {
     }
 
     const fxDt = slowActive && simDt > 0 ? simDt : realDt;
+    // Вспышка фотокамеры гаснет за ~0.4 с; свет и белый кадр живут по одному таймеру
+    if (this.selfieFlash > 0) this.selfieFlash = Math.max(0, this.selfieFlash - realDt * 2.6);
     this.world.update(simDt, time);
     this.fx.update(fxDt);
     this.updateCamera(realDt, time, false);

@@ -57,7 +57,7 @@ export default {
       selfie: {
         chip: '🤳 SELFIE',
         name: 'SELFIE WITH A CROCODILE',
-        desc: 'Sneak up quietly (Shift) to a sleeper from the front: the operator will stand in front of the hero, pick the pose from the task (Q/E or 1-6), let the hero freeze and take the shot (Space or LMB). You need one final photo per shift, and the shovel makes no noise in selfie mode.',
+        desc: 'Quietly (Shift) sneak past the patrolling guards to the crocodile marked with a star ★: they walk around and look with yellow cones, and if they notice the hero they give chase. At the target, approach from the front and slow down: the operator will stand opposite, pick the needed pose from the task with the mouse and press "Take shot" (Space or LMB). You need one photo of the target per shift, and the shovel makes no noise in selfie mode.',
       },
       sand: {
         chip: '🏖️ SAND',
@@ -86,9 +86,9 @@ export default {
         rule: 'Sneak up to the nest in the far corner (Shift - quiet step), aim and click an egg: keep it balanced with the mouse, bring it to the operator and throw it into his bag (LMB)',
       },
       selfie: {
-        label: '🤳 Selfies with sleepers',
+        label: '🤳 Selfie with the starred croc ★',
         word: 'selfies left',
-        rule: 'Approach a sleeper from the front (Shift - quiet step): the operator will stand opposite, pick the pose from the task (Q/E or 1-6), freeze and take the shot (Space or LMB)',
+        rule: 'Find the crocodile with a star ★ and sneak up to it from the front (Shift) past the patrolling guards with cones: pick the pose with the mouse and press "Take shot"',
       },
       sand: {
         label: '🏖️ Sand only',
@@ -139,10 +139,15 @@ export default {
       selfieWrongSub: (name) => `need the pose: ${name}`,
       selfieTooSoon: 'FREEZE!',
       selfieTooSoonSub: 'hold the pose for a second',
+      selfieSpotted: 'SPOTTED!',
+      selfieSpottedSub: 'the patrol is after you — run and hide',
+      selfieNotTarget: 'WRONG TARGET!',
+      selfieNotTargetSub: 'photograph the crocodile with a star ★',
     },
     selfiePoses: {
       title: '🤳 POSE FOR THE SHOT',
-      hint: 'Q / E or 1–9 — switch pose · Space or LMB — take the shot · S — step back',
+      hint: 'Pick the pose with the mouse · "Take shot" or Space/LMB · S — step back',
+      snap: '📸 Take shot',
       task: 'Task',
       photoAlt: 'Final selfie with a crocodile',
       names: [
@@ -350,6 +355,7 @@ export default {
       stunned: 'STUNNED',
       flee: 'RUNNING! CATCH IT!',
       sleep: 'SLEEPING · Z-z-z',
+      watch: 'WATCHING…',
       crit: 'CRIT! ⚡',
     },
   },
