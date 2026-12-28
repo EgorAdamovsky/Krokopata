@@ -2486,8 +2486,8 @@ export class Game {
     this._bossCutsceneSeen = false;
     this._nightCutsceneSeen = false;
     this.clearEggs();
-    // Первый запуск начинается не со слайдов, а с живой сцены: герой лезет через забор
-    this.startShift(1, opts.intro ? { climb: true } : {});
+    // Каждый забег начинается не со слайдов, а с живой сцены: герой лезет через забор
+    this.startShift(1, { climb: true });
   }
 
   setTutorialContent(night) {
@@ -2614,6 +2614,7 @@ export class Game {
 
     this._hudCache = {};
     this.updateHUD(true);
+    this.climbCutscene = opts.climb ? opts.cutscene || null : null;
 
     // Запись ролика стартует с самого начала смены, ещё до вступительной катсцены
     this.beginClip();
@@ -2645,7 +2646,8 @@ export class Game {
       cut = 'night';
       this._nightCutsceneSeen = true;
     }
-    this.startShift(n, { cutscene: cut });
+    // Каждая смена тоже начинается с перелаза через забор; катсцена босса или ночи идёт после него
+    this.startShift(n, { climb: true, cutscene: cut });
   }
 
   /** Основной вид в игре: от первого лица, модель героя скрыта, лопата в руках видна. */
@@ -2734,6 +2736,7 @@ export class Game {
     this.qteDodgeT = -1;
     this.ending = null;
     this.streak = 0;
+    this.climbCutscene = null;
     this.clearEggs();
     if (this.selfiePose) this.endSelfiePose();
     this.selfieActive = null;
@@ -3619,6 +3622,12 @@ export class Game {
       cy = lerp(cy, EYE, e);
       cz = lerp(cz, p.z, e);
     }
+    // Как только камера подходит вплотную к лицу, прячем модель героя: иначе она проезжает сквозь голову.
+    // Вид от первого лица включается в endClimb, там же возвращается лопата.
+    if (fpK > 0 && this.avatar && this.avatar.group.visible) {
+      const eyeDist = Math.hypot(cx - p.x, cy - EYE, cz - p.z);
+      if (eyeDist < 0.75) this.avatar.group.visible = false;
+    }
     cam.position.set(cx, cy, cz);
     cam.up.set(0, 1, 0);
     cam.lookAt(tx, ty, tz);
@@ -3660,6 +3669,13 @@ export class Game {
     } else if (this.friend && Math.hypot(this.friend.x - p.x, this.friend.z - p.z) > 5) {
       // Друг уже бежит следом: если отстал, ставим его на место у плеча
       this.friend.snapTo(p.x, p.z, p.yaw);
+    }
+    // Если на эту смену назначена катсцена (босс или ночь), показываем её после перелаза
+    if (this.climbCutscene) {
+      const cut = this.climbCutscene;
+      this.climbCutscene = null;
+      this.beginCutscene(cut, this.shift);
+      return;
     }
     this.operatorSay(this.night ? 'night' : 'start');
     this.lockPointer();
