@@ -52,7 +52,7 @@ export default {
       selfie: {
         chip: '🤳 SELFIE',
         name: 'SELFIE WITH A CROCODILE',
-        desc: 'Sneak up quietly (Shift) to a sleeper, strike a pose right at its jaws and take the shot: six poses — six-seven, head-in-jaws, peace-with-shovel, croc hug, double biceps and sweet dream. Wake it up — bonk it with the shovel and walk away: it falls asleep again.',
+        desc: 'Sneak up quietly (Shift) to a sleeper, strike a pose right at its jaws and take the shot: six poses - six-seven, head-in-jaws, peace-with-shovel, croc hug, double biceps and sweet dream. Make noise near a crocodile - you are eaten on the spot and it is over.',
       },
       sand: {
         chip: '🏖️ SAND',
@@ -83,7 +83,7 @@ export default {
       selfie: {
         label: '🤳 Selfies with sleepers',
         word: 'selfies left',
-        rule: 'Sneak up to a sleeper on Shift, pick a pose (Q/E or 1–6): the operator picks the angle — take the shot (Space or LMB)',
+        rule: 'Sneak up to a sleeper on Shift, pick a pose (Q/E or 1-6): the operator shoots over his shoulder - take the shot (Space or LMB). Noise or a swing nearby = eaten',
       },
       sand: {
         label: '🏖️ Sand only',
@@ -119,6 +119,7 @@ export default {
       selfieAim: 'hold the shot',
       selfieCalm: 'ASLEEP AGAIN',
       selfieCalmSub: 'you can take the photo now',
+      selfieEaten: 'Should have been quieter! Eaten.',
       onlySand: 'SAND ONLY!',
       onlySandSub: 'the shovel does not hit',
       onlyPoop: 'POOP ONLY!',

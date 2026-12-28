@@ -1017,6 +1017,11 @@ export class Crocodile {
             if (facing < -0.15) wake *= NIGHT.behindFactor;
             wake *= Math.min(1.15, this.aggroRadius / 8.2);
             if (dist < wake) {
+              // Селфи-режим: нарушил тишину рядом со спящим - мгновенно съеден, без погони
+              if (!sneaking && typeof ctx.onLoudWake === 'function') {
+                ctx.onLoudWake(this);
+                break;
+              }
               this.attackCooldown = rand(0.4, 0.7);
               this.setState('chase');
               this.hooks.onAggro?.(this);
