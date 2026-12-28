@@ -620,7 +620,13 @@ export class ClipRecorder {
   /** Выбрать камеру ролика: 'operator' или 'head'. Действует сразу, в том числе во время записи. */
   setClipCam(mode) {
     this.clipCam = mode === 'head' ? 'head' : 'operator';
-    if (this._headLamp) this._headLamp.visible = false;
+  }
+
+  /** Налобный фонарик героя: горит ночью в игре и попадает в ролик с камеры на лбу. */
+  setHeadLamp(on) {
+    const lamp = this._ensureHeadLamp();
+    if (lamp) lamp.visible = !!on;
+    return lamp;
   }
 
   /** Налобный фонарик на камере героя: тёплый луч вперёд, без теней. */
@@ -697,11 +703,14 @@ export class ClipRecorder {
       cam.updateProjectionMatrix();
     }
     cam.updateMatrixWorld(true);
-    // Ночью в режиме камеры на лбу включаем налобный фонарик только на время кадра ролика
+    // Ночью в режиме камеры на лбу включаем налобный фонарик на время кадра ролика,
+    // а после возвращаем прежнюю видимость: в игре он может гореть и так
     let headLamp = null;
+    let headLampWas = false;
     if (headMode && nightNow) {
       headLamp = this._ensureHeadLamp();
       if (headLamp) {
+        headLampWas = headLamp.visible;
         headLamp.visible = true;
         if (headLamp.target) headLamp.target.updateMatrixWorld(true);
       }
@@ -728,7 +737,7 @@ export class ClipRecorder {
       }
     }
     renderer.render(scene, cam);
-    if (headLamp) headLamp.visible = false;
+    if (headLamp) headLamp.visible = headLampWas;
     if (headMode) {
       cam.aspect = mainAspectWas;
       cam.updateProjectionMatrix();

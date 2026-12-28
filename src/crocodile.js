@@ -39,9 +39,11 @@ function taperedBoxGeometry(backW, backH, frontW, frontH, length) {
 }
 
 function turnToward(current, target, maxStep) {
-  const diff = wrapAngle(target - current);
-  if (Math.abs(diff) <= maxStep) return target;
-  return current + Math.sign(diff) * maxStep;
+  const from = Number.isFinite(current) ? current : 0;
+  const to = Number.isFinite(target) ? target : from;
+  const diff = wrapAngle(to - from);
+  if (Math.abs(diff) <= maxStep) return to;
+  return from + Math.sign(diff) * maxStep;
 }
 
 function addPart(parent, geometry, material, pos = [0, 0, 0], scale = [1, 1, 1], castShadow = false) {
@@ -95,7 +97,6 @@ export class Crocodile {
     this.patrolPts = opts.patrolPts || [];
     this.patrolIdx = 0;
     this.patrolWait = rand(0.4, 1.4);
-    this.patrolLook = this.yaw;
     this.patrolSpeed = opts.patrolSpeed ?? 1.45;
     this.visionRange = opts.visionRange ?? 6.4;
     this.visionHalf = opts.visionHalf ?? 0.6;
@@ -107,6 +108,8 @@ export class Crocodile {
     this.y = 0;
     this.yaw = opts.yaw ?? 0;
     this.targetYaw = this.yaw;
+    // База для осмотра на точке маршрута: обязательно после инициализации yaw
+    this.patrolLook = this.yaw;
 
     this.state = this.patrol ? 'patrol' : 'idle';
     this.stateTime = 0;
@@ -1126,6 +1129,10 @@ export class Crocodile {
         if (this.patrolWait > 0) {
           // На точке маршрута осматривается: морда медленно ходит из стороны в сторону
           this.patrolWait -= dt;
+          if (!Number.isFinite(this.patrolLook) || !Number.isFinite(this.yaw)) {
+            this.patrolLook = Number.isFinite(this.yaw) ? this.yaw : 0;
+            this.yaw = Number.isFinite(this.yaw) ? this.yaw : 0;
+          }
           this.yaw = turnToward(this.yaw, this.patrolLook + Math.sin(this.stateTime * 1.15 + this.id * 1.7) * 0.8, 1.1 * dt);
           this._syncCone();
           break;

@@ -61,9 +61,9 @@ const SELFIE_HOLD = 0.6;
 // Передышка после удачного кадра: соседние спящие не просыпаются от шагов, пока герой не отойдёт
 const SELFIE_GRACE = 3.0;
 // Яркость вспышки: в живой сцене (затухает за полсекунды) и на самом снимке
-const SELFIE_FLASH_I = 55;
-const SELFIE_FLASH_PHOTO_I = 95;
-const SELFIE_FLASH_PHOTO_EXP = 2.35;
+const SELFIE_FLASH_I = 28;
+const SELFIE_FLASH_PHOTO_I = 30;
+const SELFIE_FLASH_PHOTO_EXP = 1.35;
 // Вступление первого ролика: тиктокер перелазит через южный забор вольера.
 // Точки по оси Z: снаружи, у забора, приземление внутри, старт игрока.
 const CLIMB = {
@@ -650,6 +650,11 @@ export class Game {
     }
     const startLabel = document.getElementById('btnStartLabel');
     if (startLabel) startLabel.textContent = TEXTS.modes.button || TEXTS.title.start;
+    // В селфи-режиме ролик не записывается, поэтому выбор камеры ролика не нужен
+    const camRow = this.dom.clipCamPicker && typeof this.dom.clipCamPicker.closest === 'function'
+      ? this.dom.clipCamPicker.closest('.clip-cam-row')
+      : null;
+    if (camRow) camRow.classList.toggle('hidden', this.gameMode === 'selfie');
   }
 
   modeInfo() {
@@ -1424,19 +1429,6 @@ export class Game {
     }
     const p = this.player;
     const clock = typeof time === 'number' ? time : 0;
-    // Пульсирующее золотое кольцо под целью: видно, к кому красться через патрули
-    const tr = this.selfieTargetRing;
-    const tg = this.selfieTarget;
-    if (tr && tg) {
-      const on = !tg.selfieDone && !tg.inPool && tg.state !== 'dive' && tg.state !== 'swim';
-      tr.visible = on;
-      if (on) {
-        tr.position.set(tg.x, 0.055, tg.z);
-        const pulse = 1 + Math.sin(clock * 3.4) * 0.07;
-        tr.scale.setScalar((tg.worldScale / 0.8) * 1.55 * pulse);
-        tr.material.opacity = 0.62 + 0.26 * Math.sin(clock * 3.4);
-      }
-    }
     // Проснувшийся крокодил успокаивается, когда герой отошёл подальше: его снова можно сфотографировать
     // Патрульные сами возвращаются на маршрут в Crocodile.update, их не трогаем
     for (const c of this.crocs) {
@@ -1490,17 +1482,17 @@ export class Game {
         this.selfieActive = null;
         return;
       }
-      // Камера с оператором встанут впереди героя на оси «пасть -> герой», чуть в стороне:
-      // выбираем сторону сдвига, где больше места до забора и бассейна
+      // Камера встанет сбоку от пары: выбираем сторону, где ей просторнее
+      // (ближе к центру вольера и дальше от бассейна)
       const m0 = near.getMouthWorld(_selfieMouth);
-      let ax = p.x - m0.x;
-      let az = p.z - m0.z;
+      let ax = m0.x - near.x;
+      let az = m0.z - near.z;
       const al = Math.hypot(ax, az) || 1;
       ax /= al;
       az /= al;
       const probe = (s) => {
-        const px = p.x + ax * 3.4 - az * s * 0.9;
-        const pz = p.z + az * 3.4 + ax * s * 0.9;
+        const px = near.x - ax * 0.55 - az * s * 4.0;
+        const pz = near.z - az * 0.55 + ax * s * 4.0;
         const dp = Math.hypot(px - ARENA.pool.x, pz - ARENA.pool.z);
         const poolPen = Math.max(0, ARENA.pool.r + 1.4 - dp) * 4;
         return Math.hypot(px, pz) + poolPen;
@@ -1752,7 +1744,10 @@ export class Game {
     if (this.viewmodel && this.viewmodel.root) hide(this.viewmodel.root);
     if (this.eggCarryRig) hide(this.eggCarryRig);
     if (this.fx && this.fx.rings) for (const r of this.fx.rings) hide(r.mesh);
-    for (const c of this.crocs) hide(c.alertRing);
+    for (const c of this.crocs) {
+      hide(c.alertRing);
+      hide(c.visionCone);
+    }
     if (this.eggNest) hide(this.eggNest.ring);
     for (const eg of this.eggs) hide(eg.ring);
     return saved;
@@ -1778,21 +1773,31 @@ export class Game {
     fl.intensity = SELFIE_FLASH_PHOTO_I;
     fl.visible = true;
     renderer.toneMappingExposure = Math.max(savedExp, 1.04) * SELFIE_FLASH_PHOTO_EXP;
+    const gl = renderer.domElement;
+    const sw = gl.width;
+    const sh = gl.height;
+    const pr = renderer.getPixelRatio() || 1;
+    const savedAspect = cam.aspect;
+    const scissorWas = renderer.getScissorTest();
     try {
-      // Камера уже в ракурсе селфи-режима: рендерим полный кадр и вырезаем из него центр 9:16
-      renderer.render(this.scene, cam);
-      const gl = renderer.domElement;
-      const sw = gl.width;
-      const sh = gl.height;
       if (!sw || !sh) return null;
       const cw = Math.max(1, Math.round(Math.min(sw, (sh * 9) / 16)));
       const ch = Math.max(1, Math.round(Math.min(sh, (sw * 16) / 9)));
+      // Рендерим сразу вертикальный кадр 9:16: камера получает вертикальный aspect,
+      // а сцена рисуется в нижний левый угол буфера, откуда забираем готовый кадр
+      cam.aspect = 9 / 16;
+      cam.updateProjectionMatrix();
+      renderer.setScissorTest(true);
+      renderer.setViewport(0, 0, cw / pr, ch / pr);
+      renderer.setScissor(0, 0, cw / pr, ch / pr);
+      renderer.render(this.scene, cam);
       const out = document.createElement('canvas');
       out.width = 540;
       out.height = 960;
       const cx = out.getContext('2d');
       if (!cx) return null;
-      cx.drawImage(gl, Math.round((sw - cw) / 2), Math.round((sh - ch) / 2), cw, ch, 0, 0, 540, 960);
+      // В WebGL-буфере кадр лежит внизу, поэтому берём полосу от sh - ch
+      cx.drawImage(gl, 0, sh - ch, cw, ch, 0, 0, 540, 960);
       return out.toDataURL('image/jpeg', 0.92);
     } catch {
       return null;
@@ -1802,6 +1807,10 @@ export class Game {
       fl.intensity = flInt;
       fl.visible = flVis;
       renderer.toneMappingExposure = savedExp;
+      cam.aspect = savedAspect;
+      cam.updateProjectionMatrix();
+      renderer.setScissorTest(scissorWas);
+      if (sw && sh) renderer.setViewport(0, 0, sw / pr, sh / pr);
     }
   }
 
@@ -1870,30 +1879,6 @@ export class Game {
     }
     this.crocs = [];
     this.selfieTarget = null;
-    this.clearSelfieTargetRing();
-  }
-
-  /** Снять кольцо-метку с целевого крокодила селфи-режима. */
-  clearSelfieTargetRing() {
-    const ring = this.selfieTargetRing;
-    if (!ring) return;
-    this.scene.remove(ring);
-    ring.geometry.dispose();
-    ring.material.dispose();
-    this.selfieTargetRing = null;
-  }
-
-  /** Золотое кольцо под крокодилом-целью: видно, к кому красться через патрули. */
-  buildSelfieTargetRing() {
-    this.clearSelfieTargetRing();
-    const geo = new THREE.RingGeometry(0.92, 1.1, 44);
-    const mat = new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false, toneMapped: false });
-    const ring = new THREE.Mesh(geo, mat);
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.055;
-    ring.renderOrder = 1;
-    this.scene.add(ring);
-    this.selfieTargetRing = ring;
   }
 
   /** Маршрут патруля вокруг цели: три точки на суше в обход бассейна и забора. */
@@ -2076,7 +2061,6 @@ export class Game {
     }
     if (selfieMode && this.crocs[targetIdx]) {
       this.selfieTarget = this.crocs[targetIdx];
-      this.buildSelfieTargetRing();
     }
   }
 
@@ -2911,6 +2895,7 @@ export class Game {
     this.dom.muteBtn.classList.remove('hidden');
     this.dom.musicBtn.classList.remove('hidden');
     this.resetClip();
+    if (this.recorder && typeof this.recorder.setHeadLamp === 'function') this.recorder.setHeadLamp(false);
     if (this.app) {
       this.app.classList.remove('is-slowmo');
       this.app.classList.remove('is-super');
@@ -5820,52 +5805,97 @@ export class Game {
     const p = this.player;
     const c = sp.croc;
     const pose = sp.pose | 0;
-    const side = sp.side || 1;
     const mouth = c.getMouthWorld(_selfieMouth);
-    // Ось «пасть -> герой»: камера встаёт дальше по ней, за героем, лицом к нему
-    let fx = p.x - mouth.x;
-    let fz = p.z - mouth.z;
+    // Ось крокодила «центр -> морда»: камера встаёт сбоку от пары, чуть ближе к герою,
+    // поэтому в кадре морда спящего в профиль и герой рядом с ней, а не за спиной крокодила
+    let fx = mouth.x - c.x;
+    let fz = mouth.z - c.z;
     let fl = Math.hypot(fx, fz);
     if (fl < 0.05) {
-      fx = mouth.x - c.x;
-      fz = mouth.z - c.z;
-      fl = Math.hypot(fx, fz) || 1;
+      fx = Math.sin(c.yaw);
+      fz = Math.cos(c.yaw);
+      fl = 1;
     }
     fx /= fl;
     fz /= fl;
-    // Боковой сдвиг камеры от оси: кадр получается чуть в три четверти, а не плоским
-    const perpX = -fz * side;
-    const perpZ = fx * side;
     const CS = SELFIE_CAM[pose] || SELFIE_CAM[0];
-    const baseD = CS.d;
-    const D = baseD + Math.sin(time * 0.42 + 0.7) * 0.12;
-    const lat = 0.72 + Math.sin(time * 0.27 + 0.4) * 0.16;
-    let camX = p.x + fx * D + perpX * lat;
-    let camZ = p.z + fz * D + perpZ * lat;
-    // Не уходим за забор вольера, даже если пара стоит у самой ограды
+    // Точка между мордой и героем: ближе к герою, чтобы оба попали в вертикальный кадр
+    const midX = mouth.x * 0.42 + p.x * 0.58;
+    const midZ = mouth.z * 0.42 + p.z * 0.58;
+    const dist = CS.d + 0.8 + Math.sin(time * 0.42 + 0.7) * 0.1;
+    // Лёгкий уход камеры назад к хвосту: морда остаётся в профиль, а тело уходит вглубь кадра
+    const back = 0.55 + Math.sin(time * 0.27 + 0.4) * 0.08;
     const limR = ARENA.fenceRadius - 0.9;
-    const camR = Math.hypot(camX, camZ);
-    if (camR > limR) {
-      camX *= limR / camR;
-      camZ *= limR / camR;
-    }
-    const camY = CS.y + Math.sin(time * 0.55) * 0.035;
-    // Взгляд между героем и мордой: в кадре и лицо героя, и спящий крокодил за ним
-    const lookX = mouth.x * 0.42 + p.x * 0.58;
-    const lookZ = mouth.z * 0.42 + p.z * 0.58;
-    const lookY = (pose === 1 ? 0.96 : 1.04) + Math.sin(time * 0.5 + 0.3) * 0.02;
-    const fov = CS.fov;
-    // Оператор: между камерой и героем, чуть в стороне (через плечо), на переднем плане
-    let fu = lookX - camX;
-    let fzv = lookZ - camZ;
-    const fll = Math.hypot(fu, fzv) || 1;
-    fu /= fll;
-    fzv /= fll;
-    // Правый вектор камеры в плане (экранное «вправо»)
-    const rx = -fzv;
-    const rz = fu;
-    const near = 1.95;
-    const rightOff = pose === 1 ? 0.38 : 0.44;
+    const poolMin = ARENA.pool.r + 0.9;
+    const fit = (s) => {
+      let x = midX - fx * back - fz * s * dist;
+      let z = midZ - fz * back + fx * s * dist;
+      // Не уходим за забор и не встаём в бассейн, даже если крокодил лежит у края
+      const r = Math.hypot(x, z);
+      if (r > limR) {
+        x *= limR / r;
+        z *= limR / r;
+      }
+      const pdx = x - ARENA.pool.x;
+      const pdz = z - ARENA.pool.z;
+      const pd = Math.hypot(pdx, pdz) || 0.001;
+      if (pd < poolMin) {
+        x = ARENA.pool.x + (pdx / pd) * poolMin;
+        z = ARENA.pool.z + (pdz / pd) * poolMin;
+      }
+      const camR = Math.hypot(x, z);
+      const poolD = Math.hypot(x - ARENA.pool.x, z - ARENA.pool.z);
+      // Сторона, где камере просторнее: ближе к центру вольера и дальше от бассейна
+      return { x, z, score: camR + Math.max(0, poolMin + 0.7 - poolD) * 4 };
+    };
+    // Взгляд ближе к морде, чем к герою: голова спящего в центре кадра, герой рядом слева
+    const lookX = mouth.x * 0.82 + p.x * 0.18;
+    const lookZ = mouth.z * 0.82 + p.z * 0.18;
+    const lookY = (pose === 1 ? 0.76 : 0.81) + Math.sin(time * 0.5 + 0.3) * 0.02;
+    const fov = CS.fov + 4;
+    // Оператор: на переднем плане у самого правого края кадра, чтобы не заслонять пару
+    const near = 1.35;
+    const rightOff = 1.12;
+    const opLim = ARENA.fenceRadius - 0.8;
+    const opPoolMin = ARENA.pool.r + 0.6;
+    const build = (s) => {
+      const f = fit(s);
+      let ux = lookX - f.x;
+      let uz = lookZ - f.z;
+      const ul = Math.hypot(ux, uz) || 1;
+      ux /= ul;
+      uz /= ul;
+      const rx = -uz;
+      const rz = ux;
+      let opX = f.x + ux * near + rx * rightOff;
+      let opZ = f.z + uz * near + rz * rightOff;
+      // Оператор тоже не встаёт в бассейн и не уходит за забор: иначе его прижимает к камере
+      const or = Math.hypot(opX, opZ);
+      if (or > opLim) {
+        opX *= opLim / or;
+        opZ *= opLim / or;
+      }
+      const odx = opX - ARENA.pool.x;
+      const odz = opZ - ARENA.pool.z;
+      const od = Math.hypot(odx, odz) || 0.001;
+      if (od < opPoolMin) {
+        opX = ARENA.pool.x + (odx / od) * opPoolMin;
+        opZ = ARENA.pool.z + (odz / od) * opPoolMin;
+      }
+      const sep = Math.hypot(opX - f.x, opZ - f.z);
+      // Сторона, где и камере, и оператору просторнее (оператор не сливается с камерой)
+      const score = f.score + (sep < 1.15 ? (1.15 - sep) * 8 : 0) + (sep < 0.8 ? 10 : 0);
+      return { x: f.x, z: f.z, opX, opZ, score };
+    };
+    const s0 = sp.side || 1;
+    const a = build(s0);
+    const b = build(-s0);
+    const useB = b.score + 0.35 < a.score;
+    const pick = useB ? b : a;
+    const side = useB ? -s0 : s0;
+    const camX = pick.x;
+    const camZ = pick.z;
+    const camY = CS.y + 0.18 + Math.sin(time * 0.55) * 0.035;
     return {
       camX,
       camY,
@@ -5875,8 +5905,8 @@ export class Game {
       lookZ,
       fov,
       side,
-      opX: camX + fu * near + rx * rightOff,
-      opZ: camZ + fzv * near + rz * rightOff,
+      opX: pick.opX,
+      opZ: pick.opZ,
     };
   }
 
@@ -6739,8 +6769,9 @@ export class Game {
 
   /** Реплика друга-оператора: строка в чат (и в оверлей ролика) плюс озвучка браузером. */
   operatorSay(kind, opts = {}) {
-    // Камера ролика на лбу героя: вместо реплик оператора звучат личные комментарии героя
-    if (this.clipCam === 'head') return this.heroSay(kind, opts);
+    // Камера ролика на лбу героя: вместо реплик оператора звучат личные комментарии героя.
+    // В селфи-режиме ролика нет, там всегда снимает оператор
+    if (this.clipCam === 'head' && this.gameMode !== 'selfie') return this.heroSay(kind, opts);
     const lines = OPERATOR.lines[kind];
     if (!lines || !lines.length) return false;
     if (this.mode === 'title' || this.mode === 'trailer' || this.mode === 'paused' || this.mode === 'cutscene') return false;
@@ -7078,17 +7109,26 @@ export class Game {
     }
   }
 
+  /** Налобный фонарик: ночью горит в виде от первого лица героя (и в кадре ролика с камеры на лбу). */
+  updateHeadLamp() {
+    const rec = this.recorder;
+    if (!rec || typeof rec.setHeadLamp !== 'function') return;
+    const firstPerson = this.mode === 'playing' && this.night && !(this.gameMode === 'selfie' && this.selfiePose);
+    rec.setHeadLamp(firstPerson);
+  }
+
   updateOverlays() {
     const d = this.dom;
     d.damageFlash.style.opacity = String(clamp(this.hurtFlash * 0.86, 0, 1));
     // Вспышка селфи: белая пелена поверх мира и точечный свет у объектива
     const sf = this.selfieFlash || 0;
-    if (d.selfieFlash) d.selfieFlash.style.opacity = String(clamp(Math.pow(sf, 1.5) * 0.96, 0, 1));
+    if (d.selfieFlash) d.selfieFlash.style.opacity = String(clamp(Math.pow(sf, 1.5) * 0.62, 0, 1));
     if (this.flashLight) {
       const li = sf * sf * SELFIE_FLASH_I;
       this.flashLight.intensity = li;
       this.flashLight.visible = li > 0.02;
     }
+    this.updateHeadLamp();
     const low = this.mode === 'playing' && this.player.hp <= 30 && this.player.hp > 0;
     if (low) {
       d.lowHealth.style.opacity = String(0.55 + 0.3 * Math.sin(performance.now() * 0.006));
