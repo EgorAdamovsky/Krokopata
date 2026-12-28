@@ -1454,6 +1454,150 @@ export function createFriend(scene) {
 //  МОДЕЛЬ ТИКТОКЕРА (видна только в кадре друга)
 // ============================================================
 
+// Селфи-позы героя. Каждая - функция от (look, sway): look 0..1 плавно меняется
+// во времени, sway - лёгкое покачивание. Поля:
+// u - наклон корпуса [x,y,z], h - голова [x,y,z],
+// ls/le - левое плечо [x,y,z] и локоть, rs/re - правое плечо и локоть,
+// ll/lr - ноги [бедро x, бедро z, колено x],
+// keepR - правую руку не трогать (держит лопату), shovel - показывать лопату,
+// lookK - сила взгляда в камеру (1 - смотрит прямо в объектив).
+const AV_SELFIE_POSES = 16;
+const SELFIE_POSES = [
+  // 0. Сикс-севен: вес на одну ногу, руки-весы на разной высоте
+  (look, sway) => ({
+    u: [-0.06 + 0.07 * look, -0.28, 0.2 + sway],
+    h: [0.08, 0.22, -0.14 - sway * 0.6],
+    ls: [-1.05 + 0.12 * look, 0.1, -0.75], le: 1.35,
+    rs: [-0.55 - 0.12 * look, -0.15, 0.5], re: 1.1,
+    ll: [0.1, 0, 0], lr: [-0.06, 0.18, -0.62],
+  }),
+  // 1. Голова в пасть: наклон вперёд, руки за спиной
+  (look, sway) => ({
+    u: [-0.92, 0, sway * 0.35],
+    h: [-0.28, 0, 0.06],
+    ls: [0.85, 0.1, -0.32], le: 0.25,
+    rs: [0.8, -0.1, 0.34], re: 0.25,
+    ll: [0.22, 0, -0.34], lr: [0.16, 0, -0.3],
+    lookK: 0.8,
+  }),
+  // 2. Мир с лопатой: лопата в правой руке, левая поднята знаком V, лёгкий крен
+  (look, sway) => ({
+    u: [-0.04, 0.14, -0.12 + sway * 0.6],
+    h: [-0.04, -0.12, 0.12 + sway * 0.5],
+    ls: [-2.3, 0.25, -0.62], le: 1.2,
+    ll: [0, -0.08, 0], lr: [0, 0.08, 0],
+    keepR: true, shovel: true,
+  }),
+  // 3. Обнимашки: щекой к морде, обе руки обнимают
+  (look, sway) => ({
+    u: [-0.3 + 0.04 * look, 0.12, 0.14 + sway * 0.5],
+    h: [0.12, 0.3, -0.2 - sway * 0.3],
+    ls: [-1.15, 0.2, -0.42], le: 1.35,
+    rs: [-1.15, -0.2, 0.42], re: 1.35,
+    ll: [-0.08, 0, 0], lr: [0.14, 0, -0.28],
+    lookK: 0.55,
+  }),
+  // 4. Двойной бицепс: грудь колесом, локти вверх, ноги пошире
+  (look, sway) => ({
+    u: [0.16 + 0.03 * look, 0, sway * 0.35],
+    h: [-0.08, 0, 0],
+    ls: [-2.05, 0.3, -0.95], le: 2.05,
+    rs: [-2.05, -0.3, 0.95], re: 2.05,
+    ll: [0, -0.14, 0], lr: [0, 0.14, 0],
+  }),
+  // 5. Сладкий сон: ладошки под щёку, голова набок, нога в отставку
+  (look, sway) => ({
+    u: [0.08 + 0.03 * look, -0.06, 0.12 + sway * 0.4],
+    h: [0.18, 0.1, 0.42 + sway * 0.3],
+    ls: [-1.22, -0.3, 0.42], le: 1.95,
+    rs: [-1.22, 0.3, -0.42], re: 1.95,
+    ll: [0.06, 0, 0], lr: [-0.1, 0.16, -0.4],
+    lookK: 0.65,
+  }),
+  // 6. Пистолетики: оба указательных ствола в объектив, корпус чуть назад
+  (look, sway) => ({
+    u: [0.06, 0.1, -0.06 + sway * 0.4],
+    h: [-0.02, 0.06, 0.05],
+    ls: [-1.5 + 0.04 * look, 0.18, -0.16], le: 0.22,
+    rs: [-1.5 - 0.04 * look, -0.18, 0.16], re: 0.22,
+    ll: [0.08, 0, 0], lr: [-0.12, 0.12, -0.28],
+  }),
+  // 7. Сердечко: руки домиком над головой, одна нога поджата
+  (look, sway) => ({
+    u: [-0.05 + 0.02 * look, 0, sway * 0.3],
+    h: [0.05, 0, -sway * 0.4],
+    ls: [-2.7, 0.22, 0.62], le: 0.95,
+    rs: [-2.7, -0.22, -0.62], re: 0.95,
+    ll: [0.06, 0, 0], lr: [-0.06, 0.16, -0.5],
+  }),
+  // 8. Козырёк: правая рука у кепки, левая на поясе, спина прямая
+  (look, sway) => ({
+    u: [-0.07, 0.05, sway * 0.25],
+    h: [0.04, 0.04, 0.04],
+    ls: [0.18, 0.35, -0.78], le: 1.72,
+    rs: [-1.7, -0.35, 1.02], re: 2.45,
+    ll: [0.06, -0.04, 0], lr: [0, 0.08, 0],
+  }),
+  // 9. Супермен: руки в боки, грудь вперёд, ноги на ширине плеч
+  (look, sway) => ({
+    u: [0.14 + 0.02 * look, 0, sway * 0.3],
+    h: [-0.06, 0, 0],
+    ls: [0.16, 0.42, -0.86], le: 1.9,
+    rs: [0.16, -0.42, 0.86], re: 1.9,
+    ll: [0, -0.18, 0], lr: [0, 0.18, 0],
+  }),
+  // 10. Звезда: руки и ноги в стороны, как звезда на песке
+  (look, sway) => ({
+    u: [0.04, 0, sway * 0.3],
+    h: [-0.04, 0, -sway * 0.3],
+    ls: [0, 0.15, -1.58], le: 0.12,
+    rs: [0, -0.15, 1.58], re: 0.12,
+    ll: [0, -0.44, 0], lr: [0, 0.44, 0],
+  }),
+  // 11. Рок-звезда: козырные рожки вверх, корпус назад, нога вперёд
+  (look, sway) => ({
+    u: [-0.14 + 0.03 * look, 0.08, -0.08 + sway * 0.55],
+    h: [0.12, 0.05, 0.08],
+    ls: [-2.5, 0.2, -0.62], le: 1.6,
+    rs: [-2.0, -0.2, 0.82], re: 1.85,
+    ll: [0.12, 0, 0], lr: [-0.12, 0.16, -0.36],
+  }),
+  // 12. Лапки-царапки: наклон к камере, руки-когти у лица
+  (look, sway) => ({
+    u: [-0.28 + 0.03 * look, 0, 0.06 + sway * 0.35],
+    h: [0.2, 0, -0.12 - sway * 0.4],
+    ls: [-1.85, 0.36, -0.2], le: 2.15,
+    rs: [-1.85, -0.36, 0.2], re: 2.15,
+    ll: [0.2, -0.04, -0.42], lr: [0.12, 0.04, -0.36],
+    lookK: 0.85,
+  }),
+  // 13. Йога: поза дерева, ладони вместе над головой
+  (look, sway) => ({
+    u: [-0.03, 0, sway * 0.35],
+    h: [-0.04, 0, 0.06],
+    ls: [-2.75, 0.2, 0.42], le: 0.85,
+    rs: [-2.75, -0.2, -0.42], re: 0.85,
+    ll: [0, 0, 0], lr: [-0.42, 0.46, -1.45],
+  }),
+  // 14. Поклон: глубокий наклон вперёд, левая рука отведена назад, правая у пояса
+  (look, sway) => ({
+    u: [-1.02, 0.1, sway * 0.25],
+    h: [0.3, 0, 0.04],
+    ls: [1.05, 0.3, -0.55], le: 0.3,
+    rs: [-1.1, -0.5, 0.2], re: 1.5,
+    ll: [0.1, 0, 0], lr: [0.28, 0, -0.55],
+    lookK: 0.9,
+  }),
+  // 15. Самолётик: руки-крылья в стороны, корпус и голова с креном набок
+  (look, sway) => ({
+    u: [-0.04, 0, -0.3 + sway * 0.3],
+    h: [0.04, 0.18, 0.3],
+    ls: [0, 0.1, -1.55], le: 0.15,
+    rs: [0, -0.1, 1.55], re: 0.15,
+    ll: [0.05, -0.1, 0], lr: [0.3, 0.25, -0.3],
+  }),
+];
+
 export function createAvatar(scene) {
   const root = new THREE.Group();
   root.name = 'avatar';
@@ -1526,6 +1670,7 @@ export function createAvatar(scene) {
 
   // Голова: шея, гранёный череп, уши, нос, глаза, нахмуренные брови, ухмылка и красная кепка
   const head = new THREE.Group();
+  head.name = 'avatarHead';
   head.position.set(0, 0.63, 0);
   head.add(lowCyl(0.048, 0.056, 0.12, skin, 0, 0, 0, 6));
   head.add(ico(0.145, skin, 0, 0.155, 0, 0.93, 1.08, 0.95, 1));
@@ -2387,160 +2532,63 @@ export function createAvatar(scene) {
       tiltZ += (wantTilt - tiltZ) * (1 - Math.exp(-stepDt * 26));
 
       // Селфи-режим: герой позирует перед камерой у морды спящего крокодила.
-      // Позы: 0 — «сикс-севен», 1 — «голова в пасть», 2 — «мир с лопатой»,
-      // 3 — «обнимашки», 4 — «двойной бицепс», 5 — «сладкий сон»
+      // Позы заданы таблицей SELFIE_POSES, лопата остаётся только в позе «Мир с лопатой»,
+      // а голова в каждой позе сама доворачивается в сторону объектива.
       const selfieTgt = st.selfieK ? clamp(st.selfieK, 0, 1) : 0;
       selfieCur += (selfieTgt - selfieCur) * (1 - Math.exp(-stepDt * 9));
       if (Math.abs(selfieCur - selfieTgt) < 0.002) selfieCur = selfieTgt;
       const sk = selfieCur;
       if (sk > 0.002) {
-        const sp = (((st.selfiePose | 0) % 6) + 6) % 6;
+        const sp = (((st.selfiePose | 0) % AV_SELFIE_POSES) + AV_SELFIE_POSES) % AV_SELFIE_POSES;
         const look = 0.5 - 0.5 * Math.cos(time * 2.2);
         const sway = Math.sin(time * 2.1) * 0.05;
         const lerpA = (a, b, k) => a + (b - a) * k;
-        if (sp === 0) {
-          // «Сикс-севен»: вес на одну ногу, корпус с наклоном, руки-весы на разной высоте
-          upper.rotation.x = lerpA(upper.rotation.x, -0.06 + 0.07 * look, sk);
-          upper.rotation.y = lerpA(upper.rotation.y, -0.28, sk);
-          upper.rotation.z = lerpA(upper.rotation.z, 0.2 + sway, sk);
-          head.rotation.x = lerpA(head.rotation.x, 0.08, sk);
-          head.rotation.y = lerpA(head.rotation.y, 0.22, sk);
-          head.rotation.z = lerpA(head.rotation.z, -0.14 - sway * 0.6, sk);
-          legL.hip.rotation.x = lerpA(legL.hip.rotation.x, 0.1, sk);
-          legR.hip.rotation.x = lerpA(legR.hip.rotation.x, -0.06, sk);
-          legR.hip.rotation.z = lerpA(legR.hip.rotation.z, 0.18, sk);
-          legR.knee.rotation.x = lerpA(legR.knee.rotation.x, -0.62, sk);
-          _avEuler.set(-1.05 + 0.12 * look, 0.1, -0.75, 'XYZ');
+        const pd = SELFIE_POSES[sp](look, sway);
+        upper.rotation.x = lerpA(upper.rotation.x, pd.u[0], sk);
+        upper.rotation.y = lerpA(upper.rotation.y, pd.u[1], sk);
+        upper.rotation.z = lerpA(upper.rotation.z, pd.u[2], sk);
+        head.rotation.x = lerpA(head.rotation.x, pd.h[0], sk);
+        head.rotation.y = lerpA(head.rotation.y, pd.h[1], sk);
+        head.rotation.z = lerpA(head.rotation.z, pd.h[2], sk);
+        legL.hip.rotation.x = lerpA(legL.hip.rotation.x, pd.ll[0], sk);
+        legL.hip.rotation.z = lerpA(legL.hip.rotation.z, pd.ll[1], sk);
+        legL.knee.rotation.x = lerpA(legL.knee.rotation.x, pd.ll[2], sk);
+        legR.hip.rotation.x = lerpA(legR.hip.rotation.x, pd.lr[0], sk);
+        legR.hip.rotation.z = lerpA(legR.hip.rotation.z, pd.lr[1], sk);
+        legR.knee.rotation.x = lerpA(legR.knee.rotation.x, pd.lr[2], sk);
+        _avEuler.set(pd.ls[0], pd.ls[1], pd.ls[2], 'XYZ');
+        _avProcS.setFromEuler(_avEuler);
+        _avEuler.set(pd.le, 0, 0, 'XYZ');
+        _avProcE.setFromEuler(_avEuler);
+        armL.shoulder.quaternion.slerp(_avProcS, sk);
+        armL.elbow.quaternion.slerp(_avProcE, sk);
+        armL.wrist.quaternion.slerp(_avIdQ, sk);
+        if (!pd.keepR) {
+          _avEuler.set(pd.rs[0], pd.rs[1], pd.rs[2], 'XYZ');
           _avProcS.setFromEuler(_avEuler);
-          _avEuler.set(1.35, 0, 0, 'XYZ');
-          _avProcE.setFromEuler(_avEuler);
-          armL.shoulder.quaternion.slerp(_avProcS, sk);
-          armL.elbow.quaternion.slerp(_avProcE, sk);
-          armL.wrist.quaternion.slerp(_avIdQ, sk);
-          _avEuler.set(-0.55 - 0.12 * look, -0.15, 0.5, 'XYZ');
-          _avProcS.setFromEuler(_avEuler);
-          _avEuler.set(1.1, 0, 0, 'XYZ');
-          _avProcE.setFromEuler(_avEuler);
-          armR.shoulder.quaternion.slerp(_avProcS, sk);
-          armR.elbow.quaternion.slerp(_avProcE, sk);
-          armR.wrist.quaternion.slerp(_avIdQ, sk);
-          shovel.visible = false;
-        } else if (sp === 1) {
-          // «Голова в пасть»: герой наклоняется вперёд, руки за спиной, голова у раскрытой пасти
-          upper.rotation.x = lerpA(upper.rotation.x, -0.92, sk);
-          upper.rotation.y = lerpA(upper.rotation.y, 0, sk);
-          upper.rotation.z = lerpA(upper.rotation.z, sway * 0.35, sk);
-          head.rotation.x = lerpA(head.rotation.x, -0.28, sk);
-          head.rotation.y = lerpA(head.rotation.y, 0, sk);
-          head.rotation.z = lerpA(head.rotation.z, 0.06, sk);
-          legL.hip.rotation.x = lerpA(legL.hip.rotation.x, 0.22, sk);
-          legR.hip.rotation.x = lerpA(legR.hip.rotation.x, 0.16, sk);
-          legL.knee.rotation.x = lerpA(legL.knee.rotation.x, -0.34, sk);
-          legR.knee.rotation.x = lerpA(legR.knee.rotation.x, -0.3, sk);
-          _avEuler.set(0.85, 0.1, -0.32, 'XYZ');
-          _avProcS.setFromEuler(_avEuler);
-          _avEuler.set(0.25, 0, 0, 'XYZ');
-          _avProcE.setFromEuler(_avEuler);
-          armL.shoulder.quaternion.slerp(_avProcS, sk);
-          armL.elbow.quaternion.slerp(_avProcE, sk);
-          armL.wrist.quaternion.slerp(_avIdQ, sk);
-          _avEuler.set(0.8, -0.1, 0.34, 'XYZ');
-          _avProcS.setFromEuler(_avEuler);
-          _avEuler.set(0.25, 0, 0, 'XYZ');
+          _avEuler.set(pd.re, 0, 0, 'XYZ');
           _avProcE.setFromEuler(_avEuler);
           armR.shoulder.quaternion.slerp(_avProcS, sk);
           armR.elbow.quaternion.slerp(_avProcE, sk);
           armR.wrist.quaternion.slerp(_avIdQ, sk);
-          shovel.visible = false;
-        } else if (sp === 2) {
-          // «Мир с лопатой»: лопата на плече, левая рука поднята знаком V, лёгкий крен
-          upper.rotation.x = lerpA(upper.rotation.x, -0.04, sk);
-          upper.rotation.y = lerpA(upper.rotation.y, 0.14, sk);
-          upper.rotation.z = lerpA(upper.rotation.z, -0.12 + sway * 0.6, sk);
-          head.rotation.x = lerpA(head.rotation.x, -0.04, sk);
-          head.rotation.y = lerpA(head.rotation.y, -0.12, sk);
-          head.rotation.z = lerpA(head.rotation.z, 0.12 + sway * 0.5, sk);
-          legL.hip.rotation.z = lerpA(legL.hip.rotation.z, -0.08, sk);
-          legR.hip.rotation.z = lerpA(legR.hip.rotation.z, 0.08, sk);
-          _avEuler.set(-2.15, 0.25, -0.42, 'XYZ');
-          _avProcS.setFromEuler(_avEuler);
-          _avEuler.set(1.5, 0, 0, 'XYZ');
-          _avProcE.setFromEuler(_avEuler);
-          armL.shoulder.quaternion.slerp(_avProcS, sk);
-          armL.elbow.quaternion.slerp(_avProcE, sk);
-          armL.wrist.quaternion.slerp(_avIdQ, sk);
-        } else if (sp === 3) {
-          // «Обнимашки»: герой прижимается щекой к морде и обнимает её обеими руками
-          upper.rotation.x = lerpA(upper.rotation.x, -0.3 + 0.04 * look, sk);
-          upper.rotation.y = lerpA(upper.rotation.y, 0.12, sk);
-          upper.rotation.z = lerpA(upper.rotation.z, 0.14 + sway * 0.5, sk);
-          head.rotation.x = lerpA(head.rotation.x, 0.12, sk);
-          head.rotation.y = lerpA(head.rotation.y, 0.3, sk);
-          head.rotation.z = lerpA(head.rotation.z, -0.2 - sway * 0.3, sk);
-          legL.hip.rotation.x = lerpA(legL.hip.rotation.x, -0.08, sk);
-          legR.hip.rotation.x = lerpA(legR.hip.rotation.x, 0.14, sk);
-          legR.knee.rotation.x = lerpA(legR.knee.rotation.x, -0.28, sk);
-          _avEuler.set(-1.15, 0.2, -0.42, 'XYZ');
-          _avProcS.setFromEuler(_avEuler);
-          _avEuler.set(1.35, 0, 0, 'XYZ');
-          _avProcE.setFromEuler(_avEuler);
-          armL.shoulder.quaternion.slerp(_avProcS, sk);
-          armL.elbow.quaternion.slerp(_avProcE, sk);
-          armL.wrist.quaternion.slerp(_avIdQ, sk);
-          _avEuler.set(-1.15, -0.2, 0.42, 'XYZ');
-          _avProcS.setFromEuler(_avEuler);
-          armR.shoulder.quaternion.slerp(_avProcS, sk);
-          armR.elbow.quaternion.slerp(_avProcE, sk);
-          armR.wrist.quaternion.slerp(_avIdQ, sk);
-          shovel.visible = false;
-        } else if (sp === 4) {
-          // «Двойной бицепс»: грудь колесом, оба локтя вверх, ноги пошире
-          upper.rotation.x = lerpA(upper.rotation.x, 0.16 + 0.03 * look, sk);
-          upper.rotation.y = lerpA(upper.rotation.y, 0, sk);
-          upper.rotation.z = lerpA(upper.rotation.z, sway * 0.35, sk);
-          head.rotation.x = lerpA(head.rotation.x, -0.08, sk);
-          head.rotation.y = lerpA(head.rotation.y, 0, sk);
-          head.rotation.z = lerpA(head.rotation.z, 0, sk);
-          legL.hip.rotation.z = lerpA(legL.hip.rotation.z, -0.14, sk);
-          legR.hip.rotation.z = lerpA(legR.hip.rotation.z, 0.14, sk);
-          _avEuler.set(-2.05, 0.3, -0.95, 'XYZ');
-          _avProcS.setFromEuler(_avEuler);
-          _avEuler.set(2.05, 0, 0, 'XYZ');
-          _avProcE.setFromEuler(_avEuler);
-          armL.shoulder.quaternion.slerp(_avProcS, sk);
-          armL.elbow.quaternion.slerp(_avProcE, sk);
-          armL.wrist.quaternion.slerp(_avIdQ, sk);
-          _avEuler.set(-2.05, -0.3, 0.95, 'XYZ');
-          _avProcS.setFromEuler(_avEuler);
-          armR.shoulder.quaternion.slerp(_avProcS, sk);
-          armR.elbow.quaternion.slerp(_avProcE, sk);
-          armR.wrist.quaternion.slerp(_avIdQ, sk);
-          shovel.visible = false;
-        } else {
-          // «Сладкий сон»: ладошки под щёку, голова набок, одна нога в отставку
-          upper.rotation.x = lerpA(upper.rotation.x, 0.08 + 0.03 * look, sk);
-          upper.rotation.y = lerpA(upper.rotation.y, -0.06, sk);
-          upper.rotation.z = lerpA(upper.rotation.z, 0.12 + sway * 0.4, sk);
-          head.rotation.x = lerpA(head.rotation.x, 0.18, sk);
-          head.rotation.y = lerpA(head.rotation.y, 0.1, sk);
-          head.rotation.z = lerpA(head.rotation.z, 0.42 + sway * 0.3, sk);
-          legL.hip.rotation.x = lerpA(legL.hip.rotation.x, 0.06, sk);
-          legR.hip.rotation.x = lerpA(legR.hip.rotation.x, -0.1, sk);
-          legR.hip.rotation.z = lerpA(legR.hip.rotation.z, 0.16, sk);
-          legR.knee.rotation.x = lerpA(legR.knee.rotation.x, -0.4, sk);
-          _avEuler.set(-1.22, -0.3, 0.42, 'XYZ');
-          _avProcS.setFromEuler(_avEuler);
-          _avEuler.set(1.95, 0, 0, 'XYZ');
-          _avProcE.setFromEuler(_avEuler);
-          armL.shoulder.quaternion.slerp(_avProcS, sk);
-          armL.elbow.quaternion.slerp(_avProcE, sk);
-          armL.wrist.quaternion.slerp(_avIdQ, sk);
-          _avEuler.set(-1.22, 0.3, -0.42, 'XYZ');
-          _avProcS.setFromEuler(_avEuler);
-          armR.shoulder.quaternion.slerp(_avProcS, sk);
-          armR.elbow.quaternion.slerp(_avProcE, sk);
-          armR.wrist.quaternion.slerp(_avIdQ, sk);
-          shovel.visible = false;
+        }
+        // Лопата в селфи не мешает: она только в позе «Мир с лопатой»
+        shovel.visible = !!pd.shovel && !st.dead;
+        // Герой смотрит в камеру: голова доворачивается в сторону объектива
+        if (st.lookAt) {
+          const la = st.lookAt;
+          const dx = la.x - st.x;
+          const dy = la.y - 1.45;
+          const dz = la.z - st.z;
+          const cy = Math.cos(st.yaw);
+          const sy = Math.sin(st.yaw);
+          const xl = dx * cy - dz * sy;
+          const zl = dx * sy + dz * cy;
+          const yawTo = clamp(Math.atan2(-xl, -zl), -1.2, 1.2);
+          const pitchTo = clamp(Math.atan2(dy, Math.hypot(xl, zl) || 1), -0.6, 0.85);
+          const lk = sk * (pd.lookK === undefined ? 1 : pd.lookK);
+          head.rotation.y = lerpA(head.rotation.y, clamp(yawTo - upper.rotation.y, -1.15, 1.15), lk);
+          head.rotation.x = lerpA(head.rotation.x, clamp(pitchTo - upper.rotation.x * 0.8, -0.65, 0.85), lk);
         }
       }
 

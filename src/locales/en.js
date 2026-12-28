@@ -138,7 +138,7 @@ export default {
     },
     selfiePoses: {
       title: '🤳 POSE FOR THE SHOT',
-      hint: 'Q / E or 1–6 — switch pose · Space or LMB — take the shot · S — step back',
+      hint: 'Q / E or 1–9 — switch pose · Space or LMB — take the shot · S — step back',
       task: 'Task',
       photoAlt: 'Final selfie with a crocodile',
       names: [
@@ -148,6 +148,16 @@ export default {
         'Croc hug',
         'Double biceps',
         'Sweet dream',
+        'Finger guns',
+        'Heart hands',
+        'Salute',
+        'Superhero',
+        'Star',
+        'Rock star',
+        'Claw paws',
+        'Tree pose',
+        'Bow',
+        'Airplane',
       ],
     },
     eggHud: {

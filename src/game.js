@@ -109,9 +109,18 @@ const _opAim = new THREE.Vector3();
 const _selfieMouth = new THREE.Vector3();
 const _selfieSpot = { x: 0, z: 0 };
 // Позы селфи: дистанция у морды, бонус очков и наклон камеры для каждой
-const SELFIE_POSE_COUNT = 6;
-const SELFIE_STAND = [0.74, 0.86, 0.74, 0.8, 0.74, 0.72];
-const SELFIE_POSE_BONUS = [40, 150, 70, 110, 60, 90];
+const SELFIE_POSE_COUNT = 16;
+const SELFIE_STAND = [0.74, 0.86, 0.74, 0.8, 0.74, 0.72, 0.74, 0.74, 0.76, 0.74, 0.78, 0.74, 0.8, 0.78, 0.74, 0.76];
+const SELFIE_POSE_BONUS = [40, 150, 70, 110, 60, 90, 80, 55, 60, 45, 85, 65, 120, 95, 75, 50];
+// Камера для каждой позы: дистанция, высота и FOV (широкие позы снимаем дальше)
+const SELFIE_CAM = [
+  { d: 3.25, y: 1.82, fov: 48 }, { d: 2.95, y: 1.7, fov: 44 }, { d: 3.25, y: 1.82, fov: 48 },
+  { d: 3.1, y: 1.82, fov: 48 }, { d: 3.25, y: 1.82, fov: 48 }, { d: 3.25, y: 1.82, fov: 48 },
+  { d: 3.05, y: 1.8, fov: 46 }, { d: 3.35, y: 1.86, fov: 47 }, { d: 2.95, y: 1.82, fov: 45 },
+  { d: 3.25, y: 1.82, fov: 48 }, { d: 3.75, y: 1.86, fov: 50 }, { d: 3.2, y: 1.8, fov: 48 },
+  { d: 2.85, y: 1.78, fov: 45 }, { d: 3.45, y: 1.95, fov: 47 }, { d: 3.05, y: 1.7, fov: 46 },
+  { d: 3.45, y: 1.82, fov: 48 },
+];
 // Режим яиц: наведение лопатой на яйцо в гнезде, бросок в сумку оператора и место яйца на штыке
 const EGG_AIM = { range: 3.3, yawTol: 0.44, pitchTol: 0.56 };
 const EGG_THROW_RANGE = 7.5;
@@ -2267,7 +2276,7 @@ export class Game {
           this.cycleSelfiePose(1);
           return;
         }
-        if (/^Digit[1-6]$/.test(code)) {
+        if (/^Digit[1-9]$/.test(code)) {
           e.preventDefault();
           this.setSelfiePose(Number(code.slice(5)) - 1);
           return;
@@ -3908,7 +3917,7 @@ export class Game {
             ? { x: this.deathEater.x, z: this.deathEater.z }
             : null,
       });
-      // Селфи-режим: пока герой позирует, герой виден, лопата убрана, а камера — фотоаппарат
+      // Селфи-режим: пока герой позирует, герой виден, лопата убрана, а камера - фотоаппарат
       if (mode === 'playing' && this.gameMode === 'selfie') {
         if (this.selfiePose) {
           if (this.avatar) this.avatar.group.visible = true;
@@ -3964,6 +3973,8 @@ export class Game {
         selfieK: posing ? 1 : 0,
         selfiePose: posing ? this.selfiePose.pose : 0,
         selfieT: posing ? this.selfiePose.t : 0,
+        // Точка, куда смотрит герой в позе: объектив камеры селфи-режима
+        lookAt: posing ? (() => { const s = this.selfieShot(this.selfiePose, time); return { x: s.camX, y: s.camY, z: s.camZ }; })() : null,
       };
       if (ending) {
         // Финал смены: модель героя бежит к забору по своему пути, пока оператор снимает его отходя
@@ -5471,7 +5482,8 @@ export class Game {
     // Боковой сдвиг камеры от оси: кадр получается чуть в три четверти, а не плоским
     const perpX = -fz * side;
     const perpZ = fx * side;
-    const baseD = pose === 1 ? 2.95 : pose === 3 ? 3.1 : 3.25;
+    const CS = SELFIE_CAM[pose] || SELFIE_CAM[0];
+    const baseD = CS.d;
     const D = baseD + Math.sin(time * 0.42 + 0.7) * 0.12;
     const lat = 0.72 + Math.sin(time * 0.27 + 0.4) * 0.16;
     let camX = p.x + fx * D + perpX * lat;
@@ -5483,12 +5495,12 @@ export class Game {
       camX *= limR / camR;
       camZ *= limR / camR;
     }
-    const camY = (pose === 1 ? 1.7 : 1.82) + Math.sin(time * 0.55) * 0.035;
+    const camY = CS.y + Math.sin(time * 0.55) * 0.035;
     // Взгляд между героем и мордой: в кадре и лицо героя, и спящий крокодил за ним
     const lookX = mouth.x * 0.42 + p.x * 0.58;
     const lookZ = mouth.z * 0.42 + p.z * 0.58;
     const lookY = (pose === 1 ? 0.96 : 1.04) + Math.sin(time * 0.5 + 0.3) * 0.02;
-    const fov = pose === 1 ? 44 : 48;
+    const fov = CS.fov;
     // Оператор: между камерой и героем, чуть в стороне (через плечо), на переднем плане
     let fu = lookX - camX;
     let fzv = lookZ - camZ;
