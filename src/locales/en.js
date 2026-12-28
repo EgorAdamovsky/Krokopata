@@ -1,8 +1,8 @@
 // Английский перевод. Файл поддерживает scripts/i18n-sync.mjs: правь тексты здесь и запускай npm run i18n:accept.
 export default {
   meta: {
-    title: 'KROKOPATA, live from the zoo',
-    description: 'KROKOPATA, live from the zoo: a shovel against crocodiles. Farm hype before you get eaten!',
+    title: 'KROKOPATA, live from the crocopark',
+    description: 'KROKOPATA, live from the crocopark: a shovel against crocodiles. Farm hype before you get eaten!',
   },
   a11y: {
     game: 'KROKOPATA game field',
@@ -32,7 +32,7 @@ export default {
     trailer: '🎬 TUTORIAL',
     bestLabel: '🏆 Best:',
     footTikTok: 'TikTok: @krokopata_live ↗',
-    footTags: '#krokopata #live #hype #zoo',
+    footTags: '#krokopata #live #hype #crocopark',
   },
   modes: {
     aria: 'Game mode',
@@ -210,7 +210,7 @@ export default {
     kicker: '@krokopata_live · educational',
     stamp: 'fun fact!',
     title: 'WHAT ARE CROCODILES?',
-    lead: 'They are older than dinosaurs, survived every extinction, and their closest relatives cruise the skies today. Seven cards about the evolutionary road from fish to crocodiles who are very unhappy about being kept in a zoo:',
+    lead: 'They are older than dinosaurs, survived every extinction, and their closest relatives cruise the skies today. Seven cards about the evolutionary road from fish to crocodiles who are very unhappy about being kept in a crocopark:',
     steps: [
       {
         era: 'DEVONIAN',
@@ -569,7 +569,7 @@ export default {
       line4: 'SMILE WHEN YOU MEET HIM. HE LIKES IT.',
     },
     arch: {
-      kicker: 'ZOO',
+      kicker: 'CROCOPARK',
       name: '"TOOTHY"',
       sub: 'CROCODILE ENCLOSURE · CAREFUL, THEY ARE CUTE',
     },
