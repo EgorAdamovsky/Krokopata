@@ -42,9 +42,13 @@ export class AudioManager {
     this.musicStopped = false;
     this.unlocked = false;
     this.duck = 1;
+    // Приглушение фоновых циклов и эффектов, пока говорит оператор или диктор
+    this.loopDuck = 1;
+    this.voiceActive = false;
     this.ctx = null;
     this.master = null;
     this.sfxBus = null;
+    this.voiceBus = null;
     this.loopBus = null;
     this.buffers = {};
     this.loading = {};
@@ -79,8 +83,10 @@ export class AudioManager {
     this.master.gain.value = 1;
     this.master.connect(this.ctx.destination);
     this.sfxBus = this.ctx.createGain();
+    this.voiceBus = this.ctx.createGain();
     this.loopBus = this.ctx.createGain();
     this.sfxBus.connect(this.master);
+    this.voiceBus.connect(this.master);
     this.loopBus.connect(this.master);
     return this.ctx;
   }
@@ -105,6 +111,8 @@ export class AudioManager {
         }
       }))
       .then((buf) => {
+        // Записанные реплики тихие (особенно старые WAV): выравниваем пик, чтобы голос не тонул в игре
+        if (file.startsWith('voice/')) AudioManager._normalizeBuffer(buf);
         this.buffers[file] = buf;
         // Если цикл ждал загрузки, запускаем его сразу после декодирования
         for (const loop of Object.values(this.loops)) {
@@ -115,6 +123,25 @@ export class AudioManager {
       .catch(() => null);
     this.loading[file] = p;
     return p;
+  }
+
+  /** Поднять тихие голосовые файлы до ровного уровня: пик к 0.92, форма не меняется. */
+  static _normalizeBuffer(buf, target = 0.92) {
+    if (!buf || !buf.numberOfChannels) return;
+    let peak = 0;
+    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+      const d = buf.getChannelData(ch);
+      for (let i = 0; i < d.length; i++) {
+        const v = d[i] < 0 ? -d[i] : d[i];
+        if (v > peak) peak = v;
+      }
+    }
+    if (peak < 0.02 || peak >= target * 0.98) return;
+    const k = target / peak;
+    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+      const d = buf.getChannelData(ch);
+      for (let i = 0; i < d.length; i++) d[i] *= k;
+    }
   }
 
   _startLoop(loop) {
@@ -218,15 +245,18 @@ export class AudioManager {
       src.playbackRate.value = rate;
       const gain = ctx.createGain();
       gain.gain.value = vol;
-      src.connect(gain).connect(this.sfxBus);
+      src.connect(gain).connect(this.voiceBus || this.sfxBus);
       src.onended = () => {
         if (this.voiceSrc !== src) return;
         this.voiceSrc = null;
         this.voiceGain = null;
+        this._setVoiceMix(false);
         if (typeof opts.onended === 'function') opts.onended();
       };
       this.voiceSrc = src;
       this.voiceGain = gain;
+      // Пока говорит реплика, музыка и эффекты приглушаются: голос слышно и в бою
+      this._setVoiceMix(true);
       src.start(0);
       return buffer.duration / rate;
     } catch {
@@ -248,11 +278,33 @@ export class AudioManager {
     return Promise.resolve(false);
   }
 
+  /** Приглушение музыки, эмбиента и эффектов на время голосовой реплики. */
+  _setVoiceMix(on) {
+    if (this.voiceActive === on) return;
+    this.voiceActive = on;
+    this.loopDuck = on ? 0.34 : 1;
+    this._applyLoopVolumes(0.14);
+    const ctx = this.ctx;
+    const g = this.sfxBus && this.sfxBus.gain;
+    if (!ctx || !g) return;
+    const now = ctx.currentTime;
+    const target = on ? 0.5 : 1;
+    try {
+      if (typeof g.cancelScheduledValues === 'function') g.cancelScheduledValues(now);
+      g.setValueAtTime(g.value, now);
+      if (typeof g.linearRampToValueAtTime === 'function') g.linearRampToValueAtTime(target, now + 0.12);
+      else g.value = target;
+    } catch {
+      g.value = target;
+    }
+  }
+
   /** Заглушить текущую голосовую реплику (пауза, выход в меню, тишина). */
   stopVoice() {
     const src = this.voiceSrc;
     this.voiceSrc = null;
     this.voiceGain = null;
+    this._setVoiceMix(false);
     if (!src) return;
     try {
       src.onended = null;
@@ -345,10 +397,12 @@ export class AudioManager {
       const gain = ctx.createGain();
       gain.gain.value = 1;
       this.sfxBus.connect(gain);
+      if (this.voiceBus) this.voiceBus.connect(gain);
       gain.connect(dest);
       const track = dest.stream.getAudioTracks()[0] || null;
       if (!track) {
         this.sfxBus.disconnect(gain);
+        if (this.voiceBus) this.voiceBus.disconnect(gain);
         gain.disconnect();
         return null;
       }
@@ -368,6 +422,13 @@ export class AudioManager {
       this.sfxBus.disconnect(c.gain);
     } catch {
       /* уже отключено */
+    }
+    if (this.voiceBus) {
+      try {
+        this.voiceBus.disconnect(c.gain);
+      } catch {
+        /* уже отключено */
+      }
     }
     try {
       c.gain.disconnect();
@@ -715,7 +776,7 @@ export class AudioManager {
   _loopGain(loop) {
     if (this.musicMuted) return 0;
     if (loop.name === 'music' && this.musicStopped) return 0;
-    return loop.vol * this.duck;
+    return loop.vol * this.duck * this.loopDuck;
   }
 
   _applyLoopVolumes(fade = 0) {

@@ -13,10 +13,19 @@ const BEHIND_RIGHT = 2.8;
 const BEHIND_BACK = 3.0;
 const FRONT_DIST = 4.2;
 const FRONT_ANGLE = 0.58;
-// Куда смотрит камера друга относительно игрока: в бою вперёд по взгляду,
-// чтобы в кадр попадали крокодилы, а в покое почти на самого игрока.
-const BEHIND_LEAD = 0.75;
-const FRONT_LEAD = 0.3;
+// Куда смотрит камера друга относительно игрока: чуть вперёд по взгляду,
+// но не настолько, чтобы герой уезжал к краю узкого кадра 9:16.
+const BEHIND_LEAD = 0.4;
+const FRONT_LEAD = 0.16;
+// Оператор не перебегает сквозь героя: обходит его на таком расстоянии.
+const OP_PLAYER_CLEAR = 1.3;
+// Запас в кадре: взгляд не уводится от героя дальше, чем на половину кадра минус
+// половина его силуэта (плечи с лопатой и рост), поэтому герой целиком остаётся в кадре.
+const HERO_HALF_W = 0.42;
+const HERO_HALF_H = 0.82;
+const HERO_FRAME_K = 0.94;
+// Плавное время смены стороны (слева/справа от героя), секунд.
+const SIDE_SWITCH_T = 1.15;
 // На вступительном перелазе герой лезет через пролёт левее центрального столба,
 // а оператор бежит следом за ним и забирается в вольер тем же пролётом (см. beginClimb в game.js).
 const FRIEND_BOUND = ARENA.playerBound + 0.5;
@@ -143,6 +152,7 @@ const _opProcE = new THREE.Quaternion();
 const _opEuler = new THREE.Euler();
 const _opIdQ = new THREE.Quaternion();
 const _fallCam = new THREE.Vector3();
+const _lookC = { x: 0, y: 0, z: 0 };
 const _fallAim = new THREE.Vector3();
 const mix = (a, b, t) => a + (b - a) * t;
 
@@ -605,6 +615,7 @@ export function createFriend(scene) {
   const CAM_HOME = new THREE.Vector3(0.42, 1.98, -0.52);
 
   const _spot = { x: 0, z: 0 };
+  const _spotTry = { x: 0, z: 0 };
 
   const friend = {
     group,
@@ -616,6 +627,8 @@ export function createFriend(scene) {
     vx: 0,
     vz: 0,
     side: 1,
+    // Текущая сторона 1..-1: меняется плавно, чтобы оператор обходил героя по дуге, а не прыгал
+    sideK: 1,
     sideCooldown: 0,
     phase: 0,
     moveK: 0,
@@ -642,17 +655,7 @@ export function createFriend(scene) {
     wbT: 0,
     ae: 1,
     aeT: 1,
-    // Неидеальная съёмка: иногда оператор путается с фокусом, перепановывает или ловит дальнего крокодила
-    oopsOn: false,
-    oopsKind: 0,
-    oopsLast: 0,
-    oopsTime: 0,
-    oopsDur: 0,
-    oopsSide: 1,
-    oopsT: 4,
-    oopsCX: 0,
-    oopsCZ: 0,
-    oopsHasCroc: false,
+    // Спокойное покачивание камеры в мирной сцене
     orbitK: 0,
     // Сумка для яиц: плавно появляется в режиме кражи яиц, dip - подскок после пойманного яйца
     bagK: 0,
@@ -701,6 +704,7 @@ export function createFriend(scene) {
       this.vx = 0;
       this.vz = 0;
       this.sideCooldown = 0;
+      this.sideK = this.side;
       this.yaw = Math.atan2(-(px - this.x), -(pz - this.z));
       this.phase = 0;
       this.moveK = 0;
@@ -727,6 +731,9 @@ export function createFriend(scene) {
       this.camX = null;
       this.camY = null;
       this.camZ = null;
+      this.camOX = null;
+      this.camOY = null;
+      this.camOZ = null;
       this.camRoll = 0;
       // После гибели телефон мог остаться лежать на песке: возвращаем его в руку
       this._deathInit = false;
@@ -1048,17 +1055,22 @@ export function createFriend(scene) {
         } else {
           // В толпе (двое и больше рядом с героем) не выбегаем вперёд снимать лицо
           const fkUse = crowdNear >= 2 ? 0 : fk;
-          targetSpot(p.x, p.z, p.yaw, this.side, fkUse, frontAngle, _spot);
           if (this.sideCooldown > 0) this.sideCooldown = Math.max(0, this.sideCooldown - stepDt);
-          if (!spotValid(_spot.x, _spot.z) && this.sideCooldown <= 0) {
-            targetSpot(p.x, p.z, p.yaw, -this.side, fkUse, frontAngle, _spot);
-            if (spotValid(_spot.x, _spot.z)) {
-              this.side = -this.side;
-              this.sideCooldown = 0.8;
-            } else {
-              targetSpot(p.x, p.z, p.yaw, this.side, fkUse, frontAngle, _spot);
-              clampToArena(_spot.x, _spot.z, _spot);
+          // Сторона меняется плавно: оператор обходит героя по дуге, а не прыгает сквозь него
+          const sideStep = stepDt / SIDE_SWITCH_T;
+          this.sideK += clamp(this.side - this.sideK, -sideStep, sideStep);
+          targetSpot(p.x, p.z, p.yaw, this.sideK, fkUse, frontAngle, _spot);
+          if (!spotValid(_spot.x, _spot.z)) {
+            // На этой стороне места нет (забор или бассейн): разворачиваемся на другую
+            if (this.sideCooldown <= 0) {
+              targetSpot(p.x, p.z, p.yaw, -this.side, fkUse, frontAngle, _spotTry);
+              if (spotValid(_spotTry.x, _spotTry.z)) {
+                this.side = -this.side;
+                this.sideCooldown = 1.6;
+              }
             }
+            targetSpot(p.x, p.z, p.yaw, this.sideK, fkUse, frontAngle, _spot);
+            if (!spotValid(_spot.x, _spot.z)) clampToArena(_spot.x, _spot.z, _spot);
           }
           if (dangers) {
             const bx = _spot.x;
@@ -1092,8 +1104,8 @@ export function createFriend(scene) {
         const dx = _spot.x - this.x;
         const dz = _spot.z - this.z;
         const dist = Math.hypot(dx, dz);
-        const maxSpeed = evading ? 8.8 : dist > 7 ? 8.6 : 5.6;
-        const want = clamp(dist * (evading ? 4.6 : 3.3), 0, maxSpeed);
+        const maxSpeed = evading ? 8.8 : dist > 6.5 ? 8.4 : 6.0;
+        const want = clamp(dist * (evading ? 4.6 : 3.6), 0, maxSpeed);
         let dvx = 0;
         let dvz = 0;
         if (dist > 0.04 && want > 0.05) {
@@ -1118,6 +1130,18 @@ export function createFriend(scene) {
           }
           if (pushed > 0.5) evading = true;
         }
+        // Герой: оператор обходит его стороной, а не перебегает сквозь
+        {
+          const ox = this.x - p.x;
+          const oz = this.z - p.z;
+          const pd = Math.hypot(ox, oz) || 0.01;
+          const soft = OP_PLAYER_CLEAR + 0.55;
+          if (pd < soft) {
+            const push = ((soft - pd) / soft) * 7.0;
+            dvx += (ox / pd) * push;
+            dvz += (oz / pd) * push;
+          }
+        }
         const dmag = Math.hypot(dvx, dvz);
         if (dmag > maxSpeed) {
           dvx *= maxSpeed / dmag;
@@ -1133,6 +1157,20 @@ export function createFriend(scene) {
         clampToArena(this.x, this.z, _spot);
         this.x = _spot.x;
         this.z = _spot.z;
+        // Жёсткий зазор от героя: сквозь него оператор не проходит даже на рывке
+        {
+          const ox = this.x - p.x;
+          const oz = this.z - p.z;
+          const pd = Math.hypot(ox, oz);
+          if (pd < OP_PLAYER_CLEAR) {
+            const k = OP_PLAYER_CLEAR / (pd || 0.001);
+            this.x = p.x + ox * k;
+            this.z = p.z + oz * k;
+            clampToArena(this.x, this.z, _spot);
+            this.x = _spot.x;
+            this.z = _spot.z;
+          }
+        }
       } else {
         this.vx = 0;
         this.vz = 0;
@@ -1335,127 +1373,24 @@ export function createFriend(scene) {
       this.fearK += (dangerNear - this.fearK) * (1 - Math.exp(-stepDt * 4.5));
       const ak = clamp(this.aimK, 0, 1);
       const fear = clamp(this.fearK, 0, 1);
-      // Неидеальная съёмка: время от времени оператор ошибается - теряет фокус, перепановывает,
-      // дёргается на дальнего крокодила или снимает снизу с наклоном. Только в спокойный момент,
-      // когда он не занят перелазом, селфи, боем или записью гибели; герой при этом остаётся в кадре.
-      const canOops =
+      // Съёмка без внезапных ошибок: камера не теряет фокус, не перепановывает и не ныряет.
+      // В спокойной сцене она лишь мягко покачивается в руках оператора.
+      const canCalm =
         !follow && !spotInfo && !info.frozen && !info.dead && !climbing &&
         info.mode === 'playing' && selfie < 0.05 && ak < 0.3 && aimK < 0.3 && !dangerNear && fear < 0.4;
-      if (!info.frozen) {
-        if (this.oopsOn) {
-          this.oopsTime += stepDt;
-          if (!canOops || this.oopsTime >= this.oopsDur) {
-            this.oopsOn = false;
-            this.oopsT = 5 + Math.random() * 4;
-          }
-        } else {
-          this.oopsT = Math.max(0, this.oopsT - stepDt);
-          if (canOops && this.oopsT <= 0.001) {
-            // Вид ошибки выбираем случайно, но не повторяем подряд
-            let kind = 1 + Math.floor(Math.random() * 5);
-            if (kind === this.oopsLast) kind = (kind % 5) + 1;
-            this.oopsHasCroc = false;
-            if (kind === 3) {
-              // Дальний крокодил, на которого дёрнется камера
-              let best = null;
-              let bd = 0;
-              if (dangers) {
-                for (let i = 0; i < dangers.length; i++) {
-                  const d = dangers[i];
-                  const dd = Math.hypot(d.x - p.x, d.z - p.z);
-                  if (dd > 4.5 && (best === null || dd > bd)) {
-                    bd = dd;
-                    best = d;
-                  }
-                }
-              }
-              if (best) {
-                this.oopsHasCroc = true;
-                this.oopsCX = best.x;
-                this.oopsCZ = best.z;
-              } else kind = 2;
-            }
-            this.oopsOn = true;
-            this.oopsKind = kind;
-            this.oopsLast = kind;
-            this.oopsTime = 0;
-            this.oopsSide = Math.random() < 0.5 ? -1 : 1;
-            this.oopsDur = kind === 1 ? 1.25 : kind === 2 ? 2.0 : kind === 3 ? 1.55 : kind === 4 ? 1.9 : 2.6;
-          }
-        }
-      }
-      let oopsX = 0;
-      let oopsY = 0;
-      let oopsZ = 0;
-      let oopsDX = 0;
-      let oopsDZ = 0;
-      let oopsLookY = 0;
-      let oopsRoll = 0;
-      let oopsFov = 0;
-      let oopsLag = 0;
-      if (this.oopsOn) {
-        const ot = clamp(this.oopsTime / this.oopsDur, 0, 1);
-        const env = Math.pow(Math.sin(ot * Math.PI), 0.7);
-        const side = this.oopsSide;
-        // В вертикальном кадре 9:16 панорама уводит героя за край быстрее, поэтому
-        // размах ошибок со сдвигом взгляда масштабируется по ширине кадра, а в широком
-        // кадре остаётся полным
-        const panK = clamp(camera.aspect / 0.72, 0.6, 1);
-        if (this.oopsKind === 1) {
-          // Охота автофокуса: камера ёрзает зумом, пытаясь поймать резкость
-          const hunt = Math.sin(this.oopsTime * 8.3) * 0.62 + Math.sin(this.oopsTime * 13.1 + 1.1) * 0.38;
-          oopsFov += env * hunt * 7.4;
-          oopsX += env * Math.sin(this.oopsTime * 2.2) * 0.05 * side;
-        } else if (this.oopsKind === 2) {
-          // Перепановывание: камера проскакивает героя и возвращается с запозданием
-          const sweep = env * Math.sin(ot * Math.PI * 1.5);
-          oopsDX += Math.cos(this.yaw) * sweep * 0.78 * side * panK;
-          oopsDZ += -Math.sin(this.yaw) * sweep * 0.78 * side * panK;
-          oopsLag = env * 0.7;
-          oopsRoll += sweep * 0.045 * side;
-          oopsFov += env * 1.5;
-        } else if (this.oopsKind === 3 && this.oopsHasCroc) {
-          // Резкий доворот на дальнего крокодила и возврат к герою
-          const whip = env * env;
-          const dx = this.oopsCX - p.x;
-          const dz = this.oopsCZ - p.z;
-          const dd = Math.hypot(dx, dz) || 1;
-          const reach = Math.min(dd, 0.7) * whip * panK;
-          oopsDX += (dx / dd) * reach;
-          oopsDZ += (dz / dd) * reach;
-          oopsLookY += whip * 0.1;
-          oopsFov -= whip * 5.5;
-          oopsRoll += whip * 0.06 * side;
-        } else if (this.oopsKind === 4) {
-          // Нижний ракурс с голландским наклоном
-          oopsY -= env * 0.36;
-          oopsX += env * 0.16 * side;
-          oopsRoll += env * 0.15 * side;
-          oopsFov += env * 3.2;
-        } else {
-          // Слишком близкий наезд: камера подбирается к лицу, потом резко отъезжает
-          const zin = Math.pow(Math.sin(Math.min(1, ot * 1.08) * Math.PI), 1.4);
-          oopsFov -= zin * 7.5;
-          oopsZ -= zin * 0.2;
-          oopsDX += Math.cos(this.yaw) * Math.sin(ot * Math.PI * 2) * 0.12 * side * panK;
-          oopsDZ += -Math.sin(this.yaw) * Math.sin(ot * Math.PI * 2) * 0.12 * side * panK;
-          oopsRoll -= zin * 0.04 * side;
-        }
-      }
-      // В спокойной сцене камера плавно наезжает и облетает героя по дуге, как живой оператор
-      const calmWant = canOops && !this.oopsOn ? 1 : 0;
-      this.orbitK += (calmWant - this.orbitK) * (1 - Math.exp(-stepDt * 1.6));
+      const calmWant = canCalm ? 1 : 0;
+      this.orbitK += (calmWant - this.orbitK) * (1 - Math.exp(-stepDt * 1.3));
       const orbit = clamp(this.orbitK, 0, 1);
-      oopsX += Math.sin(time * 0.23) * 0.12 * orbit;
-      oopsZ += (Math.sin(time * 0.31 + 0.8) * 0.08 - 0.06) * orbit;
+      const swayX = Math.sin(time * 0.23) * 0.09 * orbit;
+      const swayZ = (Math.sin(time * 0.31 + 0.8) * 0.06 - 0.04) * orbit;
       // Дыхание зумом убрано: ступени зума на телефоне стоят на месте, пока оператор сам не переключит
 
       // Когда герой лезет наверх, оператор чуть поднимает телефон, чтобы видеть его поверх жерди
       const bounce = Math.abs(Math.sin(this.phase)) * 0.03 * this.moveK;
       camera.position.set(
-        CAM_HOME.x + selfie * 0.12 + Math.sin(time * 0.9) * 0.006 + oopsX,
-        CAM_HOME.y + clamp(lift * 0.26, 0, 0.45) + selfie * 0.24 + bounce + Math.sin(time * 1.4) * 0.004 + oopsY,
-        CAM_HOME.z - selfie * 0.66 + oopsZ,
+        CAM_HOME.x + selfie * 0.12 + Math.sin(time * 0.9) * 0.006 + swayX,
+        CAM_HOME.y + clamp(lift * 0.26, 0, 0.45) + selfie * 0.24 + bounce + Math.sin(time * 1.4) * 0.004,
+        CAM_HOME.z - selfie * 0.66 + swayZ,
       );
       const lead = info.dead
         ? 0.3
@@ -1476,34 +1411,72 @@ export function createFriend(scene) {
         + Math.sin(time * 6.1 + 2.1) * 0.01 * shake + Math.sin(time * 24.7 + 1.9) * 0.004 * ak
         + clamp(this.vz, -6, 6) * 0.012;
       if (aim && ak > 0.01) {
-        lookX = mix(lookX, aim.x + Math.sin(time * 21.1) * 0.03 * ak, ak);
-        lookY = mix(lookY, aim.y + Math.sin(time * 18.3 + 0.6) * 0.02 * ak, ak);
-        lookZ = mix(lookZ, aim.z + Math.sin(time * 19.7 + 1.2) * 0.03 * ak, ak);
+        // Наводится на крокодила, но не больше чем наполовину: герой остаётся в кадре
+        const aimMix = ak * 0.6;
+        lookX = mix(lookX, aim.x + Math.sin(time * 21.1) * 0.018 * ak, aimMix);
+        lookY = mix(lookY, aim.y + Math.sin(time * 18.3 + 0.6) * 0.012 * ak, aimMix);
+        lookZ = mix(lookZ, aim.z + Math.sin(time * 19.7 + 1.2) * 0.018 * ak, aimMix);
       }
       if (selfie > 0.01) {
         // Селфи: взгляд уходит между лицом оператора и героем, оба в кадре
         const faceX = this.x - Math.sin(this.yaw) * 0.02;
         const faceZ = this.z - Math.cos(this.yaw) * 0.02;
         const faceY = 1.56 + Math.sin(time * 1.6) * 0.02;
-        lookX = mix(lookX, faceX, selfie * 0.42);
-        lookY = mix(lookY, faceY, selfie * 0.4);
-        lookZ = mix(lookZ, faceZ, selfie * 0.42);
+        lookX = mix(lookX, faceX, selfie * 0.36);
+        lookY = mix(lookY, faceY, selfie * 0.34);
+        lookZ = mix(lookZ, faceZ, selfie * 0.36);
       }
-      // Ошибки оператора: сдвиг точки взгляда (перепановка, доворот на крокодила)
-      lookX += oopsDX;
-      lookY += oopsLookY;
-      lookZ += oopsDZ;
-      // Плавное слежение: точка взгляда догоняется без рывков на поворотах и смене ракурса
-      if (this.camX === null) {
-        this.camX = lookX;
-        this.camY = lookY;
-        this.camZ = lookZ;
+      // Герой всегда в кадре: если крокодил или лицо оператора увели взгляд в сторону,
+      // ограничиваем смещение точки взгляда от направления на героя. В узком кадре 9:16
+      // запас считается по фактической ширине кадра, поэтому герой не уезжает за край.
+      const camC = Math.cos(this.yaw);
+      const camS = Math.sin(this.yaw);
+      const cpx = camera.position.x;
+      const cpz = camera.position.z;
+      const camWX = this.x + cpx * camC + cpz * camS;
+      const camWZ = this.z - cpx * camS + cpz * camC;
+      const hx0 = p.x - camWX;
+      const hz0 = p.z - camWZ;
+      const hd0 = Math.hypot(hx0, hz0) || 0.01;
+      const ux0 = hx0 / hd0;
+      const uz0 = hz0 / hd0;
+      const halfV = Math.tan((this.zoomFov * Math.PI) / 360);
+      const asp = clamp(camera.aspect || 9 / 16, 0.3, 3);
+      const anchorY = 1.06 - cr * 0.38 + lift * 1.02;
+      const clampLook = (lx, ly, lz, out) => {
+        const ox = lx - p.x;
+        const oz = lz - p.z;
+        // Вперёд по направлению на героя взгляд уводится не дальше 0.7 dist:
+        // иначе прицел на дальнего крокодила дёргал бы камеру вдоль оси
+        const along = clamp(ox * ux0 + oz * uz0, -0.15 * hd0, 0.7 * hd0);
+        const latX = ox - ux0 * along;
+        const latZ = oz - uz0 * along;
+        const maxLat = Math.max(0, hd0 * halfV * asp * HERO_FRAME_K - HERO_HALF_W);
+        const latD = Math.hypot(latX, latZ);
+        const k = latD > maxLat ? maxLat / latD : 1;
+        out.x = p.x + ux0 * along + latX * k;
+        out.z = p.z + uz0 * along + latZ * k;
+        const maxY = Math.max(0, hd0 * halfV * HERO_FRAME_K - HERO_HALF_H);
+        out.y = clamp(ly, anchorY - maxY, anchorY + maxY);
+      };
+      clampLook(lookX, lookY, lookZ, _lookC);
+      // Плавное слежение в системе координат героя: камера не отстаёт от бегущего героя,
+      // а смещение взгляда (прицел, селфи, наклон) меняется без рывков
+      if (this.camOX === null) {
+        this.camOX = _lookC.x - p.x;
+        this.camOY = _lookC.y - anchorY;
+        this.camOZ = _lookC.z - p.z;
       } else {
-        const followK = 1 - Math.exp(-stepDt * (7.5 + ak * 7 + selfie * 2) * (1 - oopsLag * 0.8));
-        this.camX += (lookX - this.camX) * followK;
-        this.camY += (lookY - this.camY) * followK;
-        this.camZ += (lookZ - this.camZ) * followK;
+        const followK = 1 - Math.exp(-stepDt * (6.5 + ak * 1.6 + selfie * 1.2));
+        this.camOX += (_lookC.x - p.x - this.camOX) * followK;
+        this.camOY += (_lookC.y - anchorY - this.camOY) * followK;
+        this.camOZ += (_lookC.z - p.z - this.camOZ) * followK;
       }
+      // Сглаженную точку ещё раз прижимаем к кадру героя: на резком развороте она не выскакивает
+      clampLook(p.x + this.camOX, anchorY + this.camOY, p.z + this.camOZ, _lookC);
+      this.camX = _lookC.x;
+      this.camY = _lookC.y;
+      this.camZ = _lookC.z;
       camera.lookAt(this.camX, this.camY, this.camZ);
       // Наклон мягкий, сглаженный: без дрожи от каждого шага
       const wantRoll =
@@ -1511,9 +1484,8 @@ export function createFriend(scene) {
         Math.sin(this.phase) * 0.02 * this.moveK +
         clamp(speed / 8, 0, 1) * 0.01 +
         Math.sin(time * 13.1) * 0.003 * ak +
-        selfie * Math.sin(time * 1.6) * 0.02 +
-        oopsRoll;
-      this.camRoll += (wantRoll - this.camRoll) * (1 - Math.exp(-stepDt * 6));
+        selfie * Math.sin(time * 1.6) * 0.02;
+      this.camRoll += (wantRoll - this.camRoll) * (1 - Math.exp(-stepDt * 4.5));
       camera.rotateZ(this.camRoll);
       // Зум как на телефоне: оператор переключает дискретные ступени (0.8x / 1x / 1.5x / 2x).
       // Целевой FOV считается по сцене: покой - 1x, селфи и испуг - шире, крокодил рядом - ближе.
@@ -1563,8 +1535,7 @@ export function createFriend(scene) {
         this.zoomVel += ((stepFov - this.zoomFov) * ZOOM_SPRING_K - this.zoomVel * ZOOM_SPRING_C) * subDt;
         this.zoomFov += this.zoomVel * subDt;
       }
-      // Ошибки оператора (охота фокуса, перелёт, наезд) накладываются поверх ступени
-      const finalFov = this.zoomFov + oopsFov;
+      const finalFov = this.zoomFov;
       if (Math.abs(camera.fov - finalFov) > 0.004) {
         camera.fov = finalFov;
         camera.updateProjectionMatrix();
