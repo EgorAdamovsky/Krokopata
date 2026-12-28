@@ -1628,6 +1628,75 @@ button {
   color: var(--sand);
 }
 
+/* Выбор камеры ролика на титуле: кто снимает забег, решается до старта */
+.clip-cam-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 4px;
+}
+
+.clip-cam-label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: rgba(247, 227, 193, 0.78);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+}
+
+.clip-cam-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.clip-cam-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px 4px;
+  border-radius: 9px;
+  border: 1px solid rgba(0, 242, 234, 0.24);
+  background: rgba(20, 11, 7, 0.6);
+  color: rgba(247, 227, 193, 0.82);
+  font-family: var(--body);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  line-height: 1.1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.clip-cam-chip:hover {
+  border-color: rgba(0, 242, 234, 0.65);
+  color: #fff3d6;
+}
+
+.clip-cam-chip.is-active {
+  background: linear-gradient(180deg, #6ff5ee, #25b8c9);
+  border-color: #c8fffb;
+  color: #07262b;
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.32), 0 0 16px rgba(0, 242, 234, 0.28);
+  transform: translateY(-1px);
+}
+
+.clip-cam-chip:focus-visible {
+  outline: 2px solid var(--sand);
+  outline-offset: 2px;
+}
+
+.clip-cam-hint {
+  font-size: 11px;
+  line-height: 1.3;
+  font-weight: 600;
+  color: rgba(247, 227, 193, 0.62);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+}
+
 .title-actions {
   display: flex;
   align-items: center;
@@ -4199,6 +4268,24 @@ a.title-kicker:hover {
 
   #app.is-mobile .screen--title .mode-desc {
     display: none;
+  }
+
+  #app.is-mobile .screen--title .clip-cam-row {
+    gap: 3px 6px;
+    margin-top: 3px;
+  }
+
+  #app.is-mobile .screen--title .clip-cam-label,
+  #app.is-mobile .screen--title .clip-cam-hint {
+    display: none;
+  }
+
+  #app.is-mobile .screen--title .clip-cam-chip {
+    padding: 4px 7px 3px;
+    border-radius: 7px;
+    font-size: 9.5px;
+    letter-spacing: 0.03em;
+    gap: 3px;
   }
 
   #app.is-mobile .screen--title .title-actions {

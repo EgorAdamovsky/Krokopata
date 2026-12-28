@@ -34,6 +34,10 @@ export default {
     bestLabel: '🏆 Рэкорд:',
     footTikTok: 'TikTok: @krokopata_live ↗',
     footTags: '#кракапата #эфір #хайп #кракапарк',
+    clipCamLabel: 'Камера роліка:',
+    clipCamOperator: '🎥 Аператар',
+    clipCamHead: '📱 На ілбе героя',
+    clipCamHint: 'Хто здымае ролік: аператар збоку або камера на ілбе героя. Выбар да старту забягу',
   },
   modes: {
     aria: 'Рэжым гульні',
@@ -455,9 +459,6 @@ export default {
     resumeHtml: '▶ ГЛЯДЗЕЦЬ <span class="btn__key">Enter</span>',
     restart: '↻ СПАЧАТКУ',
     menu: '🏠 МЕНЮ',
-    clipCamOperator: '🎥 КАМЕРА РОЛІКА: АПЕРАТАР',
-    clipCamHead: '🎥 КАМЕРА РОЛІКА: НА ІЛБЕ ГЕРОЯ',
-    clipCamHint: 'Пераключыць камеру запісу роліка: аператар здымае збоку або камера на ілбе героя',
   },
   resultScreen: {
     stampTop: 'У ТОПЕ!',

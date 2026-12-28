@@ -239,6 +239,7 @@ export class Game {
       hudMode: document.getElementById('hudMode'),
       modePicker: document.getElementById('modePicker'),
       modeDesc: document.getElementById('modeDesc'),
+      clipCamPicker: document.getElementById('clipCamPicker'),
       hpPanel: document.getElementById('hpPanel'),
       hpFill: document.getElementById('hpFill'),
       hpValue: document.getElementById('hpValue'),
@@ -311,7 +312,6 @@ export class Game {
       btnResume: document.getElementById('btnResume'),
       btnPauseRestart: document.getElementById('btnPauseRestart'),
       btnPauseMenu: document.getElementById('btnPauseMenu'),
-      btnClipCam: document.getElementById('btnClipCam'),
       btnNext: document.getElementById('btnNext'),
       btnRetry: document.getElementById('btnRetry'),
       btnMenu: document.getElementById('btnMenu'),
@@ -730,6 +730,7 @@ export class Game {
     this.closeGuide();
     this.showScreen('title');
     this.renderModePicker();
+    this.renderClipCamPicker();
     this.updateBestUI();
     this.camera.fov = ARENA.titleFov;
     this.camera.updateProjectionMatrix();
@@ -2076,8 +2077,7 @@ export class Game {
       this.startNewGame({ intro: true });
     });
     d.btnPauseMenu.addEventListener('click', () => this.toMenu());
-    d.btnClipCam?.addEventListener('click', () => this.toggleClipCam());
-    this.updateClipCamBtn();
+    this.renderClipCamPicker();
     d.btnNext.addEventListener('click', () => this.nextShift());
     d.btnRetry.addEventListener('click', () => {
       this.sound.unlock();
@@ -2748,6 +2748,7 @@ export class Game {
     this.dom.stealthHud.classList.add('hidden');
     this.showScreen('title');
     this.renderModePicker();
+    this.renderClipCamPicker();
     this.setHudVisible(false);
     this.hideLabels();
     this.dom.crocLabels.classList.add('hidden');
@@ -6323,13 +6324,43 @@ export class Game {
     return this.clipCam;
   }
 
+  /** Выбор камеры ролика на титуле: две карточки, как у режимов, выбор запоминается. */
+  renderClipCamPicker() {
+    const box = this.dom && this.dom.clipCamPicker;
+    if (!box) return;
+    const opts = [
+      { id: 'operator', label: TEXTS.title.clipCamOperator, title: TEXTS.title.clipCamHint },
+      { id: 'head', label: TEXTS.title.clipCamHead, title: TEXTS.title.clipCamHint },
+    ];
+    if (box.children.length !== opts.length) {
+      box.replaceChildren();
+      for (const o of opts) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'clip-cam-chip';
+        btn.dataset.clipCam = o.id;
+        btn.setAttribute('role', 'radio');
+        btn.textContent = o.label;
+        btn.title = o.title;
+        btn.addEventListener('click', () => {
+          this.sound.unlock();
+          this.setClipCam(o.id);
+        });
+        box.appendChild(btn);
+      }
+    }
+    this.updateClipCamBtn();
+  }
+
   updateClipCamBtn() {
-    const btn = this.dom && this.dom.btnClipCam;
-    if (!btn) return;
-    const head = this.clipCam === 'head';
-    btn.textContent = head ? TEXTS.pause.clipCamHead : TEXTS.pause.clipCamOperator;
-    btn.title = TEXTS.pause.clipCamHint;
-    btn.setAttribute('aria-pressed', head ? 'true' : 'false');
+    const box = this.dom && this.dom.clipCamPicker;
+    if (!box) return;
+    for (const btn of box.children) {
+      const on = btn.dataset.clipCam === this.clipCam;
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-checked', on ? 'true' : 'false');
+      btn.tabIndex = on ? 0 : -1;
+    }
   }
 
   /** Личный комментарий героя (камера ролика на лбу): чат, субтитр ролика и озвучка браузером. */

@@ -34,6 +34,10 @@ export default {
     bestLabel: '🏆 Best:',
     footTikTok: 'TikTok: @krokopata_live ↗',
     footTags: '#krokopata #live #hype #crocopark',
+    clipCamLabel: 'Clip camera:',
+    clipCamOperator: '🎥 Operator',
+    clipCamHead: '📱 Hero forehead',
+    clipCamHint: 'Who films the clip: the operator from the side or the camera on the hero forehead. Chosen before the run starts',
   },
   modes: {
     aria: 'Game mode',
@@ -455,9 +459,6 @@ export default {
     resumeHtml: '▶ WATCH <span class="btn__key">Enter</span>',
     restart: '↻ RESTART',
     menu: '🏠 MENU',
-    clipCamOperator: '🎥 CLIP CAMERA: OPERATOR',
-    clipCamHead: '🎥 CLIP CAMERA: HERO FOREHEAD',
-    clipCamHint: 'Switch the clip camera: the operator films from the side or the camera sits on the hero forehead',
   },
   resultScreen: {
     stampTop: 'TOP CHART!',
