@@ -481,22 +481,45 @@ export class AudioManager {
   }
 
   /**
-   * Взрыв из меню: низкий раскатистый бум, плотный грохот и хвост-рокот.
+   * Взрыв из меню: плотный киношный «бум» из нескольких слоёв.
+   * Сначала резкий фронт-треск, затем искажённый низкий удар с падением высоты,
+   * сабовый раскат, грохот, треск разлетающихся обломков и оседающая пыль.
    * Синтезируется на лету, чтобы пасхалка звучала сразу по клику.
    */
   synthExplosion(opts = {}) {
     const s = this._synthStart(opts);
     if (!s) return;
     const { ctx, out, vol } = s;
-    // Долгий саб-бум: тон падает вниз и раскатывается дольше секунды
-    this._toneSweep(ctx, out, { from: 150, to: 24, dur: 1.05, vol: vol * 0.9, delay: 0 });
-    this._toneSweep(ctx, out, { from: 70, to: 18, dur: 1.35, vol: vol * 0.65, delay: 0.04 });
-    // Основной грохот и хлёсткий треск в момент взрыва
-    this._noiseBurst(ctx, out, { dur: 0.75, freq: 2200, sweepTo: 110, q: 0.55, vol: vol * 0.78, attack: 0.004, curve: 1.3 });
-    this._noiseBurst(ctx, out, { dur: 0.16, freq: 5200, sweepTo: 700, q: 0.9, vol: vol * 0.55, attack: 0.002, curve: 2 });
-    // Низкий рокот и осыпающийся песок в хвосте
-    this._noiseBurst(ctx, out, { dur: 1.5, freq: 280, sweepTo: 55, q: 0.7, type: 'lowpass', vol: vol * 0.4, attack: 0.06, delay: 0.1, curve: 0.75 });
-    this._noiseBurst(ctx, out, { dur: 1.1, freq: 1500, sweepTo: 320, q: 0.8, vol: vol * 0.16, attack: 0.2, delay: 0.55, curve: 1.2 });
+    // Фронт: короткий хлёсткий щелчок по всему спектру, слышен первым
+    this._noiseBurst(ctx, out, { dur: 0.055, freq: 6800, sweepTo: 1600, q: 0.35, vol: vol * 0.6, attack: 0.0015, curve: 2.2 });
+    this._noiseBurst(ctx, out, { dur: 0.14, freq: 3600, sweepTo: 480, q: 0.5, vol: vol * 0.68, attack: 0.002, curve: 1.8 });
+    // Искажённый низкий удар: рычащий тон, который быстро проваливается вниз
+    this._distTone(ctx, out, { from: 135, to: 30, dur: 0.62, vol: vol * 0.5, type: 'sawtooth', drive: 9, cutoff: 520, delay: 0 });
+    this._distTone(ctx, out, { from: 86, to: 22, dur: 0.95, vol: vol * 0.36, type: 'square', drive: 5, cutoff: 250, delay: 0.015 });
+    // Сабовый удар и длинный раскат: сердце взрыва, от которого трясёт в груди
+    this._toneSweep(ctx, out, { from: 165, to: 27, dur: 0.85, vol: vol * 0.95, delay: 0 });
+    this._toneSweep(ctx, out, { from: 72, to: 19, dur: 1.45, vol: vol * 0.7, delay: 0.04 });
+    // Основной грохот: широкий шум, уходящий из середины в низ
+    this._noiseBurst(ctx, out, { dur: 0.9, freq: 1500, sweepTo: 120, q: 0.45, vol: vol * 0.8, attack: 0.003, curve: 1.15 });
+    // Гулкий подземный рокот под всем взрывом
+    this._noiseBurst(ctx, out, { dur: 1.7, freq: 230, sweepTo: 42, q: 0.7, type: 'lowpass', vol: vol * 0.42, attack: 0.05, delay: 0.08, curve: 0.65 });
+    // Треск разлетающихся обломков: несколько коротких зёрнышек с разбросом
+    for (let i = 0; i < 7; i += 1) {
+      const d = 0.1 + Math.random() * 0.95;
+      this._noiseBurst(ctx, out, {
+        dur: 0.035 + Math.random() * 0.05,
+        freq: 1100 + Math.random() * 2400,
+        sweepTo: 450 + Math.random() * 600,
+        q: 1.1,
+        vol: vol * (0.1 + Math.random() * 0.11),
+        attack: 0.002,
+        delay: d,
+        curve: 1.6,
+      });
+    }
+    // Оседающая пыль и песок: шорох в хвосте, плавно проявляется и тает
+    this._noiseBurst(ctx, out, { dur: 1.25, freq: 1900, sweepTo: 340, q: 0.7, vol: vol * 0.15, attack: 0.22, delay: 0.48, curve: 1.25 });
+    this._noiseBurst(ctx, out, { dur: 1.6, freq: 700, sweepTo: 160, q: 0.6, type: 'bandpass', vol: vol * 0.12, attack: 0.35, delay: 0.7, curve: 1.1 });
   }
 
   /** Короткий шумовой всплеск с фильтром: основа шагов, песка и скрежета. */
@@ -541,6 +564,39 @@ export class AudioManager {
     osc.connect(g).connect(out);
     osc.start(now);
     osc.stop(now + dur + 0.02);
+  }
+
+  /** Грязный тон через дисторшн и низкочастотный фильтр: рычащая основа взрыва. */
+  _distTone(ctx, out, opts = {}) {
+    const { from = 110, to = 34, dur = 0.6, vol = 0.5, type = 'sawtooth', drive = 8, cutoff = 420, delay = 0, attack = 0.004 } = opts;
+    const now = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(Math.max(20, from), now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, to), now + dur);
+    const shaper = ctx.createWaveShaper();
+    const n = 512;
+    const curve = new Float32Array(n);
+    const k = Math.max(1, drive);
+    const norm = Math.tanh(k);
+    for (let i = 0; i < n; i += 1) {
+      const x = (i / (n - 1)) * 2 - 1;
+      curve[i] = Math.tanh(x * k) / norm;
+    }
+    shaper.curve = curve;
+    shaper.oversample = '2x';
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(Math.max(40, cutoff), now);
+    lp.frequency.exponentialRampToValueAtTime(Math.max(40, cutoff * 0.25), now + dur);
+    lp.Q.value = 0.9;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), now + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(shaper).connect(lp).connect(g).connect(out);
+    osc.start(now);
+    osc.stop(now + dur + 0.03);
   }
 
   _synthStart(opts = {}) {

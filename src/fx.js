@@ -18,6 +18,63 @@ const _euler = new THREE.Euler();
 const _color = new THREE.Color();
 const _v = new THREE.Vector3();
 
+// Мягкое световое пятно для спрайтов взрыва: белый центр, прозрачные края.
+// Цвет задаётся материалом, поэтому одна текстура годится и для вспышки, и для пламени.
+function makeGlowTexture() {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const g = c.getContext && c.getContext('2d');
+  if (!g) return null;
+  const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.22, 'rgba(255,255,255,0.92)');
+  grad.addColorStop(0.5, 'rgba(255,255,255,0.42)');
+  grad.addColorStop(0.78, 'rgba(255,255,255,0.1)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// Клуб дыма: несколько перекрывающихся мягких пятен с рваными краями.
+function makeSmokeTexture() {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const g = c.getContext && c.getContext('2d');
+  if (!g) return null;
+  const lobes = [
+    [64, 64, 60, 0.95],
+    [46, 54, 34, 0.7],
+    [82, 56, 36, 0.72],
+    [58, 82, 34, 0.65],
+    [80, 80, 28, 0.55],
+  ];
+  for (const [x, y, r, a] of lobes) {
+    const grad = g.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0, `rgba(255,255,255,${a})`);
+    grad.addColorStop(0.55, `rgba(255,255,255,${a * 0.55})`);
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad;
+    g.beginPath();
+    g.arc(x, y, r, 0, Math.PI * 2);
+    g.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const FLAME_COLORS_START = [0xffe066, 0xffc233, 0xff9f1c, 0xffb040, 0xffd166];
+const FLAME_COLORS_END = [0xe0521c, 0xb03612, 0x6e2410, 0x3a1a10];
+const SMOKE_COLORS = [0x2e2826, 0x3d3532, 0x4c423d, 0x5a4f49];
+const DUST_COLORS = [0xd9a45c, 0xc48f4c, 0xe8b567, 0xa87a45];
+
 export class FX {
   constructor(scene, camera, popupLayer) {
     this.scene = scene;
@@ -83,11 +140,107 @@ export class FX {
       scene.add(mesh);
       this.rings.push({ mesh, t: 0, dur: 0.25, maxScale: 1.5, active: false });
     }
+
+    // --- 3D-взрыв: пул спрайтов пламени (аддитивные) и дыма (обычные), обломки,
+    // ударные кольца по земле и вспышка точечного света. Всё создаётся заранее
+    // и переиспользуется, чтобы цепочка взрывов на титуле не аллоцировала мусор.
+    this._glowTex = makeGlowTexture();
+    this._smokeTex = makeSmokeTexture();
+    this.flameSprites = [];
+    for (let i = 0; i < 60; i++) this.flameSprites.push(this._makeSprite(this._glowTex, THREE.AdditiveBlending, 31));
+    this.smokeSprites = [];
+    for (let i = 0; i < 48; i++) this.smokeSprites.push(this._makeSprite(this._smokeTex, THREE.NormalBlending, 29));
+
+    this.debris = [];
+    const debGeo = new THREE.DodecahedronGeometry(1, 0);
+    const debMats = [0x4f7a36, 0x3f622c, 0x6b9445, 0x2f4a24, 0x8a6b45, 0x6d5236, 0x1c1511, 0x3a2a1e].map(
+      (col) => new THREE.MeshStandardMaterial({ color: col, roughness: 0.95, flatShading: true }),
+    );
+    this._debMats = debMats;
+    for (let i = 0; i < 60; i++) {
+      const mesh = new THREE.Mesh(debGeo, debMats[i % debMats.length]);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+      this.debris.push({
+        mesh, active: false, t: 0, life: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
+        rx: 0, ry: 0, rz: 0, wx: 0, wy: 0, wz: 0, size: 0.1, rest: false,
+      });
+    }
+
+    this.boomLights = [];
+    for (let i = 0; i < 3; i++) {
+      const light = new THREE.PointLight(0xffb040, 0, 30, 2);
+      scene.add(light);
+      this.boomLights.push({ light, active: false, t: 0, dur: 0.5, peak: 0 });
+    }
+
+    this.boomRings = [];
+    const shockGeo = new THREE.RingGeometry(0.86, 1.0, 56);
+    for (let i = 0; i < 8; i++) {
+      const material = new THREE.MeshBasicMaterial({
+        color: 0xfff0c0,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      });
+      const mesh = new THREE.Mesh(shockGeo, material);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.visible = false;
+      mesh.renderOrder = 24;
+      scene.add(mesh);
+      this.boomRings.push({ mesh, active: false, t: 0, dur: 0.6, r0: 0.3, r1: 4, alpha: 0.9 });
+    }
+  }
+
+  _makeSprite(map, blending, renderOrder) {
+    const mat = new THREE.SpriteMaterial({
+      map: map || null,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending,
+      toneMapped: false,
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.visible = false;
+    sprite.frustumCulled = false;
+    sprite.renderOrder = renderOrder;
+    this.scene.add(sprite);
+    return {
+      sprite, mat, active: false, t: 0, dur: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
+      s0: 0.5, s1: 2, a: 1, drag: 1, grav: 0, inT: 0.04, alphaPow: 1.6, ease: 2,
+      rot: 0, spin: 0, c0: new THREE.Color(0xffffff), c1: new THREE.Color(0xffffff),
+    };
   }
 
   reset() {
     for (const p of this.particles) p.life = 0;
     for (const r of this.rings) {
+      r.active = false;
+      r.mesh.visible = false;
+    }
+    for (const s of this.flameSprites) {
+      s.active = false;
+      s.sprite.visible = false;
+    }
+    for (const s of this.smokeSprites) {
+      s.active = false;
+      s.sprite.visible = false;
+    }
+    for (const d of this.debris) {
+      d.active = false;
+      d.mesh.visible = false;
+    }
+    for (const l of this.boomLights) {
+      l.active = false;
+      l.light.intensity = 0;
+    }
+    for (const r of this.boomRings) {
       r.active = false;
       r.mesh.visible = false;
     }
@@ -330,6 +483,327 @@ export class FX {
     setTimeout(cleanup, 1500);
   }
 
+  // ---------- 3D-взрыв ----------
+  _takeSprite(pool) {
+    for (const s of pool) if (!s.active) return s;
+    let best = pool[0];
+    for (const s of pool) {
+      if (s.t / s.dur > best.t / best.dur) best = s;
+    }
+    return best;
+  }
+
+  _spawnSprite(pool, o) {
+    const s = this._takeSprite(pool);
+    s.active = true;
+    s.t = -(o.delay || 0);
+    s.dur = Math.max(0.05, o.dur || 0.5);
+    s.x = o.x;
+    s.y = o.y;
+    s.z = o.z;
+    s.vx = o.vx || 0;
+    s.vy = o.vy || 0;
+    s.vz = o.vz || 0;
+    s.s0 = o.s0 == null ? 0.4 : o.s0;
+    s.s1 = o.s1 == null ? 1.4 : o.s1;
+    s.a = o.a == null ? 1 : o.a;
+    s.drag = o.drag == null ? 1.5 : o.drag;
+    s.grav = o.grav || 0;
+    s.inT = o.inT == null ? 0.04 : o.inT;
+    s.alphaPow = o.alphaPow || 1.6;
+    s.ease = o.ease || 2;
+    s.rot = o.rot == null ? rand(-Math.PI, Math.PI) : o.rot;
+    s.spin = o.spin || 0;
+    s.c0.setHex(o.c0 == null ? 0xffffff : o.c0);
+    s.c1.setHex(o.c1 == null ? 0xffffff : o.c1);
+    s.sprite.visible = false;
+    s.sprite.position.set(s.x, s.y, s.z);
+    s.sprite.scale.set(s.s0, s.s0, 1);
+    s.mat.rotation = s.rot;
+    s.mat.color.copy(s.c0);
+    s.mat.opacity = 0;
+    return s;
+  }
+
+  _stepSprite(s, dt) {
+    s.t += dt;
+    if (s.t < 0) {
+      s.sprite.visible = false;
+      return;
+    }
+    const k = clamp(s.t / s.dur, 0, 1);
+    if (k >= 1) {
+      s.active = false;
+      s.sprite.visible = false;
+      return;
+    }
+    s.sprite.visible = true;
+    const dragK = Math.exp(-s.drag * dt);
+    s.vx *= dragK;
+    s.vz *= dragK;
+    s.vy = s.vy * dragK - s.grav * dt;
+    s.x += s.vx * dt;
+    s.y += s.vy * dt;
+    s.z += s.vz * dt;
+    const ek = 1 - Math.pow(1 - k, s.ease);
+    const size = s.s0 + (s.s1 - s.s0) * ek;
+    const inK = s.inT > 0 ? clamp(s.t / s.inT, 0, 1) : 1;
+    const alpha = s.a * Math.pow(1 - k, s.alphaPow) * inK;
+    s.mat.opacity = alpha;
+    s.mat.color.copy(s.c0).lerp(s.c1, k);
+    s.rot += s.spin * dt;
+    s.mat.rotation = s.rot;
+    s.sprite.position.set(s.x, s.y, s.z);
+    s.sprite.scale.set(size, size, 1);
+  }
+
+  _spawnDebris(x, y, z, vx, vy, vz, size, life) {
+    let d = this.debris.find((it) => !it.active);
+    if (!d) {
+      d = this.debris[0];
+      for (const it of this.debris) if (it.t / it.life > d.t / d.life) d = it;
+    }
+    d.active = true;
+    d.rest = false;
+    d.t = 0;
+    d.life = life;
+    d.x = x;
+    d.y = y;
+    d.z = z;
+    d.vx = vx;
+    d.vy = vy;
+    d.vz = vz;
+    d.rx = rand(0, Math.PI * 2);
+    d.ry = rand(0, Math.PI * 2);
+    d.rz = rand(0, Math.PI * 2);
+    d.wx = rand(-9, 9);
+    d.wy = rand(-9, 9);
+    d.wz = rand(-9, 9);
+    d.size = size;
+    d.mesh.position.set(x, y, z);
+    d.mesh.rotation.set(d.rx, d.ry, d.rz);
+    d.mesh.scale.setScalar(size);
+    d.mesh.visible = true;
+    return d;
+  }
+
+  groundRing(pos, opts = {}) {
+    const r = this.boomRings.find((it) => !it.active) || this.boomRings[0];
+    r.active = true;
+    r.t = -(opts.delay || 0);
+    r.dur = opts.dur || 0.6;
+    r.r0 = opts.r0 == null ? 0.4 : opts.r0;
+    r.r1 = opts.r1 == null ? 6 : opts.r1;
+    r.alpha = opts.alpha == null ? 0.9 : opts.alpha;
+    r.mesh.visible = false;
+    r.mesh.position.set(pos.x, opts.y == null ? 0.05 : opts.y, pos.z);
+    r.mesh.material.color.setHex(opts.color == null ? 0xfff0c0 : opts.color);
+    r.mesh.material.opacity = 0;
+    r.mesh.scale.setScalar(r.r0);
+    return r;
+  }
+
+  /**
+   * Сочный 3D-взрыв: вспышка, рваные клубы пламени, дым, обломки, ударные кольца
+   * по земле, частицы искр и грязи и короткая вспышка света.
+   * opts: { scale, groundY }
+   */
+  explosion(pos, opts = {}) {
+    const sc = clamp(opts.scale == null ? 1 : opts.scale, 0.4, 2.5);
+    const px = pos.x;
+    const py = pos.y;
+    const pz = pos.z;
+    const gy = opts.groundY == null ? 0.05 : opts.groundY;
+
+    // Свет: резкая вспышка и быстрое затухание, подсвечивает землю и забор
+    const l = this.boomLights.find((it) => !it.active) || this.boomLights[0];
+    l.active = true;
+    l.t = 0;
+    l.dur = 0.6;
+    l.peak = 58 * sc;
+    l.light.position.set(px, py + 1.4 * sc, pz);
+    l.light.distance = 26 * sc;
+    l.light.intensity = 0;
+
+    // Ядро вспышки: белый пересвет, который быстро краснеет и тает
+    this._spawnSprite(this.flameSprites, {
+      x: px, y: py + 0.2 * sc, z: pz,
+      s0: 0.7 * sc, s1: 6.2 * sc, dur: 0.2, delay: 0,
+      a: 0.95, inT: 0.012, alphaPow: 1.5, ease: 2.2,
+      c0: 0xfff6d8, c1: 0xff9f2e, rot: 0, spin: 1.2,
+    });
+    // Крест-вспышка из вытянутых лучей
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2 + rand(-0.2, 0.2);
+      const sp = rand(3.2, 5.6) * sc;
+      this._spawnSprite(this.flameSprites, {
+        x: px + Math.cos(ang) * 0.3 * sc, y: py + Math.sin(ang) * 0.3 * sc, z: pz + rand(-0.2, 0.2),
+        vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp * 0.85 + 2.2 * sc, vz: rand(-1.4, 1.4) * sc,
+        s0: 1.0 * sc, s1: rand(4.0, 5.8) * sc, dur: rand(0.28, 0.44), delay: rand(0, 0.02),
+        a: 0.62, inT: 0.02, alphaPow: 1.9, ease: 2.4, drag: 4.2, grav: -1.4,
+        c0: pick([0xffd166, 0xffb040, 0xff9f1c]), c1: 0xd8481a, spin: rand(-3, 3),
+    });
+    }
+
+    // Клубы пламени: разлетаются в стороны, поднимаются вверх и остывают до багрового
+    const nFlame = Math.round(13 * sc) + 5;
+    for (let i = 0; i < nFlame; i++) {
+      const ang = (i / nFlame) * Math.PI * 2 + rand(-0.35, 0.35);
+      const r = rand(0.2, 0.7) * sc;
+      const out = rand(2.2, 7.2) * sc;
+      this._spawnSprite(this.flameSprites, {
+        x: px + Math.cos(ang) * r,
+        y: py + rand(0.1, 0.7) * sc,
+        z: pz + Math.sin(ang) * r * 0.7,
+        vx: Math.cos(ang) * out,
+        vy: rand(1.4, 6.4) * sc,
+        vz: Math.sin(ang) * out * 0.8,
+        s0: rand(1.1, 1.8) * sc,
+        s1: rand(3.8, 6.0) * sc,
+        dur: rand(0.48, 0.9),
+        delay: rand(0, 0.07),
+        a: rand(0.5, 0.78),
+        inT: 0.03, alphaPow: 1.5, ease: 2.6, drag: 2.9, grav: -2.4,
+        c0: pick(FLAME_COLORS_START), c1: pick(FLAME_COLORS_END), spin: rand(-2.6, 2.6),
+      });
+    }
+
+    // Дым: поднимается долгим плотным облаком и оседает в бурый цвет
+    const nSmoke = Math.round(15 * sc) + 5;
+    for (let i = 0; i < nSmoke; i++) {
+      const ang = rand(0, Math.PI * 2);
+      const out = rand(0.6, 3.6) * sc;
+      const r = rand(0.2, 1.0) * sc;
+      this._spawnSprite(this.smokeSprites, {
+        x: px + Math.cos(ang) * r,
+        y: py + rand(0.2, 1.3) * sc,
+        z: pz + Math.sin(ang) * r,
+        vx: Math.cos(ang) * out + rand(-0.6, 0.6),
+        vy: rand(1.0, 3.4) * sc,
+        vz: Math.sin(ang) * out * 0.8 + rand(-0.6, 0.6),
+        s0: rand(1.4, 2.4) * sc,
+        s1: rand(5.2, 8.4) * sc,
+        dur: rand(1.35, 2.5),
+        delay: rand(0.05, 0.3),
+        a: rand(0.62, 0.9),
+        inT: 0.12, alphaPow: 1.35, ease: 2.7, drag: 1.35, grav: -0.85,
+        c0: pick([0x3b2a20, 0x4a3527, 0x2b2422]), c1: pick(SMOKE_COLORS), spin: rand(-0.8, 0.8),
+      });
+    }
+
+    // Обломки: куски шкуры и земли летят по дуге, скачут от земли и замирают
+    const nDeb = Math.round(15 * sc) + 4;
+    for (let i = 0; i < nDeb; i++) {
+      const ang = rand(0, Math.PI * 2);
+      const out = rand(2.2, 10.5) * sc;
+      const size = rand(0.05, 0.16) * sc;
+      this._spawnDebris(
+        px + Math.cos(ang) * rand(0.1, 0.6),
+        py + rand(0.1, 0.9),
+        pz + Math.sin(ang) * rand(0.1, 0.6),
+        Math.cos(ang) * out,
+        rand(4.2, 12.5) * sc,
+        Math.sin(ang) * out * 0.85,
+        size,
+        rand(1.5, 2.7),
+      );
+    }
+
+    // Ударные кольца по земле
+    this.groundRing(pos, { y: gy, r0: 0.5 * sc, r1: 7.6 * sc, dur: 0.42, alpha: 0.8, color: 0xffe9b8 });
+    this.groundRing(pos, { y: gy + 0.01, r0: 0.7 * sc, r1: 10.8 * sc, dur: 0.72, alpha: 0.5, color: 0xffb45c, delay: 0.035 });
+    this.groundRing(pos, { y: gy + 0.02, r0: 0.9 * sc, r1: 14.5 * sc, dur: 1.05, alpha: 0.26, color: 0xd98a48, delay: 0.08 });
+
+    // Искры и грязь из общего пула частиц
+    this.burst([0xfff3b0, 0xffe066, 0xffb040, 0xff7a2a], pos, {
+      count: Math.round(22 * sc) + 6,
+      speed: 17 * sc, speedMin: 5 * sc, up: 7.5 * sc, upVar: 4.5 * sc,
+      size: [0.045, 0.13], life: [0.4, 0.95], gravity: 8.5, drag: 0.9, bounce: false, spread: 1.4,
+    });
+    this.burst([0xe8b567, 0xd59b4f, 0xc98e45, 0x7a5a3a, 0x4f7a36], pos, {
+      count: Math.round(18 * sc) + 4,
+      speed: 10.5 * sc, speedMin: 2.5 * sc, up: 9.5 * sc, upVar: 4.5 * sc,
+      size: [0.06, 0.17], life: [0.85, 1.7], gravity: 18, drag: 0.4, bounce: true, spread: 1.6,
+    });
+  }
+
+  _updateBoom(dt) {
+    for (const s of this.flameSprites) if (s.active) this._stepSprite(s, dt);
+    for (const s of this.smokeSprites) if (s.active) this._stepSprite(s, dt);
+
+    for (const d of this.debris) {
+      if (!d.active) continue;
+      d.t += dt;
+      const k = d.t / d.life;
+      if (k >= 1) {
+        d.active = false;
+        d.mesh.visible = false;
+        continue;
+      }
+      if (!d.rest) {
+        d.vy -= 17 * dt;
+        const dragK = Math.exp(-0.35 * dt);
+        d.vx *= dragK;
+        d.vz *= dragK;
+        d.x += d.vx * dt;
+        d.y += d.vy * dt;
+        d.z += d.vz * dt;
+        d.rx += d.wx * dt;
+        d.ry += d.wy * dt;
+        d.rz += d.wz * dt;
+        const floor = d.size * 0.42;
+        if (d.y <= floor) {
+          d.y = floor;
+          if (d.vy < -1.4) {
+            d.vy = -d.vy * 0.34;
+            d.vx *= 0.58;
+            d.vz *= 0.58;
+            d.wx *= 0.5;
+            d.wy *= 0.5;
+            d.wz *= 0.5;
+          } else {
+            d.vy = 0;
+            d.vx = 0;
+            d.vz = 0;
+            d.rest = true;
+          }
+        }
+        d.mesh.position.set(d.x, d.y, d.z);
+        d.mesh.rotation.set(d.rx, d.ry, d.rz);
+      }
+      const outK = k > 0.8 ? clamp(1 - (k - 0.8) / 0.2, 0, 1) : 1;
+      d.mesh.scale.setScalar(Math.max(0.001, d.size * outK));
+    }
+
+    for (const l of this.boomLights) {
+      if (!l.active) continue;
+      l.t += dt;
+      const k = clamp(l.t / l.dur, 0, 1);
+      const hk = k < 0.1 ? k / 0.1 : Math.pow(1 - (k - 0.1) / 0.9, 2.3);
+      l.light.intensity = l.peak * hk;
+      if (k >= 1) {
+        l.active = false;
+        l.light.intensity = 0;
+      }
+    }
+
+    for (const r of this.boomRings) {
+      if (!r.active) continue;
+      r.t += dt;
+      if (r.t < 0) continue;
+      const k = clamp(r.t / r.dur, 0, 1);
+      r.mesh.visible = true;
+      const eased = 1 - Math.pow(1 - k, 2.4);
+      r.mesh.scale.setScalar(r.r0 + (r.r1 - r.r0) * eased);
+      r.mesh.material.opacity = r.alpha * Math.pow(1 - k, 1.8);
+      if (k >= 1) {
+        r.active = false;
+        r.mesh.visible = false;
+        r.mesh.material.opacity = 0;
+      }
+    }
+  }
+
   update(dt) {
     // Частицы
     const mesh = this.mesh;
@@ -379,6 +853,8 @@ export class FX {
       mesh.instanceColor.needsUpdate = true;
       this.colorDirty = false;
     }
+
+    this._updateBoom(dt);
 
     // Кольца
     for (const r of this.rings) {

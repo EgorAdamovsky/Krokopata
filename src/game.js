@@ -296,7 +296,6 @@ export class Game {
       muteBtn: document.getElementById('muteBtn'),
       musicBtn: document.getElementById('musicBtn'),
       screenTitle: document.getElementById('screenTitle'),
-      titleBoom: document.getElementById('titleBoom'),
       screenPause: document.getElementById('screenPause'),
       screenResult: document.getElementById('screenResult'),
       screenGameover: document.getElementById('screenGameover'),
@@ -5796,17 +5795,17 @@ export class Game {
     const b = this.titleBoom;
     const sh = b ? b.shake : 0;
     const s = sh * sh;
-    const x = 6.8 + Math.sin(t) * 0.9 + Math.sin(time * 83.0) * 0.34 * s;
-    const z = 11.6 + Math.cos(t * 0.8) * 0.35 + Math.sin(time * 71.0 + 0.9) * 0.24 * s;
-    const y = 2.9 + Math.sin(t * 0.6) * 0.15 + Math.sin(time * 67.0 + 2.0) * 0.22 * s;
+    const x = 6.8 + Math.sin(t) * 0.9 + Math.sin(time * 83.0) * 0.5 * s;
+    const z = 11.6 + Math.cos(t * 0.8) * 0.35 + Math.sin(time * 71.0 + 0.9) * 0.36 * s;
+    const y = 2.9 + Math.sin(t * 0.6) * 0.15 + Math.sin(time * 67.0 + 2.0) * 0.32 * s;
     this.camera.position.set(x, y, z);
     this.camera.lookAt(
-      -0.6 + Math.sin(t * 0.5) * 0.35 + Math.sin(time * 77.0) * 0.32 * s,
-      1.15 + Math.sin(time * 73.0) * 0.26 * s,
+      -0.6 + Math.sin(t * 0.5) * 0.35 + Math.sin(time * 77.0) * 0.46 * s,
+      1.15 + Math.sin(time * 73.0) * 0.38 * s,
       -5.2
     );
-    this.camera.rotateZ(Math.sin(time * 91.0) * 0.055 * s);
-    const wantFov = ARENA.titleFov - 7 * s;
+    this.camera.rotateZ(Math.sin(time * 91.0) * 0.085 * s);
+    const wantFov = ARENA.titleFov - 10 * s;
     if (Math.abs(this.camera.fov - wantFov) > 0.02) {
       this.camera.fov = wantFov;
       this.camera.updateProjectionMatrix();
@@ -5831,7 +5830,6 @@ export class Game {
       b.nextAt = b.t + 0.42 + Math.random() * 0.16;
       this.explodeTitleCroc(c, false);
       b.shake = Math.max(b.shake, 0.88);
-      this.pulseTitleBoomFx(b.x, b.y);
     }
     if (!b.queue.length && !b.endAt) {
       b.endAt = b.t + 2.9;
@@ -5843,19 +5841,10 @@ export class Game {
     }
   }
 
-  /** Убирает слой и таймер взрывной вспышки на титуле (при входе в меню и старте игры). */
+  /** Сбрасывает цепочку взрывов и кратеры на титуле (при входе в меню и старте игры). */
   resetTitleBoomFx() {
     this.titleBoom = null;
-    if (this._titleBoomTimer) {
-      clearTimeout(this._titleBoomTimer);
-      this._titleBoomTimer = null;
-    }
     this.clearTitleCraters();
-    if (this.dom && this.dom.titleBoom) {
-      const el = this.dom.titleBoom;
-      if (typeof el.replaceChildren === 'function') el.replaceChildren();
-      el.classList.remove('is-on');
-    }
     if (this.dom && this.dom.popups && this.dom.popups.classList) this.dom.popups.classList.remove('is-title-boom');
     // Возврат на титул или старт смены включает музыку обратно
     if (this.sound && this.sound.resumeMusic) this.sound.resumeMusic();
@@ -5955,7 +5944,6 @@ export class Game {
     // Музыка смолкает под гром первого взрыва и не возвращается, пока титул пуст
     if (this.sound.stopMusic) this.sound.stopMusic();
     this.explodeTitleCroc(croc, true);
-    this.pulseTitleBoomFx(clientX, clientY);
   }
 
   /** Один взрыв крокодила: огонь, дым, кусочки, искры, ударные волны, звук, «БУМ!» и кратер. */
@@ -5972,40 +5960,13 @@ export class Game {
     this.addTitleCrater(gx, gz, sc);
     const fx = this.fx;
     if (!fx) return;
-    // Раскалённое ядро: белые искры и жёлто-оранжевые всполохи, живут дольше
-    fx.burst([0xffffff, 0xfff6c9, 0xffe066], pos, {
-      count: 16, speed: 6.5, speedMin: 1.2, up: 4.6, upVar: 2.2, size: [0.07 * sc, 0.24 * sc],
-      life: [0.35, 0.7], gravity: 1.2, drag: 1.7, bounce: false, spread: 0.3,
+    // Полноценный 3D-взрыв: вспышка, клубы пламени и дыма, обломки, ударные кольца и свет
+    fx.explosion(pos, { scale: sc * 1.5, groundY: 0.05 });
+    // Сверху добавка из общего пула частиц: раскалённые угольки, которые долго кружатся в дыму
+    fx.burst([0xffffff, 0xffe066, 0xffb347, 0xff7a2a], pos, {
+      count: 14, speed: 14, speedMin: 3.5, up: 6.4, upVar: 3, size: [0.03 * sc, 0.07 * sc],
+      life: [0.55, 1.15], gravity: 3.5, drag: 0.7, bounce: false, spread: 0.25,
     });
-    // Огненный шар: крупные медленные клубы пламени, поднимаются и оседают
-    fx.burst([0xfff3b0, 0xffd166, 0xff9f1c, 0xff6a2b, 0xff4d2e], pos, {
-      count: 38, speed: 10.5, speedMin: 2.4, up: 5.8, upVar: 3.2, size: [0.08 * sc, 0.32 * sc],
-      life: [0.75, 1.35], gravity: 2.2, drag: 1.25, bounce: false, spread: 0.5,
-    });
-    // Густой чёрный дым: большой, всплывает и долго висит над кратером
-    fx.burst([0x3a3230, 0x4a423f, 0x2a2422, 0x5c5049], pos, {
-      count: 24, speed: 3.6, speedMin: 0.6, up: 3.4, upVar: 1.8, size: [0.28 * sc, 0.78 * sc],
-      life: [1.3, 2.5], gravity: -1.5, drag: 1.0, bounce: false, spread: 0.65,
-    });
-    // Кусочки крокодила: разлетаются далеко, подпрыгивают и оседают на песок
-    fx.burst([0x537d3a, 0x3f622c, 0x7a9e4f, 0x2f4a24, 0xfff3d6], pos, {
-      count: 26, speed: 11.5, speedMin: 2.6, up: 7.0, upVar: 3.2, size: [0.06 * sc, 0.18 * sc],
-      life: [1.0, 1.9], gravity: 12.5, drag: 0.3, bounce: true, spread: 0.35,
-    });
-    // Искры-угольки: веером вверх и в стороны
-    fx.burst([0xffffff, 0xffe066, 0xffb347], pos, {
-      count: 18, speed: 15, speedMin: 4, up: 6.6, upVar: 3, size: [0.03, 0.075],
-      life: [0.45, 1.0], gravity: 4.5, drag: 0.6, bounce: false, spread: 0.25,
-    });
-    // Пыль и песок из воронки по земле
-    fx.burst([0xe8b567, 0xd59b4f, 0xf2c983, 0x8a6b45], new THREE.Vector3(gx, 0.25, gz), {
-      count: 20, speed: 7.5, speedMin: 2.4, up: 1.7, upVar: 1.5, size: [0.07 * sc, 0.2 * sc],
-      life: [0.8, 1.5], gravity: 5, drag: 1.2, bounce: false, spread: 0.55,
-    });
-    // Ударные волны расходятся медленнее и шире
-    fx.ring(pos, 0xffffff, 4.6 * sc, 0.55);
-    fx.ring(pos, 0xffe066, 6.4 * sc, 0.85);
-    fx.ring(pos, 0xff9f1c, 8.4 * sc, 1.15);
     if (this.sound && this.sound.synthExplosion) this.sound.synthExplosion({ vol: first ? 1 : 0.78 });
     if (first) fx.popup(pos, TEXTS.title.boom || 'БУМ!', 'crit');
   }
@@ -6129,40 +6090,6 @@ export class Game {
       crater.add(m);
     }
     g.add(crater);
-  }
-
-  /** Вспышка, огненный шар, ударные волны и дым поверх меню в точке взрыва. */
-  pulseTitleBoomFx(clientX, clientY) {
-    const el = this.dom && this.dom.titleBoom;
-    if (!el) return;
-    el.style.setProperty('--bx', `${clientX}px`);
-    el.style.setProperty('--by', `${clientY}px`);
-    // В браузере у каждого взрыва свой слой, чтобы вспышки цепочки накладывались друг на друга
-    if (typeof document !== 'undefined' && typeof document.createElement === 'function' && typeof el.appendChild === 'function') {
-      const fxEl = document.createElement('div');
-      fxEl.className = 'title-boom__fx';
-      fxEl.style.setProperty('--bx', `${clientX}px`);
-      fxEl.style.setProperty('--by', `${clientY}px`);
-      // Порядок слоёв: дым позади, затем кольца, огненный шар и вспышка сверху
-      for (const name of ['smoke', 'ring', 'ring title-boom__ring--2', 'ball', 'flash']) {
-        const layer = document.createElement('div');
-        layer.className = `title-boom__${name}`;
-        fxEl.appendChild(layer);
-      }
-      el.classList.add('is-on');
-      el.appendChild(fxEl);
-      setTimeout(() => {
-        if (fxEl.parentNode) fxEl.parentNode.removeChild(fxEl);
-        if (el.children && !el.children.length) el.classList.remove('is-on');
-      }, 3800);
-      return;
-    }
-    el.classList.add('is-on');
-    if (this._titleBoomTimer) clearTimeout(this._titleBoomTimer);
-    this._titleBoomTimer = setTimeout(() => {
-      el.classList.remove('is-on');
-      this._titleBoomTimer = null;
-    }, 2200);
   }
 
   // ============================================================
