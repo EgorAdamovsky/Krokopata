@@ -1462,8 +1462,6 @@ export function createAvatar(scene) {
   const dark = mat(0x15171d);
   const white = mat(0xf7f4ef, { roughness: 0.35 });
   const mouthMat = mat(0x8c2f2f);
-  const gloveMat = mat(0xf3b23a);
-  const gloveDark = mat(0xb97a22);
   const steel = mat(0x8a9099, { metalness: 0.55, roughness: 0.42 });
   const wood = mat(0xa9743f);
   const poopMat = mat(0x6b4a2b);
@@ -1590,9 +1588,9 @@ export function createAvatar(scene) {
   faceDmg.add(faceScratch);
   head.add(faceDmg);
 
-  // Руки: правая в жёлтой перчатке (как в виде от первого лица), левая открытая
+  // Руки: обе с открытой кистью, как у модели, а не в жёлтой перчатке
   const armL = makeArm(-1, hoodie, hoodieDark, skin, hoodieDark);
-  const armR = makeArm(1, hoodie, hoodieDark, gloveMat, gloveDark);
+  const armR = makeArm(1, hoodie, hoodieDark, skin, hoodieDark);
   upper.add(armL.shoulder, armR.shoulder);
   // Исходные места крепления конечностей: при разрывании тела они отъезжают в стороны
   const AV_BASE = {
