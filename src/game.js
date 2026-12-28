@@ -3654,6 +3654,25 @@ export class Game {
         _selfieSpot.z = oz;
         selfieOpSpot = _selfieSpot;
       }
+      // Все крокодилы поблизости для ИИ оператора: в толпу он не лезет, опасных обходит стороной
+      let dangers = null;
+      if (mode === 'playing' && !eggOps && !posingSelfie) {
+        const fx = this.friend.x;
+        const fz = this.friend.z;
+        for (const c of this.crocs) {
+          if (c.inPool || c.state === 'flee' || c.state === 'dive') continue;
+          const dp = Math.hypot(c.x - p.x, c.z - p.z);
+          const df = Math.hypot(c.x - fx, c.z - fz);
+          if (dp > 15 && df > 10) continue;
+          if (!dangers) dangers = [];
+          dangers.push({
+            x: c.x,
+            z: c.z,
+            asleep: !!(c.isSleeping && c.isSleeping()),
+            hot: c.state === 'lunge' || c.state === 'windup',
+          });
+        }
+      }
       const cam = this.camera;
       const aspect = cam && cam.aspect ? cam.aspect : 1.6;
       const halfH = Math.atan(Math.tan((ARENA.baseFov * Math.PI) / 360) * aspect);
@@ -3688,6 +3707,7 @@ export class Game {
         front: posingSelfie ? false : front,
         frontAngle,
         bag: !!eggOps,
+        dangers,
         danger: posingSelfie ? null : danger,
         aim: posingSelfie ? null : aim,
         selfie: posingSelfie ? false : selfie,

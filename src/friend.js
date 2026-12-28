@@ -337,6 +337,54 @@ function clampToArena(x, z, out) {
   return out;
 }
 
+// Безопасные дистанции оператора до крокодилов: бодрствующий опаснее спящего
+const OP_AWAKE_NEAR = 4.2;
+const OP_ASLEEP_NEAR = 2.4;
+const OP_TOUCH = 1.5;
+const SAFE_RINGS = [1.6, 2.6, 3.5];
+const SAFE_DIRS = 8;
+
+// Выбор безопасной точки для оператора: базовая точка сзади-справа плюс кольца
+// обхода вокруг неё. Вариант штрафуется за близость к крокодилам (бодрствующий
+// опаснее спящего), уход далеко от героя и резкую смену стороны.
+function pickSafeSpot(bx, bz, px, pz, dangers, curX, curZ, prevX, prevZ, crowd, out) {
+  let bestCost = Infinity;
+  let bestX = bx;
+  let bestZ = bz;
+  const awakeExtra = crowd >= 2 ? 0.9 : 0;
+  for (let ring = -1; ring < SAFE_RINGS.length; ring++) {
+    const radius = ring < 0 ? 0 : SAFE_RINGS[ring];
+    const count = ring < 0 ? 1 : SAFE_DIRS;
+    for (let i = 0; i < count; i++) {
+      const ang = ring < 0 ? 0 : (i / count) * Math.PI * 2 + 0.35 * ring;
+      const cx0 = bx + Math.cos(ang) * radius;
+      const cz0 = bz + Math.sin(ang) * radius;
+      if (!spotValid(cx0, cz0)) continue;
+      let cost = radius * 0.55;
+      const dh = Math.hypot(cx0 - px, cz0 - pz);
+      if (dh > 7) cost += (dh - 7) * 0.9;
+      if (dh < 2.2) cost += (2.2 - dh) * 1.4;
+      if (prevX !== null) cost += Math.hypot(cx0 - prevX, cz0 - prevZ) * 0.22;
+      cost += Math.hypot(cx0 - curX, cz0 - curZ) * 0.08;
+      for (let j = 0; j < dangers.length; j++) {
+        const d = dangers[j];
+        const need = (d.asleep ? OP_ASLEEP_NEAR : OP_AWAKE_NEAR) + awakeExtra + (d.hot ? 0.6 : 0);
+        const dd = Math.hypot(cx0 - d.x, cz0 - d.z);
+        if (dd < need) cost += (need - dd) * (d.asleep ? 2.2 : 4.4);
+        if (dd < OP_TOUCH + 0.4) cost += 30;
+      }
+      if (cost < bestCost) {
+        bestCost = cost;
+        bestX = cx0;
+        bestZ = cz0;
+      }
+    }
+  }
+  out.x = bestX;
+  out.z = bestZ;
+  return out;
+}
+
 // ============================================================
 //  ДРУГ-ОПЕРАТОР
 // ============================================================
@@ -541,6 +589,12 @@ export function createFriend(scene) {
     bagK: 0,
     bagDip: 0,
     bag: bagGroup,
+    // Естественные движения: плавный поворот головы, наклон в поворотах, уклонение от крокодилов
+    headYaw: 0,
+    headPitch: 0,
+    dodgeK: 0,
+    prevSafeX: null,
+    prevSafeZ: null,
     recording: false,
     _ready: false,
 
@@ -878,39 +932,52 @@ export function createFriend(scene) {
       // Куда встать: сзади-справа или впереди-справа. У забора или бассейна меняем сторону,
       // а если некуда совсем, аккуратно прижимаемся к арене.
       // От опасного крокодила рядом с героем или самим оператором он отбегает в сторону.
-      const danger = !follow && !spotInfo ? info.danger || null : null;
+      const dangers = !follow && !spotInfo && Array.isArray(info.dangers) && info.dangers.length ? info.dangers : null;
       let evading = false;
+      // Толпа бодрствующих крокодилов рядом с героем: в неё оператор не лезет
+      let crowdNear = 0;
+      if (dangers) {
+        for (let i = 0; i < dangers.length; i++) {
+          const d = dangers[i];
+          if (!d.asleep && Math.hypot(d.x - p.x, d.z - p.z) < 5.5) crowdNear++;
+        }
+      }
       if (!follow) {
         if (spotInfo) {
           _spot.x = spotInfo.x;
           _spot.z = spotInfo.z;
           if (!spotValid(_spot.x, _spot.z)) clampToArena(_spot.x, _spot.z, _spot);
         } else {
-          targetSpot(p.x, p.z, p.yaw, this.side, fk, frontAngle, _spot);
+          // В толпе (двое и больше рядом с героем) не выбегаем вперёд снимать лицо
+          const fkUse = crowdNear >= 2 ? 0 : fk;
+          targetSpot(p.x, p.z, p.yaw, this.side, fkUse, frontAngle, _spot);
           if (this.sideCooldown > 0) this.sideCooldown = Math.max(0, this.sideCooldown - stepDt);
           if (!spotValid(_spot.x, _spot.z) && this.sideCooldown <= 0) {
-            targetSpot(p.x, p.z, p.yaw, -this.side, fk, frontAngle, _spot);
+            targetSpot(p.x, p.z, p.yaw, -this.side, fkUse, frontAngle, _spot);
             if (spotValid(_spot.x, _spot.z)) {
               this.side = -this.side;
               this.sideCooldown = 0.8;
             } else {
-              targetSpot(p.x, p.z, p.yaw, this.side, fk, frontAngle, _spot);
+              targetSpot(p.x, p.z, p.yaw, this.side, fkUse, frontAngle, _spot);
               clampToArena(_spot.x, _spot.z, _spot);
             }
           }
-          if (danger) {
-            const tdx = _spot.x - danger.x;
-            const tdz = _spot.z - danger.z;
-            const td = Math.hypot(tdx, tdz) || 0.01;
-            const safe = 4.0;
-            if (td < safe) {
-              _spot.x = danger.x + (tdx / td) * safe;
-              _spot.z = danger.z + (tdz / td) * safe;
-              clampToArena(_spot.x, _spot.z, _spot);
-              evading = true;
+          if (dangers) {
+            const bx = _spot.x;
+            const bz = _spot.z;
+            pickSafeSpot(bx, bz, p.x, p.z, dangers, this.x, this.z, this.prevSafeX, this.prevSafeZ, crowdNear, _spot);
+            if (Math.hypot(_spot.x - bx, _spot.z - bz) > 1.0) evading = true;
+            this.prevSafeX = _spot.x;
+            this.prevSafeZ = _spot.z;
+            for (let i = 0; i < dangers.length; i++) {
+              const d = dangers[i];
+              const need = d.asleep ? OP_ASLEEP_NEAR : OP_AWAKE_NEAR;
+              if (Math.hypot(this.x - d.x, this.z - d.z) < need + 0.4) evading = true;
+              if (Math.hypot(_spot.x - d.x, _spot.z - d.z) < need + 0.2) evading = true;
             }
-            const md = Math.hypot(this.x - danger.x, this.z - danger.z);
-            if (md < 4.4) evading = true;
+          } else {
+            this.prevSafeX = null;
+            this.prevSafeZ = null;
           }
         }
       }
@@ -935,6 +1002,29 @@ export function createFriend(scene) {
           dvx = (dx / dist) * want;
           dvz = (dz / dist) * want;
         }
+        // Отталкивание от крокодилов: даже по пути к цели оператор обходит их стороной
+        if (dangers) {
+          let pushed = 0;
+          for (let i = 0; i < dangers.length; i++) {
+            const d = dangers[i];
+            const need = (d.asleep ? 2.1 : 3.1) + (crowdNear >= 2 && !d.asleep ? 0.5 : 0);
+            const ox = this.x - d.x;
+            const oz = this.z - d.z;
+            const pd = Math.hypot(ox, oz) || 0.01;
+            if (pd < need) {
+              const push = ((need - pd) / need) * (evading ? 5.4 : 3.6);
+              dvx += (ox / pd) * push;
+              dvz += (oz / pd) * push;
+              pushed = Math.max(pushed, push);
+            }
+          }
+          if (pushed > 0.5) evading = true;
+        }
+        const dmag = Math.hypot(dvx, dvz);
+        if (dmag > maxSpeed) {
+          dvx *= maxSpeed / dmag;
+          dvz *= maxSpeed / dmag;
+        }
         const accel = 1 - Math.exp(-moveDt * 7.5);
         this.vx += (dvx - this.vx) * accel;
         this.vz += (dvz - this.vz) * accel;
@@ -958,7 +1048,9 @@ export function createFriend(scene) {
       const wantYaw = follow && typeof follow.yaw === 'number'
         ? follow.yaw
         : yawPlayer + wrapAngle(yawMove - yawPlayer) * runK * 0.45;
+      const prevYaw = this.yaw;
       this.yaw += wrapAngle(wantYaw - this.yaw) * (1 - Math.exp(-stepDt * (follow ? 14 : 9)));
+      const turnRate = stepDt > 0 ? wrapAngle(this.yaw - prevYaw) / stepDt : 0;
 
       // Перелаз оператора следом за героем: те же фазы, что у героя, но без лопаты
       const opClimbRaw = follow && typeof follow.climb === 'number' ? follow.climb : -1;
@@ -996,15 +1088,63 @@ export function createFriend(scene) {
       this.moveK += (moveTarget - this.moveK) * (1 - Math.exp(-stepDt * 8));
       if (stepDt > 0) this.phase += stepDt * (3.0 + speed * 1.55);
       const swing = Math.sin(this.phase) * 0.62 * this.moveK;
+      // Уклонение: когда оператор уходит от крокодилов, он приседает и наклоняется в сторону движения
+      const dodgeWant = evading && dangers && !follow && !opClimbing ? 1 : 0;
+      this.dodgeK += (dodgeWant - this.dodgeK) * (1 - Math.exp(-stepDt * (dodgeWant > this.dodgeK ? 8 : 4)));
+      if (this.dodgeK < 0.002) this.dodgeK = 0;
+      const dodgeK = clamp(this.dodgeK, 0, 1);
+      let dodgeRaw = clamp((this.vx * Math.cos(this.yaw) - this.vz * Math.sin(this.yaw)) / 4, -1, 1);
+      if (dangers && speed < 1.5) {
+        // Почти стоим: наклоняемся от ближайшего крокодила
+        let nearD = null;
+        let nearDist = 1e9;
+        for (let i = 0; i < dangers.length; i++) {
+          const dd = Math.hypot(dangers[i].x - this.x, dangers[i].z - this.z);
+          if (dd < nearDist) {
+            nearDist = dd;
+            nearD = dangers[i];
+          }
+        }
+        if (nearD && nearDist < 6) {
+          const rx = Math.cos(this.yaw);
+          const rz = -Math.sin(this.yaw);
+          dodgeRaw = clamp((((this.x - nearD.x) * rx + (this.z - nearD.z) * rz) / (nearDist || 0.01)) * 1.3, -1, 1);
+        }
+      }
+      const dodgeSide = dodgeRaw * dodgeK;
+      // Плавный поворот головы: смотрит на героя, плавно переводит взгляд, в покое чуть покачивает
+      const headYawWant =
+        clamp(wrapAngle(yawPlayer - this.yaw) * 0.45, -0.8, 0.8) * (follow ? 0.25 : 1) +
+        Math.sin(time * 0.7) * 0.06 * (1 - this.moveK);
+      const headPitchWant = clamp(
+        (p.crouch || 0) * 0.12 + Math.sin(time * 1.3) * 0.03 * (1 - this.moveK) + this.moveK * 0.04,
+        -0.5,
+        0.5,
+      );
+      const headK = 1 - Math.exp(-stepDt * 6.5);
+      this.headYaw += (headYawWant - this.headYaw) * headK;
+      this.headPitch += (headPitchWant - this.headPitch) * headK;
+      const headYaw = clamp(this.headYaw, -0.85, 0.85);
+      const headPitch = clamp(this.headPitch, -0.5, 0.5);
       const bodyY = opClimbing && follow ? follow.lift || 0 : 0;
       // Корпус: в покое и на бегу чуть вперёд, на перелазе наклоняется над жердью
-      upper.position.y = 0.86 + Math.abs(Math.sin(this.phase)) * 0.05 * this.moveK * (opClimbing ? 0.3 : 1);
+      const idleK = opClimbing ? 0 : 1 - this.moveK;
+      const breath = Math.sin(time * 1.6) * 0.008 * idleK;
+      upper.position.y = 0.86 + breath + Math.abs(Math.sin(this.phase)) * 0.05 * this.moveK * (opClimbing ? 0.3 : 1);
       upper.rotation.x = opClimbing
         ? -0.05 - 0.2 * oReach - 0.18 * oTrail - 0.08 * oFold - 0.28 * oOver - 0.16 * oTuck - 0.06 * oDrop - 0.16 * oLand
-        : -0.06 - 0.1 * this.moveK;
-      upper.rotation.y = 0.22 * oOver + Math.sin(this.phase) * 0.05 * this.moveK * (opClimbing ? 0 : 1);
-      upper.rotation.z = Math.sin(this.phase) * 0.04 * this.moveK * (opClimbing ? 0.3 : 1) + 0.09 * oOver;
-      head.rotation.set(0.28 * oTuck + 0.2 * oOver + 0.12 * oLand, Math.sin(time * 0.8) * 0.08, 0);
+        : -0.06 - 0.1 * this.moveK - 0.05 * dodgeK;
+      upper.rotation.y =
+        0.22 * oOver + Math.sin(this.phase) * 0.05 * this.moveK * (opClimbing ? 0 : 1) + Math.sin(time * 0.55) * 0.05 * idleK;
+      // Наклон корпуса в поворотах и в сторону уклонения, покачивание в покое
+      const leanTurn = clamp(turnRate * 0.045, -0.16, 0.16) * (opClimbing ? 0 : 1);
+      upper.rotation.z =
+        Math.sin(this.phase) * 0.04 * this.moveK * (opClimbing ? 0.3 : 1) +
+        0.09 * oOver -
+        dodgeSide * 0.14 +
+        leanTurn +
+        Math.sin(time * 0.9) * 0.012 * idleK;
+      head.rotation.set(headPitch + 0.28 * oTuck + 0.2 * oOver + 0.12 * oLand, headYaw, -dodgeSide * 0.1 + leanTurn * 0.4);
       if (opClimbing) {
         // Ноги поджимаются к груди над жердью, затем выпрямляются на соскок и пружинят на песке
         legL.hip.rotation.x = -0.55 * oTrail + 1.85 * oTuck + 0.45 * oDrop + 0.55 * oLand;
@@ -1046,9 +1186,13 @@ export function createFriend(scene) {
         _opIkW.copy(armL.wrist.quaternion);
       }
       // Свободная левая рука: мах в противофазе левой ноге, на перекате отводится в сторону
-      _opEuler.set(-swing * 0.85 + 0.06, 0, -0.1 - 0.32 * oOver - 0.12 * oTuck);
+      _opEuler.set(
+        -swing * 0.85 + 0.06 - 0.32 * dodgeK,
+        0,
+        -0.1 - 0.32 * oOver - 0.12 * oTuck + 0.18 * dodgeK,
+      );
       _opProcS.setFromEuler(_opEuler);
-      _opEuler.set(0.38 + 0.25 * Math.abs(swing) + 0.3 * oTuck, 0, 0);
+      _opEuler.set(0.38 + 0.25 * Math.abs(swing) + 0.3 * oTuck + 0.3 * dodgeK, 0, 0);
       _opProcE.setFromEuler(_opEuler);
       if (oHandK > 0.002) {
         armL.shoulder.quaternion.slerpQuaternions(_opProcS, _opIkS, oHandK);
