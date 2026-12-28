@@ -1425,3 +1425,43 @@ __krokopata.snapshot();
   - it37_lamp.mjs: сравнение ночного кадра с лампой и без неё, лампа на камере, 48/0.5/30; с лампой передний план и лопата заметно светлее.
 - `npm run i18n:check`: EN и BE 0 новых, 0 устаревших (тексты не менялись); `npm run build`: OK (предупреждение о размере чанка прежнее).
 - Звук в этой итерации не менялся; проверка на слух остаётся пользователю.
+
+
+## Итерация 38: Shift-переключатель, сэмпл взрыва, выбор поз и патрульные, оператор и зумы, яйца с крокодилами, крупное фото, лопата в селфи
+
+Что просил пользователь:
+- Сделать Shift переключателем, а не удержанием.
+- Уточнить и объяснить озвучку при камере на лбу.
+- Сделать удобный выбор поз селфи; патрульные должны замечать героя, пока он выбирает позу.
+- Оператор дальше от героя, чётче держит героя в кадре, зумы реже.
+- Заменить синтезированный звук взрыва на скачанный настоящий сэмпл.
+- Починить мини-игру с яйцом: инвертированный зум оператора и крокодилы как реальная помеха.
+- Увеличить фотографию после селфи.
+- В селфи-режиме при виде от третьего лица герой не должен быть с лопатой.
+- Проверять всё: Node-харнессы, сборка, i18n, короткие headless-сессии; не сломать режимы, мобилку, запись ролика и голоса.
+
+Что придумал агент и что сделано:
+- П.1, Shift (src/game.js): Shift стал переключателем скрытности. Нажатие без autoRepeat переключает `keys.sneak`, отпускание клавиши больше не выключает режим; повторные autoRepeat игнорируются. Кнопка в HUD подсвечивается по `keys.sneak`. Escape ставит паузу и сбрасывает `sneak` в false.
+- П.2, озвучка (src/game.js, src/texts.js, src/locales/en.js, src/locales/be.js): при `clipCam === 'head'` и `gameMode !== 'selfie'` `operatorSay` вызывает `heroSay`, то есть звучат реплики героя (`hero-*`, ник `HERO.name`); `beginClip` при камере на лбу берёт `HERO.climbLines`. В обычном режиме и в селфи всегда звучат реплики оператора (`op-*`). `clipCamHint` во всех локалях уточнён: кто снимает и чьи реплики звучат (голос оператора или мысли и комментарии героя); `modes.selfiePoses.hint` обновлён.
+- П.3, выбор поз и патрульные (index.html, src/style.css, src/game.js, src/crocodile.js): `#selfieTitle` стал кнопкой, клик ставит задание; класс `.is-picked` при `sp.pose === selfieTask`, `disabled` при `sp.done`; у кнопок есть `title` и `mousedown preventDefault`, чтобы клик не забирал указатель. Сетка 16 поз без прокрутки: 8x2 на десктопе, 4x4 на телефоне и узком экране, подписи в две строки. Патрульные: `sneaking = !!ctx.playerSneaking && !ctx.posing`, условие `if (playerActive && allowAggro)`; в позе видят на полной дальности с gain 1.35. Проверено: в позе при Shift патрульный замечает примерно за 1.0 с, без позы контрольный замечает примерно за 3.1 с.
+- П.4, оператор (src/friend.js): `BEHIND_RIGHT 3.3`, `BEHIND_BACK 3.6`, `FRONT_DIST 4.9`, `BEHIND_LEAD 0.24`, `FRONT_LEAD 0.1`, `OP_PLAYER_CLEAR 1.5`, `HERO_FRAME_K 0.84`. Уменьшены sway, дрейф, roll и bounce, ускорено слежение, герой чётче держится в кадре. Зумы реже: `FRIEND_ZOOM_HOLD = 2.8`, `FRIEND_ZOOM_DELAY = 0.75`, `FRIEND_BAG_ZOOM_DELAY = 0.45`, `FRIEND_BAG_ZOOM_HOLD = 0.8`; поля `zoomWantIdx/zoomWantT`, дебаунс стабильности, `refocusHit` только при смене ступени; пороги `aim && ak > 0.8 -> 2`, `selfie > 0.5 || fear > 0.75 -> 0`.
+- П.5, взрыв (public/audio/explosion.mp3, src/audio.js, src/game.js): добавлен CC0-сэмпл `explosion.mp3` (73 196 байт, 2.981 с, 48 кГц, моно) в `SFX_DEFS.explosion` (`vol 1.0`, `rate [0.97, 1.03]`). `explodeTitleCroc` вызывает `sound.play('explosion', { vol: first ? 1 : 0.78, minGap: 0 })`; если сэмпл не сыграл, остаётся запасной `synthExplosion({ vol: boomVol })`.
+- П.6, яйца (src/game.js, src/crocodile.js): зум оператора инвертирован: у сумки 52 (1x), вдали 27.4 (2x), формула `eggFov = clamp(52 - Math.max(0, bagDist - 3) * 1.55, 27.4, 52)`. Стражи eggs быстрее: `chaseSpeed = Math.min(4.8, 4.32 + lvl * 0.045)`, `turnSpeed = 1.8 + lvl * 0.04`; обычные eggs получают `chaseSpeed * 1.28`; всем eggs `aggroRadius = Math.min(12.5, 10.2 + (lvl - 1) * 0.2)`. Шум: подбор `Math.min(15, 6.2 + taken * 0.85 + (sneaking ? 0 : 2.0))`, приземление яйца 7.5, разбитие 9.5. Крокодилы стали реальной помехой: догоняют, кусают и сбивают.
+- П.7, фото и отчёт (src/game.js, src/style.css): `takeSelfiePhoto` делает снимок 720x1280 JPEG (`imageSmoothingQuality = 'high'`). Базовый `.result-photo` увеличен до `clamp(110px, 22vh, 220px)`. После headless-проверки вёрстки добавлены CSS-блоки: `@media (max-height: 700px) and (min-height: 521px)` для компактного отчёта на 960x600 (6 колонок статистики, фото `clamp(104px, 21vh, 150px)`); `@media (max-height: 520px) and (min-width: 560px)` для двухколоночного отчёта в низком ландшафте (фото слева `clamp(92px, 25vh, 132px)`, справа статистика, итог и кнопки, stamp absolute, кнопки в один ряд); `@media (max-height: 520px) and (max-width: 559px)` фото 56px; `@media (orientation: landscape) and (max-width: 620px)` для узкого мобильного HUD (строки title, poses, snap). Итог: на 960x600 модалка 820x515 (y 43..557), фото 132x219; на 740x390 модалка 700x209, фото 98x169; на 667x375 627x214, фото 94x162; на 568x320 528x212, фото 92x159; заголовок задания на 568x320 больше не обрезается.
+- П.8, лопата (src/friend.js): в `av` добавлено `selfieMode: mode === 'playing' && this.gameMode === 'selfie'`; `avatar.update` ставит `shovel.visible = !st.dead && !st.selfieMode`. В селфи-режиме при виде от третьего лица герой без лопаты, в обычном режиме лопата остаётся.
+- Харнессы обновлены под намеренно изменённое поведение: `selfienoise`, `eggcheck`, `clipcamsay`, `boomcheck`, `selfiepose`, `oopscheck`, `eggzoomcheck`.
+
+Как проверено:
+- Все 30 Node-харнессов (clipcheck, selfiepose, selfiestate, selfienoise, sanity, trailerflow, eggcheck, aicheck, aimcheck, bitecheck, poopcheck, qtecheck, qtestate, climbcheck, impcheck, bagcheck, avcheck, aveggcheck, boomcheck, phonecamcheck, oopscheck, eggzoomcheck, clipcamsay, railclear, railclear_op, rigtest, voicemeta-check, voicecheck, hero_durcheck, hero_durcheck2): exit=0, FAIL нет.
+- `npm run i18n:accept` и `npm run i18n:check`: EN и BE 0 новых, 0 устаревших; `npm run build`: OK (предупреждение о размере чанка прежнее).
+- Headless-браузер (960x600 и мобильные вьюпорты, `--mute-audio`, профиль Chrome удаляется после запуска), сценарий `it38_check.mjs`, ошибок в консоли нет (`ERRS []`):
+  - A_BOOM: `explosion.mp3` декодирован (dur 2.981, len 143096, ch 1, rate 48000); `startTitleBoom` вызвал `play('explosion')` с vol 1, `r:true`, `synthCount 0`.
+  - B_SHIFT: keydown включает `sneak:true` и кнопку; keyup оставляет включённым; второй keydown/keyup выключает; autoRepeat игнорируется; третий включает; Escape ставит паузу и сбрасывает `sneak:false`.
+  - C_SETUP и C_CLICKS: в селфи-позе `avatarVisible:true`, `shovelVisible:false`; клик по другой позе и по заголовку-заданию работает, `.is-picked` ставится, активная кнопка совпадает, `snapReady:true`, лопата скрыта.
+  - C_HUD_DESKTOP 960x600: 16 кнопок, 2 ряда, все внутри экрана, HUD 860x155 (y 435..590), без переполнения и наложений, подсказка видна.
+  - C_FINISH и C_RESULT_DESKTOP 960x600: полный флоу до результата, фото 135751 байт, `imgNatural 720x1280`; модалка 820x515 (y 43..557) помещается, `modalOutside:false`, `lastOutside:false`, фото 132x219, статистика в один ряд, кнопки видны.
+  - D_HUD: 740x390, 667x375, 568x320, 390x844: 16 кнопок, 4 ряда, все внутри экрана, `overlapJoy/overlapBtns:false`; на 568x320 заголовок 186px шириной, текст не обрезан (sw 184 / cw 184), кнопка кадра отдельной строкой.
+  - D_RESULT: 740x390 модалка 700x209 (y 90..300), фото 98x169; 667x375 модалка 627x214 (y 81..294), фото 94x162; 568x320 модалка 528x212 (y 54..266), фото 92x159; везде `modalOutside:false`, `lastOutside:false`.
+- `it38_normal.mjs`: обычный отчёт без фото на 568x320: модалка 528x212 (y 54..266), фото скрыто, `btnNext` и `btnMenu` внутри, `modalOutside:false`, `lastOutside:false`, скрин просмотрен.
+- Скриншоты `it38check` просмотрены: `c_result_960x600.png`, `d_result_740x390.png`, `d_result_667x375.png`, `d_result_568x320.png`, `d_hud_568x320.png`, `c_selfie_hud_960x600.png`, `c_selfie_task_pose.png`, `c_selfie_photo.jpg`, `d_hud_390x844.png`, `normal_result_568x320.png`; вёрстка выглядит нормально, герой в позе и на фото без лопаты.
+- Звук взрыва на слух не проверялся (headless без вывода звука): проверены загрузка и декодирование буфера, вызов `play('explosion')` с vol 1 и 0.78, а также запасной переход на синтез при недоступном сэмпле. Тембр остаётся на слуховую проверку пользователем.
