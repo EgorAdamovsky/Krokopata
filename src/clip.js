@@ -55,8 +55,6 @@ const STAMP_EMOJI = {
 };
 
 const CONFETTI_COLORS = ['#ffe600', '#00f2ea', '#ff4d6d', '#50fa7b', '#ffffff', '#ff9f1c'];
-// События, на которых в монтаж влетает фото-карточка с кадром этого момента
-const PHOTO_KINDS = new Set(['crit', 'ko', 'win', 'selfie', 'egg']);
 
 /** Малый детерминированный генератор: монтаж должен выглядеть одинаково при повторном просмотре кадров. */
 function seeded(seed) {
@@ -202,9 +200,7 @@ export class ClipRecorder {
     // Зерно плёнки и сканлайны: тайл создаётся один раз
     this._grainTile = null;
     this._grainPat = null;
-    // Моментальные фото-карточки и вспышка на селфи-кадре
-    this._photoReq = null;
-    this._photos = [];
+    // Вспышка затвора на селфи-кадре
     this._selfieFlash = 0;
   }
 
@@ -222,11 +218,8 @@ export class ClipRecorder {
     this._hitColor = this._pulseColor;
     this._hitKind = kind || '';
     this._hitSeq += 1;
-    // Селфи-кадр: короткая вспышка и фото-карточка, как будто оператор щёлкнул затвором
+    // Селфи-кадр: короткая вспышка, как будто оператор щёлкнул затвором
     if (kind === 'selfie') this._selfieFlash = 1;
-    if (PHOTO_KINDS.has(kind)) {
-      this._photoReq = { kind, color: STAMP_COLORS[kind] || this._hitColor, seq: this._hitSeq };
-    }
     this._onEdit(kind || '', amount, this._hitColor);
   }
 
@@ -730,12 +723,6 @@ export class ClipRecorder {
       return;
     }
 
-    // Фото-карточка: снимок делаем с чистого кадра, до глитчей и надписей
-    if (this._photoReq) {
-      this._makePhotoCard(this._photoReq);
-      this._photoReq = null;
-    }
-
     // Глитч на сильном ударе: цветные каналы разъезжаются в стороны, часть полос кадра сдвинута
     if (strongHit) this._drawGlitch(ctx, gl, 0, sy, rw, rh, w, h, glitchK);
     else if (softHit) this._drawSoftGlitch(ctx, gl, 0, sy, rw, rh, w, h, softK);
@@ -805,12 +792,11 @@ export class ClipRecorder {
     // Плёночное зерно и сканлайны поверх картинки: кадр выглядит как живая съёмка с камеры
     this._drawGrain(ctx, w, h);
 
-    // Конфетти на победе, стикеры, верхняя мемная подпись, эмодзи-акценты, фото-карточки и полоска прогресса
+    // Конфетти на победе, стикеры, верхняя мемная подпись, эмодзи-акценты и полоска прогресса
     this._drawConfetti(ctx, w, h, usedDt);
     this._drawStamps(ctx, w, h, usedDt);
     this._drawMeme(ctx, w, h, usedDt);
     this._drawEmojiBursts(ctx, w, h, usedDt);
-    this._drawPhotoCards(ctx, w, h, usedDt);
     this._drawProgress(ctx, w, h);
 
     // Затемнение в конце записи при гибели героя
@@ -829,106 +815,6 @@ export class ClipRecorder {
       this.capInterval = Math.min(CAPTURE_SLOW_STEP, interval * 1.18);
     } else if (cost < 5) {
       this.capInterval = Math.max(CAPTURE_STEP, interval * 0.94);
-    }
-  }
-
-  /** Снимок чистого кадра для фото-карточки: маленький канвас, как моментальный снимок. */
-  _makePhotoCard(req) {
-    if (typeof document === 'undefined') return;
-    const w = this.w;
-    const h = this.h;
-    const cw = Math.max(48, Math.round(w * 0.36));
-    const ch = Math.round(cw * 1.24);
-    let img = null;
-    try {
-      const c = document.createElement('canvas');
-      c.width = cw;
-      c.height = ch;
-      const cx = c.getContext('2d');
-      if (!cx) return;
-      // Берём центральную часть кадра: там герой и главное действие
-      const srcH = Math.min(h, (w * ch) / cw);
-      const srcW = Math.min(w, (srcH * cw) / ch);
-      const sx0 = (w - srcW) / 2;
-      const sy0 = clamp(h * 0.46 - srcH / 2, 0, Math.max(0, h - srcH));
-      cx.drawImage(this.canvas, sx0, sy0, srcW, srcH, 0, 0, cw, ch);
-      img = c;
-    } catch {
-      return; // без снимка карточка не нужна
-    }
-    const seq = req.seq || 0;
-    const side = seq % 2 ? 1 : -1;
-    const jitter = ((seq * 37) % 13) / 13 - 0.5;
-    const kind = req.kind || '';
-    const card = {
-      img,
-      t: 0,
-      dur: kind === 'win' || kind === 'selfie' ? 1.45 : 1.15,
-      side,
-      x: 0.5 + side * (0.225 + Math.abs(jitter) * 0.02),
-      y: 0.565 + jitter * 0.03,
-      rot: side * (0.085 + Math.abs(jitter) * 0.07),
-      color: req.color || STAMP_COLORS[kind] || '#ffe600',
-      kind,
-    };
-    this._photos = this._photos || [];
-    while (this._photos.length >= 2) this._photos.shift();
-    this._photos.push(card);
-  }
-
-  /** Фото-карточки на важных событиях: влетают с края кадра, покачиваются и улетают. */
-  _drawPhotoCards(ctx, w, h, dt) {
-    const list = this._photos;
-    if (!list || !list.length) return;
-    const k = w / 540;
-    for (let i = list.length - 1; i >= 0; i -= 1) {
-      const c = list[i];
-      c.t += dt;
-      if (c.t >= c.dur) {
-        list.splice(i, 1);
-        continue;
-      }
-      const t = c.t;
-      const left = c.dur - t;
-      const inK = clamp(t / 0.22, 0, 1);
-      const outK = clamp(left / 0.24, 0, 1);
-      const alpha = clamp(t / 0.07, 0, 1) * outK;
-      if (alpha <= 0.01) continue;
-      const img = c.img;
-      if (!img) continue;
-      const border = Math.max(5, Math.round(img.width * 0.075));
-      const fw = img.width + border * 2;
-      const fh = img.height + border * 3.8;
-      const enter = 1 - easeOutBack(inK);
-      const cx = c.x * w + c.side * enter * w * 0.42;
-      const cy = c.y * h - enter * h * 0.05 + (1 - outK) * h * 0.05;
-      const rot = c.rot + c.side * enter * 0.35 + Math.sin(t * 5 + i) * 0.012 * inK;
-      const sc = (0.55 + 0.45 * easeOutBack(inK)) * (0.92 + 0.08 * outK) * (c.kind === 'selfie' ? 1.04 : 1);
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.translate(cx, cy);
-      ctx.rotate(rot);
-      ctx.scale(sc, sc);
-      // Мягкая тень под карточкой
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
-      ctx.fillRect(-fw / 2 + 4 * k, -fh / 2 + 6 * k, fw, fh);
-      // Белая рамка моментального снимка
-      ctx.fillStyle = '#fbf8f1';
-      ctx.fillRect(-fw / 2, -fh / 2, fw, fh);
-      // Цветная полоска в цвет события внизу рамки
-      ctx.fillStyle = c.color;
-      const stripY = fh / 2 - border * 1.05;
-      ctx.fillRect(-fw / 2 + border * 0.4, stripY, fw - border * 0.8, Math.max(2, border * 0.45));
-      try {
-        ctx.drawImage(img, -img.width / 2, -fh / 2 + border, img.width, img.height);
-      } catch {
-        /* снимок не нарисовался, рамка всё равно остаётся */
-      }
-      // Тонкая рамка вокруг самого снимка
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.16)';
-      ctx.lineWidth = Math.max(1, 1.2 * k);
-      ctx.strokeRect(-img.width / 2, -fh / 2 + border, img.width, img.height);
-      ctx.restore();
     }
   }
 
