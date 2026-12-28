@@ -9,21 +9,21 @@ import { mergeRigid } from './batch.js';
 const POOL = ARENA.pool;
 // В бою и на бегу оператор держится сзади-справа, чтобы не лезть под руку
 // и не толкаться в кадре, а в покое выбегает вперёд-справа и снимает крупным планом.
-const BEHIND_RIGHT = 2.8;
-const BEHIND_BACK = 3.0;
-const FRONT_DIST = 4.2;
+const BEHIND_RIGHT = 3.3;
+const BEHIND_BACK = 3.6;
+const FRONT_DIST = 4.9;
 const FRONT_ANGLE = 0.58;
 // Куда смотрит камера друга относительно игрока: чуть вперёд по взгляду,
 // но не настолько, чтобы герой уезжал к краю узкого кадра 9:16.
-const BEHIND_LEAD = 0.4;
-const FRONT_LEAD = 0.16;
+const BEHIND_LEAD = 0.24;
+const FRONT_LEAD = 0.1;
 // Оператор не перебегает сквозь героя: обходит его на таком расстоянии.
-const OP_PLAYER_CLEAR = 1.3;
+const OP_PLAYER_CLEAR = 1.5;
 // Запас в кадре: взгляд не уводится от героя дальше, чем на половину кадра минус
 // половина его силуэта (плечи с лопатой и рост), поэтому герой целиком остаётся в кадре.
 const HERO_HALF_W = 0.42;
 const HERO_HALF_H = 0.82;
-const HERO_FRAME_K = 0.94;
+const HERO_FRAME_K = 0.84;
 // Плавное время смены стороны (слева/справа от героя), секунд.
 const SIDE_SWITCH_T = 1.15;
 // На вступительном перелазе герой лезет через пролёт левее центрального столба,
@@ -41,7 +41,13 @@ const FRIEND_ZOOM = [
 const FRIEND_ZOOM_BASE = 1;
 const FRIEND_ZOOM_HYST = 1.0;
 // Минимальная пауза между переключениями ступеней: камера не дёргается на границе
-const FRIEND_ZOOM_HOLD = 1.1;
+const FRIEND_ZOOM_HOLD = 2.8;
+// Новая ступень должна продержаться столько секунд, прежде чем телефон её примет:
+// короткие всплески прицела и опасности не дёргают зум
+const FRIEND_ZOOM_DELAY = 0.75;
+// В режиме яиц ступени идут за героем у сумки: переключение чуть быстрее и пауза короче
+const FRIEND_BAG_ZOOM_DELAY = 0.45;
+const FRIEND_BAG_ZOOM_HOLD = 0.8;
 // Ближайшая ступень зума с гистерезисом: на границе ступень не дребезжит туда-сюда
 function zoomStepFor(cur, fov) {
   let i = cur;
@@ -708,11 +714,11 @@ export function createFriend(scene) {
     zoomVel: 0,
     zoomHold: 0,
     zoomChanged: 0,
-    // Расфокус при перефокусировке: 1 сразу после смены ступени или цели, гаснет за ~0.7 с
+    // Выбранная по сцене ступень и сколько секунд она стабильно держится (дебаунс зума)
+    zoomWantIdx: FRIEND_ZOOM_BASE,
+    zoomWantT: 0,
+    // Расфокус при перефокусировке: 1 сразу после смены ступени зума, гаснет за ~0.7 с
     refocusK: 0,
-    _aimOn: false,
-    _aimX: 0,
-    _aimZ: 0,
     // Авто-баланс белого (wb: минус - холоднее, плюс - теплее) и авто-экспозиция (ae: множитель яркости):
     // текущее значение догоняет цель с задержкой, как у настоящей камеры телефона
     wb: 0,
@@ -782,10 +788,9 @@ export function createFriend(scene) {
       this.zoomVel = 0;
       this.zoomHold = 0;
       this.zoomChanged = 0;
+      this.zoomWantIdx = FRIEND_ZOOM_BASE;
+      this.zoomWantT = 0;
       this.refocusK = 0;
-      this._aimOn = false;
-      this._aimX = 0;
-      this._aimZ = 0;
       this.wb = 0;
       this.wbT = 0;
       this.ae = 1;
@@ -1061,6 +1066,9 @@ export function createFriend(scene) {
         this.zoomIdx = FRIEND_ZOOM_BASE;
         this.zoomFov = FRIEND_FOV;
         this.zoomVel = 0;
+        this.zoomHold = 0;
+        this.zoomWantIdx = FRIEND_ZOOM_BASE;
+        this.zoomWantT = 0;
         this.refocusK = 0;
       }
       group.visible = info.mode !== 'cutscene';
@@ -1444,15 +1452,15 @@ export function createFriend(scene) {
       const calmWant = canCalm ? 1 : 0;
       this.orbitK += (calmWant - this.orbitK) * (1 - Math.exp(-stepDt * 1.3));
       const orbit = clamp(this.orbitK, 0, 1);
-      const swayX = Math.sin(time * 0.23) * 0.09 * orbit;
-      const swayZ = (Math.sin(time * 0.31 + 0.8) * 0.06 - 0.04) * orbit;
+      const swayX = Math.sin(time * 0.23) * 0.05 * orbit;
+      const swayZ = (Math.sin(time * 0.31 + 0.8) * 0.035 - 0.03) * orbit;
       // Дыхание зумом убрано: ступени зума на телефоне стоят на месте, пока оператор сам не переключит
 
       // Когда герой лезет наверх, оператор чуть поднимает телефон, чтобы видеть его поверх жерди
-      const bounce = Math.abs(Math.sin(this.phase)) * 0.03 * this.moveK;
+      const bounce = Math.abs(Math.sin(this.phase)) * 0.022 * this.moveK;
       camera.position.set(
-        CAM_HOME.x + selfie * 0.12 + Math.sin(time * 0.9) * 0.006 + swayX,
-        CAM_HOME.y + clamp(lift * 0.26, 0, 0.45) + selfie * 0.24 + bounce + Math.sin(time * 1.4) * 0.004,
+        CAM_HOME.x + selfie * 0.12 + Math.sin(time * 0.9) * 0.004 + swayX,
+        CAM_HOME.y + clamp(lift * 0.26, 0, 0.45) + selfie * 0.24 + bounce + Math.sin(time * 1.4) * 0.003,
         CAM_HOME.z - selfie * 0.66 + swayZ,
       );
       const lead = info.dead
@@ -1463,16 +1471,16 @@ export function createFriend(scene) {
       // Камера стабильнее: лёгкий дрейф в покое, дрожь усиливается только у пасти
       const shake = 0.22 + ak * 0.55 + fear * 0.5;
       let lookX = p.x + fwdX * lead
-        + Math.sin(time * 1.1) * 0.016 + Math.sin(time * 2.7 + 1.3) * 0.008 * (0.4 + ak)
-        + Math.sin(time * 7.1) * 0.012 * shake + Math.sin(time * 12.7 + 1.3) * 0.004 * shake
-        + Math.sin(time * 23.3 + 0.4) * 0.004 * ak
-        + clamp(this.vx, -6, 6) * 0.012;
+        + Math.sin(time * 1.1) * 0.009 + Math.sin(time * 2.7 + 1.3) * 0.004 * (0.4 + ak)
+        + Math.sin(time * 7.1) * 0.007 * shake + Math.sin(time * 12.7 + 1.3) * 0.0025 * shake
+        + Math.sin(time * 23.3 + 0.4) * 0.003 * ak
+        + clamp(this.vx, -6, 6) * 0.006;
       let lookY = 1.06 - cr * 0.38 + lift * 1.02
-        + Math.sin(time * 1.3 + 0.7) * 0.012 + Math.sin(time * 8.3 + 0.7) * 0.01 * shake + Math.sin(time * 15.1) * 0.003 * shake;
+        + Math.sin(time * 1.3 + 0.7) * 0.008 + Math.sin(time * 8.3 + 0.7) * 0.006 * shake + Math.sin(time * 15.1) * 0.002 * shake;
       let lookZ = p.z + fwdZ * lead
-        + Math.sin(time * 1.4 + 2.1) * 0.016 + Math.sin(time * 2.9 + 2.1) * 0.008 * (0.4 + ak)
-        + Math.sin(time * 6.1 + 2.1) * 0.01 * shake + Math.sin(time * 24.7 + 1.9) * 0.004 * ak
-        + clamp(this.vz, -6, 6) * 0.012;
+        + Math.sin(time * 1.4 + 2.1) * 0.009 + Math.sin(time * 2.9 + 2.1) * 0.004 * (0.4 + ak)
+        + Math.sin(time * 6.1 + 2.1) * 0.006 * shake + Math.sin(time * 24.7 + 1.9) * 0.003 * ak
+        + clamp(this.vz, -6, 6) * 0.006;
       if (aim && ak > 0.01) {
         // Наводится на крокодила, но не больше чем наполовину: герой остаётся в кадре
         const aimMix = ak * 0.6;
@@ -1530,7 +1538,7 @@ export function createFriend(scene) {
         this.camOY = _lookC.y - anchorY;
         this.camOZ = _lookC.z - p.z;
       } else {
-        const followK = 1 - Math.exp(-stepDt * (6.5 + ak * 1.6 + selfie * 1.2));
+        const followK = 1 - Math.exp(-stepDt * (8.0 + ak * 1.8 + selfie * 1.4));
         this.camOX += (_lookC.x - p.x - this.camOX) * followK;
         this.camOY += (_lookC.y - anchorY - this.camOY) * followK;
         this.camOZ += (_lookC.z - p.z - this.camOZ) * followK;
@@ -1543,43 +1551,44 @@ export function createFriend(scene) {
       camera.lookAt(this.camX, this.camY, this.camZ);
       // Наклон мягкий, сглаженный: без дрожи от каждого шага
       const wantRoll =
-        Math.sin(time * 1.1) * 0.007 * (1 + ak) +
-        Math.sin(this.phase) * 0.02 * this.moveK +
-        clamp(speed / 8, 0, 1) * 0.01 +
-        Math.sin(time * 13.1) * 0.003 * ak +
-        selfie * Math.sin(time * 1.6) * 0.02;
+        Math.sin(time * 1.1) * 0.004 * (1 + ak) +
+        Math.sin(this.phase) * 0.012 * this.moveK +
+        clamp(speed / 8, 0, 1) * 0.006 +
+        Math.sin(time * 13.1) * 0.002 * ak +
+        selfie * Math.sin(time * 1.6) * 0.014;
       this.camRoll += (wantRoll - this.camRoll) * (1 - Math.exp(-stepDt * 4.5));
       camera.rotateZ(this.camRoll);
-      // Зум как на телефоне: оператор сам выбирает ступень по сцене и не дёргает её без повода.
+      // Зум как на телефоне: оператор сам выбирает ступень по сцене, но переключает её,
+      // только когда новая цель продержалась ~0.75 с, и держит ступень паузой после смены.
       // Покой - 1x; широкий угол 0.8x только для селфи или близкой опасности; 1.5x - когда
-      // крокодил реально гонится, замахивается или атакует (спокойный сосед рядом не приближает);
-      // в режиме яиц оператор ждёт у сумки: издалека 1x, ближе к сумке 1.5x, у сумки 2x.
-      const aiming = !!aim && aimK > 0.15;
+      // крокодил реально замахивается или атакует (ak > 0.8; спокойный сосед рядом и мягкий
+      // прицел на бегущего не приближают). В режиме яиц оператор ждёт у сумки и снимает героя:
+      // у сумки 1x, дальше 1.5x, у гнезда 2x - чем дальше герой, тем крупнее план.
       let wantIdx = FRIEND_ZOOM_BASE;
       if (bagK > 0.5) {
         const bagDist = Math.hypot(p.x - this.x, p.z - this.z);
-        const eggFov = clamp(24 + bagDist * 1.6, 30, 52);
+        const eggFov = clamp(52 - Math.max(0, bagDist - 3) * 1.55, 27.4, 52);
         wantIdx = zoomStepFor(this.zoomIdx, eggFov);
-      } else if (aiming && ak > 0.65) {
+      } else if (aim && ak > 0.8) {
         wantIdx = 2;
-      } else if (selfie > 0.5 || fear > 0.55) {
+      } else if (selfie > 0.5 || fear > 0.75) {
         wantIdx = 0;
       }
-      // Перефокусировка: смена ступени зума или новой цели (крокодил / возврат к герою)
-      let refocusHit = false;
-      if (aiming) {
-        if (!this._aimOn || Math.hypot(aim.x - this._aimX, aim.z - this._aimZ) > 1.5) refocusHit = true;
-        this._aimX = aim.x;
-        this._aimZ = aim.z;
-        this._aimOn = true;
-      } else if (this._aimOn) {
-        this._aimOn = false;
-        refocusHit = true;
+      // Дебаунс: ступень меняется только после того, как выбранная цель стабильна
+      if (wantIdx !== this.zoomWantIdx) {
+        this.zoomWantIdx = wantIdx;
+        this.zoomWantT = 0;
+      } else if (!info.frozen) {
+        this.zoomWantT += stepDt;
       }
+      const bagZoom = bagK > 0.5;
+      const zoomDelay = bagZoom ? FRIEND_BAG_ZOOM_DELAY : FRIEND_ZOOM_DELAY;
       this.zoomHold = Math.max(0, this.zoomHold - stepDt);
-      if (wantIdx !== this.zoomIdx && this.zoomHold <= 0) {
-        this.zoomIdx = wantIdx;
-        this.zoomHold = FRIEND_ZOOM_HOLD;
+      // Перефокусировка только на смене ступени зума: смена цели при том же зуме камеру не расфокусирует
+      let refocusHit = false;
+      if (this.zoomWantIdx !== this.zoomIdx && this.zoomWantT >= zoomDelay && this.zoomHold <= 0) {
+        this.zoomIdx = this.zoomWantIdx;
+        this.zoomHold = bagZoom ? FRIEND_BAG_ZOOM_HOLD : FRIEND_ZOOM_HOLD;
         this.zoomChanged += 1;
         refocusHit = true;
       }
@@ -2289,8 +2298,9 @@ export function createAvatar(scene) {
     update(dt, time, st) {
       // Модель всегда идёт в ногу с игроком, даже когда спрятана от первого лица
       const stepDt = clamp(dt, 0, 0.1);
-      // На смертельном укусе лопата выпадает из рук (см. ветку st.dead ниже)
-      shovel.visible = !st.dead;
+      // На смертельном укусе лопата выпадает из рук (см. ветку st.dead ниже).
+      // В селфи-режиме герой ходит и позирует без лопаты, даже пока не встал в позу
+      shovel.visible = !st.dead && !st.selfieMode;
       const crT = clamp(st.crouch || 0, 0, 1);
       const climbRaw = typeof st.climb === 'number' ? st.climb : -1;
       const climbing = climbRaw >= 0;

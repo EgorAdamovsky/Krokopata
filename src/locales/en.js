@@ -37,7 +37,7 @@ export default {
     clipCamLabel: 'Clip camera:',
     clipCamOperator: '🎥 Operator',
     clipCamHead: '📱 Hero forehead',
-    clipCamHint: 'Who films the clip: the operator from the side or the camera on the hero forehead. Chosen before the run starts',
+    clipCamHint: 'Who films the clip and whose lines you hear: the operator from the side (his voice) or the camera on the hero forehead (the hero thoughts and comments). Chosen before the run starts',
   },
   modes: {
     aria: 'Game mode',
@@ -146,7 +146,7 @@ export default {
     },
     selfiePoses: {
       title: '🤳 POSE FOR THE SHOT',
-      hint: 'Pick the pose with the mouse · "Take shot" or Space/LMB · S — step back',
+      hint: 'Tap a pose or the green task button · "Take shot", Space or LMB · S — step back',
       snap: '📸 Take shot',
       task: 'Task',
       photoAlt: 'Final selfie with a crocodile',

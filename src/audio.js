@@ -34,6 +34,9 @@ const SFX_DEFS = {
   ],
   win: [{ file: 'win-jingle.mp3', vol: 0.8, rate: [1, 1] }],
   gameover: [{ file: 'gameover.mp3', vol: 0.85, rate: [1, 1] }],
+  // Взрыв крокодила на титуле: настоящий записанный сэмпл (CC0, SpritePilot),
+  // а не синтез; если файл ещё не загружен, explodeTitleCroc подстрахует синтезом
+  explosion: [{ file: 'explosion.mp3', vol: 1.0, rate: [0.97, 1.03] }],
 };
 
 // Старая своя музыка и эмбиент: оба цикла стартуют сразу после первого жеста

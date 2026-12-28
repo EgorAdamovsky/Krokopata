@@ -1270,10 +1270,11 @@ export class Game {
     this.popup(pos, P.eggPick, 'crit', P.eggPickSub);
     this.pushChat(P.eggPick, false);
     this.trauma = Math.min(1, this.trauma + 0.06);
-    // Охрана гнезда хорошо слышит, как яйцо снимают со штыка
+    // Охрана гнезда хорошо слышит, как яйцо снимают со штыка: шум с каждым яйцом
+    // расходится дальше, и тихий шаг (Shift) его почти не уменьшает
     const taken = this.stats.eggs || 0;
     const sneaking = !!this.keys.sneak;
-    this.eggNoise(pos, Math.min(10, 3.6 + taken * 0.9 + (sneaking ? 0 : 1.6)));
+    this.eggNoise(pos, Math.min(15, 6.2 + taken * 0.85 + (sneaking ? 0 : 2.0)));
     this.updateEggHud();
     return true;
   }
@@ -1327,7 +1328,7 @@ export class Game {
     this.pushChat(P.eggDelivered, true);
     this.operatorSay('loaded');
     if (this.friend && typeof this.friend.catchEgg === 'function') this.friend.catchEgg();
-    this.eggNoise(new THREE.Vector3(sp.x, 1.2, sp.z), 5.2);
+    this.eggNoise(new THREE.Vector3(sp.x, 1.2, sp.z), 7.5);
     this.updateEggHud();
     return true;
   }
@@ -1356,7 +1357,7 @@ export class Game {
     this.trauma = Math.min(1, this.trauma + 0.24);
     this.clipPulse(0.5, '#ff5d47', 'hurt');
     this.pushChat(P.eggDropped, true);
-    this.eggNoise(pos, 8.5);
+    this.eggNoise(pos, 9.5);
     this.updateEggHud();
   }
 
@@ -1579,12 +1580,16 @@ export class Game {
       btn.type = 'button';
       btn.className = 'selfie-pose';
       btn.dataset.pose = String(i);
-      btn.textContent = `${i + 1}. ${P.names[i]}`;
+      const label = `${i + 1}. ${P.names[i]}`;
+      btn.textContent = label;
+      btn.title = label;
       btn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
         this.setSelfiePose(i);
       });
+      // Клик по кнопке не должен уводить фокус с игры на Пробел
+      btn.addEventListener('mousedown', (e) => e.preventDefault());
       d.selfiePoses.appendChild(btn);
     }
     if (d.selfieSnap && !d.selfieSnap.dataset.bound) {
@@ -1597,7 +1602,17 @@ export class Game {
       // Клик по кнопке не должен уводить фокус с игры на Пробел
       d.selfieSnap.addEventListener('mousedown', (e) => e.preventDefault());
     }
-    if (d.selfieTitle) d.selfieTitle.textContent = P.title;
+    // Заголовок-задание - это кнопка: один клик ставит героя в нужную позу
+    if (d.selfieTitle && !d.selfieTitle.dataset.bound) {
+      d.selfieTitle.dataset.bound = '1';
+      d.selfieTitle.title = P.title;
+      d.selfieTitle.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.setSelfiePose(this.selfieTask);
+      });
+      d.selfieTitle.addEventListener('mousedown', (e) => e.preventDefault());
+    }
     if (d.selfieHint) d.selfieHint.textContent = P.hint;
     if (d.selfieSnap) {
       d.selfieSnap.textContent = P.snap;
@@ -1611,7 +1626,11 @@ export class Game {
     const P = TEXTS.modes.selfiePoses;
     const taskName = P.names[this.selfieTask] || '';
     const title = `🤳 ${P.task}: ${taskName}`;
-    if (d.selfieTitle && d.selfieTitle.textContent !== title) d.selfieTitle.textContent = title;
+    if (d.selfieTitle) {
+      if (d.selfieTitle.textContent !== title) d.selfieTitle.textContent = title;
+      d.selfieTitle.classList.toggle('is-picked', sp.pose === this.selfieTask);
+      d.selfieTitle.disabled = !!sp.done;
+    }
     const ready = sp.pose === this.selfieTask && (sp.held || 0) >= SELFIE_HOLD;
     if (d.selfiePoses) {
       for (const btn of d.selfiePoses.children) {
@@ -1753,7 +1772,7 @@ export class Game {
     return saved;
   }
 
-  /** Финальный снимок селфи-режима: центральный кадр 9:16 с основной камеры, JPEG 540x960. */
+  /** Финальный снимок селфи-режима: центральный кадр 9:16 с основной камеры, JPEG 720x1280. */
   takeSelfiePhoto() {
     if (typeof document === 'undefined') return null;
     const renderer = this.renderer;
@@ -1791,13 +1810,16 @@ export class Game {
       renderer.setViewport(0, 0, cw / pr, ch / pr);
       renderer.setScissor(0, 0, cw / pr, ch / pr);
       renderer.render(this.scene, cam);
+      // Снимок крупнее прежнего (720x1280), чтобы на экране результата он выглядел чётко
       const out = document.createElement('canvas');
-      out.width = 540;
-      out.height = 960;
+      out.width = 720;
+      out.height = 1280;
       const cx = out.getContext('2d');
       if (!cx) return null;
+      cx.imageSmoothingEnabled = true;
+      cx.imageSmoothingQuality = 'high';
       // В WebGL-буфере кадр лежит внизу, поэтому берём полосу от sh - ch
-      cx.drawImage(gl, 0, sh - ch, cw, ch, 0, 0, 540, 960);
+      cx.drawImage(gl, 0, sh - ch, cw, ch, 0, 0, 720, 1280);
       return out.toDataURL('image/jpeg', 0.92);
     } catch {
       return null;
@@ -2030,16 +2052,22 @@ export class Game {
         hasHorns: isBoss ? (def && def.horns) ?? true : Math.random() < 0.4,
         scuteRows: isBoss ? (def && def.scutes) || 2 : Math.random() < 0.5 ? 1 : 2,
         hueShift: isBoss ? 0 : rand(-0.08, 0.08),
-        chaseSpeed: (2.0 + lvl * 0.08) * (def ? def.chase || 1 : 1),
+        // Режим яиц: стражи гнезда быстрые и цепкие, почти как герой на бегу (4.6),
+        // а остальные крокодилы в этом режиме тоже заметно резвее обычных
+        chaseSpeed:
+          gm === 'eggs' && isGuard
+            ? Math.min(4.8, 4.32 + lvl * 0.045)
+            : (2.0 + lvl * 0.08) * (def ? def.chase || 1 : 1) * (gm === 'eggs' ? 1.28 : 1),
         // Убегает чуть медленнее игрока (4.6), чтобы его можно было догнать и хлопнуть ещё раз
         fleeSpeed: Math.min(4.3, 3.85 + lvl * 0.05),
-        turnSpeed: (1.2 + lvl * 0.03) * (fast ? 1.15 : 1),
+        turnSpeed: gm === 'eggs' && isGuard ? 1.8 + lvl * 0.04 : (1.2 + lvl * 0.03) * (fast ? 1.15 : 1),
         windupTime: Math.max(0.56, (1.08 - (lvl - 1) * 0.035) * (def ? def.windup || 1 : 1)),
         recoverTime: Math.max(0.62, 1.08 - (lvl - 1) * 0.03),
         lungeDur: 0.28,
         lungeSpeed: (12.6 + lvl * 0.16) * (def ? def.lunge || 1 : 1),
         biteDamage: Math.min(62, (30 + (lvl - 1) * 1.6) * (def ? def.bite || 1 : 1)),
-        aggroRadius: Math.min(11.5, 8.2 + (lvl - 1) * 0.25),
+        aggroRadius:
+          gm === 'eggs' ? Math.min(12.5, 10.2 + (lvl - 1) * 0.2) : Math.min(11.5, 8.2 + (lvl - 1) * 0.25),
         night: this.night,
         isGuard,
         noFlee: gm === 'eggs',
@@ -2380,7 +2408,14 @@ export class Game {
     document.addEventListener('keydown', (e) => {
       const code = e.code;
       if (code === 'ShiftLeft' || code === 'ShiftRight') {
-        if (this.mode === 'playing' && !this.qte) this.keys.sneak = true;
+        // Shift - переключатель крадущегося шага: нажал и отпустил, герой идёт тихо,
+        // пока Shift не нажать снова (повторное событие от зажатой клавиши игнорируем)
+        e.preventDefault();
+        if (e.repeat) return;
+        if (this.mode === 'playing' && !this.qte) {
+          this.keys.sneak = !this.keys.sneak;
+          this.dom.btnSneak?.classList.toggle('is-active', this.keys.sneak);
+        }
         return;
       }
       const keyMap = { KeyW: 'w', KeyA: 'a', KeyS: 's', KeyD: 'd', ArrowUp: 'w', ArrowLeft: 'a', ArrowDown: 's', ArrowRight: 'd' };
@@ -2518,7 +2553,7 @@ export class Game {
     });
 
     document.addEventListener('keyup', (e) => {
-      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.keys.sneak = false;
+      // Shift не сбрасывает крадущийся шаг: это переключатель (см. keydown)
       const keyMap = { KeyW: 'w', KeyA: 'a', KeyS: 's', KeyD: 'd', ArrowUp: 'w', ArrowLeft: 'a', ArrowDown: 's', ArrowRight: 'd' };
       if (keyMap[e.code]) this.keys[keyMap[e.code]] = false;
     });
@@ -4299,6 +4334,7 @@ export class Game {
         tearK: this.deathTear || 0,
         // Оторванные части тела (только в сцене гибели): имя, возраст, прогресс поедания, пасть
         parts: mode === 'dying' ? this.deathParts || [] : [],
+        selfieMode: mode === 'playing' && this.gameMode === 'selfie',
         selfieK: posing ? 1 : 0,
         selfiePose: posing ? this.selfiePose.pose : 0,
         selfieT: posing ? this.selfiePose.t : 0,
@@ -6333,7 +6369,10 @@ export class Game {
       count: 14, speed: 14, speedMin: 3.5, up: 6.4, upVar: 3, size: [0.03 * sc, 0.07 * sc],
       life: [0.55, 1.15], gravity: 3.5, drag: 0.7, bounce: false, spread: 0.25,
     });
-    if (this.sound && this.sound.synthExplosion) this.sound.synthExplosion({ vol: first ? 1 : 0.78 });
+    // Сначала настоящий сэмпл взрыва; синтез только как запасной, если звук ещё не готов
+    const boomVol = first ? 1 : 0.78;
+    const played = this.sound && this.sound.play ? this.sound.play('explosion', { vol: boomVol, minGap: 0 }) : false;
+    if (!played && this.sound && this.sound.synthExplosion) this.sound.synthExplosion({ vol: boomVol });
     if (first) fx.popup(pos, TEXTS.title.boom || 'БУМ!', 'crit');
   }
 

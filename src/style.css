@@ -2079,10 +2079,10 @@ button {
   width: min(520px, 100%);
 }
 
-/* Финальное селфи на экране результата: маленький снимок 9:16 в белой рамке */
+/* Финальное селфи на экране результата: крупный снимок 9:16 в белой рамке */
 .result-photo {
   margin: 4px auto 10px;
-  width: clamp(72px, 17vh, 150px);
+  width: clamp(110px, 22vh, 220px);
   padding: 5px;
   border-radius: 12px;
   background: #fbf8f1;
@@ -4558,7 +4558,7 @@ a.title-kicker:hover {
   }
 
   .modal--result .result-photo {
-    width: 62px;
+    width: 96px;
     margin: 2px auto 4px;
     padding: 3px;
     border-radius: 8px;
@@ -4582,6 +4582,201 @@ a.title-kicker:hover {
   .modal--gameover .btn-row .btn {
     padding: 8px 14px 7px;
     font-size: 14px;
+  }
+}
+
+
+/* Отчёт с крупным селфи на средних экранах (например 960x600): снимок остаётся
+   большим, а плитки статистики становятся в один ряд, чтобы кнопки не уезжали за экран. */
+@media (max-height: 700px) and (min-height: 521px) {
+  .modal--result {
+    padding: 16px clamp(18px, 3vw, 32px) 14px;
+  }
+
+  .modal--result .modal__title {
+    margin: 4px 0 3px;
+    font-size: clamp(30px, 4.2vw, 42px);
+  }
+
+  .modal--result .modal__lead {
+    margin-bottom: 2px;
+    font-size: 13px;
+    line-height: 1.35;
+  }
+
+  .modal--result .result-photo {
+    width: clamp(104px, 21vh, 150px);
+    margin: 2px auto 6px;
+  }
+
+  .modal--result .stats-grid,
+  .modal--result .stats-grid--five {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 6px;
+    margin-top: 10px;
+  }
+
+  .modal--result .stat-tile {
+    gap: 3px;
+    padding: 8px 6px 7px;
+    border-radius: 11px;
+  }
+
+  .modal--result .stat-tile__label {
+    font-size: 9px;
+    letter-spacing: 0.05em;
+  }
+
+  .modal--result .stat-tile__value {
+    font-size: 22px;
+  }
+
+  .modal--result .result-total {
+    margin-top: 10px;
+    padding: 4px 14px;
+    font-size: 11px;
+  }
+
+  .modal--result .btn-row {
+    margin-top: 10px;
+  }
+}
+
+/* Низкий ландшафт (телефон 568x320, 667x375, 740x390): отчёт с селфи в две
+   колонки. Крупный снимок слева, подписи, статистика и кнопки справа: всё
+   помещается в экран без прокрутки, кнопки остаются в один ряд. */
+@media (max-height: 520px) and (min-width: 560px) {
+  .modal--result {
+    display: grid;
+    width: min(720px, 100%);
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      'photo kicker'
+      'photo title'
+      'photo lead'
+      'photo stats'
+      'photo total'
+      'photo video'
+      'photo buttons';
+    column-gap: 14px;
+    row-gap: 3px;
+    align-items: center;
+    padding: 10px 18px 10px;
+    text-align: left;
+  }
+
+  .modal--result .stamp {
+    position: absolute;
+    top: 8px;
+    right: -18px;
+    margin: 0;
+    padding: 5px 30px;
+    transform: rotate(3deg);
+  }
+
+  .modal--result .modal__kicker {
+    grid-area: kicker;
+    justify-self: start;
+    align-self: end;
+  }
+
+  .modal--result .modal__title {
+    grid-area: title;
+    margin: 1px 0 1px;
+    font-size: clamp(22px, 3.6vw, 31px);
+    text-align: left;
+  }
+
+  .modal--result .modal__lead {
+    grid-area: lead;
+    margin: 0;
+    max-width: none;
+    font-size: 11px;
+    line-height: 1.25;
+    text-align: left;
+  }
+
+  .modal--result .result-photo {
+    grid-area: photo;
+    align-self: center;
+    width: clamp(92px, 25vh, 132px);
+    margin: 0;
+    padding: 3px;
+    border-radius: 10px;
+  }
+
+  .modal--result .badge {
+    grid-area: kicker;
+    justify-self: end;
+    align-self: end;
+  }
+
+  .modal--result .stats-grid,
+  .modal--result .stats-grid--five {
+    grid-area: stats;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 4px;
+    margin-top: 4px;
+  }
+
+  .modal--result .stat-tile {
+    gap: 1px;
+    padding: 4px 4px 3px;
+    border-radius: 8px;
+  }
+
+  .modal--result .stat-tile__label {
+    font-size: 7.5px;
+    line-height: 1.05;
+    letter-spacing: 0.02em;
+  }
+
+  .modal--result .stat-tile__value {
+    font-size: 17px;
+  }
+
+  .modal--result .result-total {
+    grid-area: total;
+    justify-self: start;
+    margin-top: 3px;
+    padding: 2px 9px;
+    font-size: 9.5px;
+  }
+
+  .modal--result .result-total strong {
+    font-size: 16px;
+  }
+
+  .modal--result .btn--video {
+    grid-area: video;
+    justify-self: start;
+    margin-top: 3px;
+    padding: 5px 12px 4px;
+    font-size: 12.5px;
+  }
+
+  .modal--result .btn-row {
+    grid-area: buttons;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 6px;
+    margin-top: 4px;
+  }
+
+  .modal--result .btn-row .btn {
+    width: auto;
+    padding: 6px 12px 5px;
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+}
+
+/* Узкий и низкий экран: оставляем компактную вертикальную карточку и маленький снимок */
+@media (max-height: 520px) and (max-width: 559px) {
+  .modal--result .result-photo {
+    width: 56px;
   }
 }
 
@@ -5694,8 +5889,9 @@ a.title-kicker:hover {
   to { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 0 14px rgba(255, 93, 71, 0.8); }
 }
 
-/* Компактный нижний док: заголовок, лента поз в одну строку и кнопка кадра.
-   Высота около 70px, поэтому герой и крокодил в центре экрана остаются открытыми. */
+/* Нижний док выбора позы: кнопка-задание, кнопка кадра и вся сетка из 16 поз
+   на виду, без прокрутки. На широком экране 8 колонок в два ряда, на телефоне -
+   4 колонки в четыре ряда, чтобы подписи читались и ни одна поза не пряталась. */
 .selfie-hud {
   position: absolute;
   left: 50%;
@@ -5704,10 +5900,11 @@ a.title-kicker:hover {
   z-index: 26;
   width: min(860px, calc(100vw - 24px));
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:
-    "title poses snap"
-    "hint hint hint";
+    "title snap"
+    "poses poses"
+    "hint hint";
   align-items: center;
   gap: 5px 10px;
   padding: 8px 10px 7px;
@@ -5725,49 +5922,70 @@ a.title-kicker:hover {
 
 .selfie-hud__title {
   grid-area: title;
+  justify-self: start;
+  max-width: 100%;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(125, 255, 138, 0.65);
+  background: rgba(125, 255, 138, 0.14);
+  color: #d9ffdd;
+  font-family: var(--display);
   font-size: 12.5px;
   letter-spacing: 0.05em;
   white-space: nowrap;
-  color: var(--sand);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background 0.14s ease, color 0.14s ease, transform 0.14s ease;
+}
+
+.selfie-hud__title:hover {
+  background: rgba(125, 255, 138, 0.26);
+  transform: translateY(-1px);
+}
+
+/* Нужная поза уже выбрана: кнопка задания залита зелёным, как активная поза */
+.selfie-hud__title.is-picked {
+  background: #7dff8a;
+  border-color: #7dff8a;
+  color: var(--ink);
+  box-shadow: 0 0 0 2px rgba(125, 255, 138, 0.3), 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.selfie-hud__title:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 .selfie-hud__poses {
   grid-area: poses;
-  display: flex;
-  flex-wrap: nowrap;
-  justify-content: flex-start;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 5px;
   min-width: 0;
-  padding: 2px 1px;
-  overflow-x: auto;
-  overflow-y: hidden;
+  padding: 0;
   pointer-events: auto;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 222, 164, 0.35) transparent;
-  -webkit-overflow-scrolling: touch;
-}
-
-.selfie-hud__poses::-webkit-scrollbar {
-  height: 5px;
-}
-
-.selfie-hud__poses::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  background: rgba(255, 222, 164, 0.35);
 }
 
 .selfie-pose {
-  flex: 0 0 auto;
-  padding: 5px 9px;
-  border-radius: 999px;
+  min-width: 0;
+  padding: 5px 6px;
+  border-radius: 10px;
   border: 1px solid rgba(255, 222, 164, 0.28);
   background: rgba(255, 255, 255, 0.06);
   color: var(--cream);
   font-family: var(--body);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
-  line-height: 1.1;
-  white-space: nowrap;
+  line-height: 1.08;
+  text-align: center;
+  white-space: normal;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   transition: transform 0.14s ease, background 0.14s ease, color 0.14s ease;
 }
 
@@ -5866,13 +6084,18 @@ a.title-kicker:hover {
   }
 
   .selfie-hud__title {
-    overflow: hidden;
     text-align: left;
-    text-overflow: ellipsis;
+    font-size: 11.5px;
+    padding: 4px 10px;
   }
 
   .selfie-hud__hint {
     display: none;
+  }
+
+  .selfie-hud__poses {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
   }
 
   .selfie-hud__snap {
@@ -5881,13 +6104,14 @@ a.title-kicker:hover {
   }
 
   .selfie-pose {
-    padding: 5px 8px;
-    font-size: 11.5px;
+    padding: 4px 5px;
+    font-size: 10.5px;
+    border-radius: 8px;
   }
 }
 
-/* На мобильном внизу заняты джойстик и кнопки: док селфи компактный, в две строки,
-   и на альбомном экране встаёт между ними, а на портретном - над ними */
+/* На мобильном внизу заняты джойстик и кнопки: док селфи в четыре колонки,
+   на альбомном экране встаёт между ними, а на портретном - над ними */
 #app.is-mobile .selfie-hud {
   bottom: calc(8px + env(safe-area-inset-bottom, 0px));
   width: min(360px, calc(100vw - 24px));
@@ -5900,12 +6124,17 @@ a.title-kicker:hover {
 }
 
 #app.is-mobile .selfie-hud__title {
-  overflow: hidden;
   text-align: left;
-  text-overflow: ellipsis;
+  font-size: 11.5px;
+  padding: 4px 10px;
 }
 
 #app.is-mobile .selfie-hud__hint { display: none; }
+
+#app.is-mobile .selfie-hud__poses {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
 
 #app.is-mobile .selfie-hud__snap {
   padding: 6px 11px;
@@ -5913,15 +6142,55 @@ a.title-kicker:hover {
 }
 
 #app.is-mobile .selfie-pose {
-  padding: 5px 8px;
-  font-size: 11.5px;
+  padding: 4px 5px;
+  font-size: 10.5px;
+  border-radius: 8px;
 }
 
 @media (orientation: landscape) {
   #app.is-mobile .selfie-hud {
     left: calc(50vw - 36px + (env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)) / 2);
-    width: min(360px, calc(100vw - 364px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+    width: min(440px, calc(100vw - 364px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
     min-width: 0;
+  }
+
+  #app.is-mobile .selfie-hud__poses { gap: 4px; }
+
+  #app.is-mobile .selfie-pose {
+    padding: 3px 4px;
+    font-size: 9.5px;
+  }
+
+  #app.is-mobile .selfie-hud__snap {
+    padding: 5px 9px;
+    font-size: 11.5px;
+  }
+}
+
+@media (orientation: landscape) and (max-width: 620px) {
+  /* Совсем узкий док между джойстиком и кнопками (568x320): задание и кнопка кадра
+     получают по своей строке, чтобы название позы не обрезалось до одной буквы */
+  #app.is-mobile .selfie-hud {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "title"
+      "poses"
+      "snap";
+    justify-items: stretch;
+  }
+
+  #app.is-mobile .selfie-hud__title {
+    width: 100%;
+    justify-self: stretch;
+    text-align: center;
+    font-size: 10.5px;
+    padding: 3px 8px;
+  }
+
+  #app.is-mobile .selfie-hud__snap {
+    justify-self: center;
+    padding: 5px 10px;
+    font-size: 11.5px;
   }
 }
 

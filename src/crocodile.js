@@ -1097,8 +1097,10 @@ export class Crocodile {
           break;
         }
         let seen = 0;
-        if (playerActive && allowAggro && !ctx.posing) {
-          const sneaking = !!ctx.playerSneaking;
+        // Поза селфи не прячет героя от патрульного: он видит его на полной дальности,
+        // как на открытом месте, и копит внимание с обычной скоростью
+        const sneaking = !!ctx.playerSneaking && !ctx.posing;
+        if (playerActive && allowAggro) {
           const range = this.visionRange * (sneaking ? 0.66 : 1);
           const facing = Math.cos(wrapAngle(targetYaw - this.yaw));
           const cosHalf = Math.cos(this.visionHalf);
@@ -1109,7 +1111,7 @@ export class Crocodile {
         }
         if (seen > 0) {
           // На свету и на бегу замечает быстро, крадущегося в тени (Shift) - медленно
-          const gain = (ctx.playerSneaking ? 0.55 : 1.35) * seen;
+          const gain = (sneaking ? 0.55 : 1.35) * seen;
           this.watch = clamp(this.watch + dt * gain, 0, 1);
           // Заметил движение: останавливается и медленно поворачивает морду к герою
           this.yaw = turnToward(this.yaw, targetYaw, 1.35 * dt);
