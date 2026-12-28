@@ -122,6 +122,16 @@ const _eggTarget = new THREE.Vector3();
 const EGG_CARRY_X = 0.223;
 const EGG_CARRY_Y = -0.143;
 const EGG_CARRY_Z = -1.055;
+// Баланс яйца: до этого наклона оно мягко скатывается к центру, дальше пружина слабеет
+const EGG_CENTER = 0.28;
+const EGG_EDGE = 0.65;
+const EGG_DANGER = 0.58;
+
+// Плавный переход 0..1 (smoothstep) для наклона яйца
+function eggSmooth(a, b, x) {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+}
 
 function clearKeys(keys) {
   keys.w = false;
@@ -1097,12 +1107,22 @@ export class Game {
     this.eggCarryT += dt;
     // Первые полсекунды после подхвата яйцо спокойно: дай игроку освоиться
     const ramp = clamp((this.eggCarryT - 0.5) / 1.1, 0, 1);
-    const steady = this.keys.sneak ? 0.5 : 1;
+    // Shift - красться: шаги реже, яйцо качается почти вдвое слабее
+    const steady = this.keys.sneak ? 0.55 : 1;
+    const speed = clamp(p.speedFactor || 0, 0, 1);
+    // Медленный ветерок и быстрый шорох качают яйцо в разные стороны;
+    // бег раскачивает сильнее, красться (Shift) - почти вдвое ровнее
     const drift = Math.sin(time * 0.9 + this.eggDriftPh) * 0.55 + Math.sin(time * 2.3 + 1.7) * 0.35;
-    const walk = (p.speedFactor || 0) * Math.sin((p.bobPhase || 0) * 2) * 0.9;
-    this.eggTiltV += (this.eggTilt * 0.9 + (drift * 0.55 + walk * 0.45) * ramp * steady) * dt;
-    this.eggTiltV *= Math.exp(-dt * 2.2);
-    this.eggTilt += this.eggTiltV * dt + kick * 0.0018;
+    const walk = Math.sin((p.bobPhase || 0) * 2) * 0.45 * speed;
+    const sway = (drift + walk) * ramp * steady * (1 + 0.45 * speed);
+    // Наклон ведёт себя как яйцо на ладони: пока оно близко к центру (EGG_CENTER),
+    // пружина сама возвращает его обратно, а ближе к краю (EGG_EDGE) пружина слабеет
+    // и становится опрокидывающей. Мышь двигает яйцо в сторону движения: веди её
+    // против наклона, чтобы выровнять, и не дёргай резко у самого края.
+    const edge = eggSmooth(EGG_CENTER, EGG_EDGE, Math.abs(this.eggTilt));
+    this.eggTiltV += (-this.eggTilt * (0.8 * (1 - edge) - 1.0 * edge) + sway) * dt;
+    this.eggTiltV *= Math.exp(-dt * 1.3);
+    this.eggTilt += this.eggTiltV * dt + kick * 0.0014;
     if (Math.abs(this.eggTilt) >= 1) {
       this.breakEgg();
       return;
@@ -1132,14 +1152,19 @@ export class Game {
     if (d.eggHud.classList.contains('hidden')) d.eggHud.classList.remove('hidden');
     const H = TEXTS.modes.eggHud;
     if (d.eggHudTitle && d.eggHudTitle.textContent !== H.title) d.eggHudTitle.textContent = H.title;
+    const t = clamp(this.eggTilt, -1, 1);
+    const danger = Math.abs(t) > EGG_DANGER;
     if (d.eggHudHint) {
       const aim = this.eggThrowAim();
-      const hint = aim.ok ? (this.mobile ? H.readyMobile : H.ready) : this.mobile ? H.hintMobile : H.hint;
+      // На краю подсказка важнее прицела: игрок должен успеть вернуть яйцо в центр
+      let hint;
+      if (danger) hint = this.mobile ? H.dangerMobile : H.danger;
+      else hint = aim.ok ? (this.mobile ? H.readyMobile : H.ready) : this.mobile ? H.hintMobile : H.hint;
       if (d.eggHudHint.textContent !== hint) d.eggHudHint.textContent = hint;
+      if (d.eggHudHint.classList) d.eggHudHint.classList.toggle('is-danger', danger);
     }
-    const t = clamp(this.eggTilt, -1, 1);
     if (d.eggHudMarker) d.eggHudMarker.style.left = `${(50 + t * 46).toFixed(1)}%`;
-    if (d.eggHudBar) d.eggHudBar.classList.toggle('is-danger', Math.abs(t) > 0.62);
+    if (d.eggHudBar) d.eggHudBar.classList.toggle('is-danger', danger);
   }
 
   /** Шум у гнезда: спящая охрана и соседние крокодилы просыпаются и идут в погоню. */
