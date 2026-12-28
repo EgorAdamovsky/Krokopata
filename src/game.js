@@ -3906,6 +3906,8 @@ export class Game {
         swingT: this.qteSwingT >= 0 ? this.qteSwingT : this.swingT,
         sandLoaded: !!p.sandLoaded,
         poopLoaded: !!this.pooped,
+        carriedEgg: !!this.carriedEgg,
+        eggTilt: this.eggTilt || 0,
         digT: p.digT,
         throwT: mode === 'playing' ? this.throwT : -1,
         dodgeT: p.leanT,
@@ -3940,6 +3942,8 @@ export class Game {
         av.swingT = -1;
         av.sandLoaded = false;
         av.poopLoaded = false;
+        av.carriedEgg = false;
+        av.eggTilt = 0;
         av.digT = -1;
         av.dodgeT = 0;
         av.qteDodgeT = -1;

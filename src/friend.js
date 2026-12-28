@@ -1666,6 +1666,35 @@ export function createAvatar(scene) {
   loadPoop.add(box(0.14, 0.14, 0.16, poopMatGloss, 0.0, 1.66, 0.14));
   loadSand.visible = false;
   loadPoop.visible = false;
+  // Яйцо на штыке: в режиме яиц герой несёт его перед собой, а в кадре записи
+  // (там риг у камеры скрыт) яйцо должно лежать на штыке модели. Отдельная группа
+  // с собственным материалом, чтобы склейка мешей её не тронула и можно было
+  // включать/выключать её целиком.
+  const avatarEgg = new THREE.Group();
+  avatarEgg.name = 'avatarEgg';
+  const avEggMat = new THREE.MeshStandardMaterial({
+    color: 0xfff1d0,
+    roughness: 0.55,
+    metalness: 0.02,
+    emissive: 0xffc24a,
+    emissiveIntensity: 0.28,
+  });
+  const avEggSpotMat = new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 0.8 });
+  const avEgg = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 10), avEggMat);
+  avEgg.scale.set(0.82, 1.12, 0.82);
+  avEgg.position.y = 0.22;
+  avatarEgg.add(avEgg);
+  for (const [sx, sy, sz, sr] of [[0.12, 0.3, 0.13, 0.05], [-0.11, 0.23, 0.14, 0.04], [0.02, 0.36, -0.14, 0.035], [-0.12, 0.32, -0.09, 0.03]]) {
+    const spot = new THREE.Mesh(new THREE.SphereGeometry(sr, 6, 5), avEggSpotMat);
+    spot.position.set(sx, sy, sz);
+    avatarEgg.add(spot);
+  }
+  // Штык в модели уменьшен в 0.55, поэтому яйцо крупнее в локальных единицах,
+  // чтобы в кадре оно было того же размера, что и яйцо у камеры (масштаб 0.72)
+  avatarEgg.scale.setScalar(1.3);
+  avatarEgg.position.set(0, 0.9, 0.25);
+  avatarEgg.visible = false;
+  shovel.add(avatarEgg);
   shovel.add(loadSand, loadPoop);
   upper.add(shovel);
 
@@ -1811,6 +1840,9 @@ export function createAvatar(scene) {
       legL.hip.position.copy(AV_BASE.legL);
       legR.hip.position.copy(AV_BASE.legR);
       head.position.copy(AV_BASE.head);
+      avatarEgg.visible = false;
+      avatarEgg.position.set(0, 0.9, 0.25);
+      avatarEgg.rotation.set(0, 0, 0);
       bloodPool.visible = false;
       bloodPool.scale.setScalar(1);
     },
@@ -2317,6 +2349,14 @@ export function createAvatar(scene) {
 
       loadSand.visible = !!st.sandLoaded && !st.poopLoaded;
       loadPoop.visible = !!st.poopLoaded;
+      // Яйцо на штыке: едет по лезвию в сторону наклона, как на риге у камеры
+      avatarEgg.visible = !!st.carriedEgg && !st.poopLoaded;
+      if (avatarEgg.visible) {
+        const eg = clamp(st.eggTilt || 0, -1.2, 1.2);
+        avatarEgg.position.x = 0.2 * eg;
+        avatarEgg.rotation.z = -0.55 * eg;
+        avatarEgg.rotation.x = -0.1 * Math.abs(eg);
+      }
 
       // Видимые повреждения: после первого укуса грязь, царапины и пластырь, после второго бинт и прореха
       const dmg = st.damage || 0;
