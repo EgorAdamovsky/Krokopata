@@ -84,14 +84,77 @@ export const DEATH = {
 // Уворот в QTE (реальное время): резкий уход в бок, короткая задержка в низком выпаде
 // и подъём. Общая с game.js длительность, чтобы сброс совпадал с анимацией.
 export const QTE_DODGE_T = 0.56;
-// Полёт от укуса (игровое время): толчок, два оборота назад по высокой дуге, приземление
-// на корточки и подъём. HIT_LAND_AT — доля HIT_T, когда герой касается песка.
-export const HIT_T = 1.05;
-export const HIT_LAND_AT = 0.8;
-// Отлёт от укуса: начальная скорость (м/с) и затухание (1/с). За время полёта герой
-// пролетает около KNOCK_V / KNOCK_DECEL ≈ 2 м; те же числа использует game.js.
-export const KNOCK_V = 6.6;
-export const KNOCK_DECEL = 3.2;
+// Отлёт от укуса «как мячик»: толчок, затем серия затухающих подскоков по песку.
+// Горизонтальная скорость гасится сопротивлением только в воздухе, вертикальная -
+// гравитацией и упругим отскоком (rest). KNOCK_HOPS - моменты касаний песка,
+// KNOCK_AIR - сколько герой скачет до последнего приземления, HIT_T - полное время
+// отлёта с подъёмом на ноги (HIT_LAND_AT - доля HIT_T до последнего приземления).
+export const KNOCK = {
+  v0: 9.4,
+  decel: 2.8,
+  g: 22,
+  vy0: 7.3,
+  rest: 0.56,
+  minVy: 0.95,
+  recover: 0.34,
+  bounce: 0.62,
+};
+export const KNOCK_HOPS = [];
+{
+  let vy = KNOCK.vy0;
+  let t = 0;
+  while (vy > KNOCK.minVy && KNOCK_HOPS.length < 6) {
+    const air = (2 * vy) / KNOCK.g;
+    KNOCK_HOPS.push({ t0: t, t1: t + air, vy, apex: (vy * vy) / (2 * KNOCK.g) });
+    t += air;
+    vy *= KNOCK.rest;
+  }
+  KNOCK.air = t;
+  KNOCK.end = t + KNOCK.recover;
+}
+export const KNOCK_AIR = KNOCK.air;
+export const HIT_T = KNOCK.end;
+export const HIT_LAND_AT = KNOCK_AIR / HIT_T;
+export const KNOCK_V = KNOCK.v0;
+export const KNOCK_DECEL = KNOCK.decel;
+
+/** Состояние полёта-мячика в момент t (игровое время от укуса). */
+export function knockAt(t) {
+  const air = KNOCK.air;
+  if (t < 0) {
+    return { air: true, finished: false, y: 0, vy: KNOCK.vy0, hop: 0, sinceLand: 0, progress: 0, airProgress: 0, rec: 0 };
+  }
+  if (t >= air) {
+    return {
+      air: false,
+      finished: t >= KNOCK.end,
+      y: 0,
+      vy: 0,
+      hop: KNOCK_HOPS.length,
+      sinceLand: t - air,
+      progress: clamp(t / KNOCK.end, 0, 1),
+      airProgress: 1,
+      rec: clamp((t - air) / KNOCK.recover, 0, 1),
+    };
+  }
+  let i = 0;
+  while (i < KNOCK_HOPS.length - 1 && t >= KNOCK_HOPS[i].t1) i += 1;
+  const h = KNOCK_HOPS[i];
+  const lt = t - h.t0;
+  const vy = h.vy - KNOCK.g * lt;
+  const y = Math.max(0, h.vy * lt - 0.5 * KNOCK.g * lt * lt);
+  return {
+    air: true,
+    finished: false,
+    y,
+    vy,
+    hop: i,
+    sinceLand: 0,
+    progress: clamp(t / KNOCK.end, 0, 1),
+    airProgress: clamp(t / air, 0, 1),
+    rec: 0,
+  };
+}
 
 const UP = new THREE.Vector3(0, 1, 0);
 const DOWN = new THREE.Vector3(0, -1, 0);
@@ -2056,10 +2119,133 @@ export function createAvatar(scene) {
   // чтобы при кувырке он не уходил головой в песок
   const _avDeathOff = new THREE.Vector3();
 
+  // Части тела, оторванные крокодилами: каждая становится самостоятельным объектом сцены
+  // и по дуге летит в пасть тому, кто укусил, а затем уменьшается и исчезает в челюстях.
+  const deathChunks = new Map();
+  const AV_PART_NODE = {
+    armL: () => armL.shoulder,
+    armR: () => armR.shoulder,
+    legL: () => legL.hip,
+    legR: () => legR.hip,
+    head: () => head,
+    torso: () => root,
+  };
+  const _chunkP = new THREE.Vector3();
+  const _chunkQ = new THREE.Quaternion();
+  const _chunkE = new THREE.Euler();
+  let chunkSeed = 0;
+
+  const restoreChunks = () => {
+    for (const [name, ch] of deathChunks) {
+      const node = ch.node;
+      if (ch.parent) {
+        ch.parent.add(node);
+        node.position.copy(AV_BASE[name]);
+        node.rotation.set(0, 0, name === 'armL' ? -0.1 : 0);
+      } else {
+        node.position.set(0, 0, 0);
+        node.rotation.set(0, 0, 0);
+      }
+      node.scale.copy(ch.startS);
+      node.quaternion.setFromEuler(node.rotation);
+      node.visible = true;
+    }
+    deathChunks.clear();
+  };
+
+  const updateChunks = (parts) => {
+    const want = new Set();
+    for (const part of parts || []) {
+      const name = part.name;
+      if (!AV_PART_NODE[name]) continue;
+      want.add(name);
+      let ch = deathChunks.get(name);
+      if (!ch) {
+        const node = AV_PART_NODE[name]();
+        chunkSeed += 1.7;
+        if (name === 'torso') {
+          ch = { name, node, parent: null, start: node.position.clone(), startQ: node.quaternion.clone(), startS: node.scale.clone(), seed: chunkSeed };
+        } else {
+          root.updateMatrixWorld(true);
+          node.getWorldPosition(_chunkP);
+          node.getWorldQuaternion(_chunkQ);
+          ch = { name, node, parent: node.parent, start: _chunkP.clone(), startQ: _chunkQ.clone(), startS: node.scale.clone(), seed: chunkSeed };
+          scene.attach(node);
+        }
+        deathChunks.set(name, ch);
+      }
+      const node = ch.node;
+      const age = Math.max(0, part.age || 0);
+      const eat = clamp(part.eat || 0, 0, 1);
+      if (eat >= 0.999) {
+        node.visible = false;
+        continue;
+      }
+      const flyT = clamp(age / 0.24, 0, 1);
+      const f = flyT < 0.5 ? 2 * flyT * flyT : 1 - Math.pow(-2 * flyT + 2, 2) / 2;
+      const mx = Number.isFinite(part.x) ? part.x : ch.start.x;
+      const my = Number.isFinite(part.y) ? part.y : ch.start.y;
+      const mz = Number.isFinite(part.z) ? part.z : ch.start.z;
+      node.visible = true;
+      if (flyT < 1) {
+        // Полёт от места отрыва к пасти по дуге с кувырком
+        const arc = Math.sin(Math.PI * flyT) * (name === 'torso' ? 0.25 : 0.42);
+        node.position.set(
+          ch.start.x + (mx - ch.start.x) * f,
+          ch.start.y + (my - ch.start.y) * f + arc,
+          ch.start.z + (mz - ch.start.z) * f
+        );
+        _chunkE.set(flyT * 5.2 * (Math.sin(ch.seed * 3.1) >= 0 ? 1 : -1), flyT * 2.4, flyT * 3.1);
+        _chunkQ.setFromEuler(_chunkE);
+        node.quaternion.copy(ch.startQ).multiply(_chunkQ);
+        node.scale.copy(ch.startS).multiplyScalar(1 - 0.1 * eat);
+      } else {
+        // В пасти: болтается в челюстях и по мере проглатывания уходит в них, тая в размере
+        const wob = 1 - eat;
+        const s = age * 26 + ch.seed;
+        node.position.set(
+          mx + Math.sin(s) * 0.09 * wob,
+          my + Math.sin(s * 1.3 + 1.1) * 0.07 * wob,
+          mz + Math.cos(s * 0.9) * 0.09 * wob
+        );
+        _chunkE.set(
+          Math.sin(s * 1.1) * 0.45 * wob,
+          Math.sin(s * 0.8) * 0.4 * wob,
+          Math.sin(s * 1.4 + 0.5) * 0.5 * wob + (name === 'torso' ? 0.4 * wob : 0)
+        );
+        _chunkQ.setFromEuler(_chunkE);
+        node.quaternion.copy(ch.startQ).multiply(_chunkQ);
+        node.scale.copy(ch.startS).multiplyScalar(Math.max(0.02, 1 - 0.93 * eat));
+      }
+    }
+    // Если игра сбросила части без reset(), вернуть пропавшие на место
+    if (deathChunks.size > want.size) {
+      for (const [name, ch] of [...deathChunks]) {
+        if (want.has(name)) continue;
+        const node = ch.node;
+        if (ch.parent) {
+          ch.parent.add(node);
+          node.position.copy(AV_BASE[name]);
+          node.rotation.set(0, 0, name === 'armL' ? -0.1 : 0);
+        } else {
+          node.position.set(0, 0, 0);
+          node.rotation.set(0, 0, 0);
+        }
+        node.scale.copy(ch.startS);
+        node.quaternion.setFromEuler(node.rotation);
+        node.visible = true;
+        deathChunks.delete(name);
+      }
+    }
+  };
+
   const avatar = {
     group: root,
 
     reset() {
+      restoreChunks();
+      root.visible = true;
+      root.scale.setScalar(1);
       moveK = 0;
       carryCurA = 0;
       armLZ = -0.1;
@@ -2292,22 +2478,21 @@ export function createAvatar(scene) {
       let landK = 0;
       if (st.hitT >= 0) {
         const t = st.hitT;
+        const ka = knockAt(t);
         const h = clamp(t / HIT_T, 0, 1);
-        const landT = HIT_T * HIT_LAND_AT;
         hitK = Math.pow(1 - h, 1.1);
         hitShake = Math.sin(t * 62) * Math.max(0, 1 - t / 0.36);
         // Толчок: первые мгновения герой резко складывается от боли
         // Уже в нулевой момент (стоп-кадр удара) герой заметно сложился, пик — к 0.11 с
         painK = Math.sin(Math.PI * clamp((t + 0.06) / 0.34, 0, 1));
-        // Отлёт спиной вперёд: тело откидывается почти горизонтально (без сальто),
-        // руки и ноги разлетаются, затем на приземлении герой группируется и встаёт
-        flyK = clamp((t - 0.05) / (landT - 0.05), 0, 1);
-        const settleK = easeInOut(clamp((t - landT) / (HIT_T - landT), 0, 1));
-        tuckK = 0.55 * Math.pow(Math.sin(Math.PI * flyK), 0.85) * (1 - settleK);
-        hitSpin = Math.PI * 0.58 * easeOut(flyK) * (1 - settleK);
-        hitArc = 0.82 * Math.pow(Math.sin(Math.PI * flyK), 0.9);
-        // Приземление: глубоко садится на корточки, гасит удар и поднимается в стойку
-        landK = t >= landT ? Math.sin(Math.PI * clamp((t - landT) / (HIT_T - landT), 0, 1)) : 0;
+        // Полёт-мячик: тело кувыркается через голову, отскакивает от песка раз за разом,
+        // а после последнего приземления группируется, гасит удар и встаёт в стойку
+        flyK = clamp(t / KNOCK_AIR, 0, 1);
+        const spinK = 1 - Math.pow(1 - flyK, 1.35);
+        tuckK = 0.5 * Math.pow(Math.sin(Math.PI * flyK), 0.8) * (1 - ka.rec);
+        hitSpin = Math.PI * 2 * spinK;
+        hitArc = ka.y;
+        landK = ka.air ? 0 : Math.sin(Math.PI * ka.rec);
       }
       // Колени в полёте подтягиваются к груди (чуть вразнобой), на приземлении глубокий сед
       const tuckHip = 1.28 * tuckK + 0.32 * painK + 0.95 * landK;
@@ -2697,23 +2882,28 @@ export function createAvatar(scene) {
       if (st.dead) {
         deathSide = st.deathSide || 1;
         const dt0 = st.deathT || 0;
-        const landT = HIT_T * HIT_LAND_AT;
-        const flyT = clamp(dt0 / landT, 0, 1);
-        // Героя отбрасывает спиной вперёд и опрокидывает на спину (π/2), без сальто
-        const spin = Math.PI * 0.5 * easeOut(flyT);
-        // Центр тяжести летит по дуге от стойки (0.9 м) к песку (0.2 м — толщина спины),
-        // а модель вращается вокруг него, поэтому голова не уходит в песок
-        const flightY = 0.9 + (0.2 - 0.9) * flyT + 0.52 * Math.sin(Math.PI * flyT);
-        const after = Math.max(0, dt0 - landT);
-        const layK = easeInOut(clamp(after / 0.25, 0, 1));
-        const bounce = after > 0 ? Math.abs(Math.sin(after * 17)) * 0.07 * Math.exp(-after * 8) : 0;
-        const centerY = dt0 < landT ? flightY : 0.2 + bounce;
-        const rollD = deathSide * (0.16 * Math.sin(flyT * Math.PI) + 0.09 * layK);
-        root.rotation.set(spin, st.yaw, rollD);
-        _avDeathOff.set(0, 0.9, 0).applyEuler(_avEuler.set(spin, st.yaw, rollD, 'YXZ'));
-        root.position.set(st.x - _avDeathOff.x, centerY - _avDeathOff.y, st.z - _avDeathOff.z);
+        const ka = knockAt(dt0);
+        const airT = KNOCK_AIR;
+        const torsoGone = deathChunks.has('torso');
+        // Смертельный укус швыряет героя кубарем: полтора оборота через голову за серию
+        // затухающих подскоков, затем приземление на спину и обмякание
+        const flyT = clamp(dt0 / airT, 0, 1);
+        const spinEnd = Math.PI * 2.5;
+        const spin = spinEnd * (1 - Math.pow(1 - flyT, 1.8));
+        const riseK = easeInOut(flyT);
+        const after = dt0 > airT ? dt0 - airT : 0;
+        const layK = easeInOut(clamp(after / 0.32, 0, 1));
+        // Центр тяжести скачет вместе с отскоками (ka.y), после последнего касания
+        // опускается на песок; модель вращается вокруг него, голова не уходит в песок
+        const centerY = ka.air ? 0.9 + (0.42 - 0.9) * riseK + ka.y : 0.42 + (0.2 - 0.42) * layK;
+        const rollD = deathSide * (0.14 * Math.sin(flyT * Math.PI) + 0.09 * layK);
+        if (!torsoGone) {
+          root.rotation.set(spin, st.yaw, rollD);
+          _avDeathOff.set(0, 0.9, 0).applyEuler(_avEuler.set(spin, st.yaw, rollD, 'YXZ'));
+          root.position.set(st.x - _avDeathOff.x, centerY - _avDeathOff.y, st.z - _avDeathOff.z);
+        }
         // После падения корпус обмякает: руки раскиданы, ноги расслаблены вразнобой
-        const limbK = easeInOut(clamp((dt0 - landT * 0.45) / 0.4, 0, 1));
+        const limbK = easeInOut(clamp((dt0 - airT * 0.55) / (airT * 0.45 + 0.25), 0, 1));
         if (limbK > 0.002) {
           const lm = (a, b) => a + (b - a) * limbK;
           _avEuler.set(-0.2, 0.12, -1.12 * limbK, 'XYZ');
@@ -2739,36 +2929,14 @@ export function createAvatar(scene) {
           head.rotation.x = lm(head.rotation.x, 0.2);
           head.rotation.z = lm(head.rotation.z, deathSide * 0.25);
         }
-        // Разрывание: крокодилы растаскивают героя — руки, ноги и голова отъезжают в стороны
+        // Лужа крови: растекается после падения и растёт по мере того, как героя рвут на части
         const tear = clamp(st.tearK || 0, 0, 1);
-        const tSeg = (a, b) => easeInOut(clamp((tear - a) / (b - a), 0, 1));
-        const tArmL = tSeg(0.06, 0.4);
-        const tArmR = tSeg(0.26, 0.6);
-        const tLegs = tSeg(0.46, 0.78);
-        const tHead = tSeg(0.68, 0.98);
-        const sd = deathSide || 1;
-        if (tear > 0.002) {
-          armL.shoulder.position.set(AV_BASE.armL.x - 0.62 * tArmL, AV_BASE.armL.y - 0.14 * tArmL, AV_BASE.armL.z);
-          armR.shoulder.position.set(AV_BASE.armR.x + 0.56 * tArmR * (sd > 0 ? 1.05 : 0.85), AV_BASE.armR.y - 0.16 * tArmR, AV_BASE.armR.z);
-          legL.hip.position.set(AV_BASE.legL.x - 0.36 * tLegs * (sd > 0 ? 1.1 : 0.8), AV_BASE.legL.y - 0.3 * tLegs, AV_BASE.legL.z);
-          legR.hip.position.set(AV_BASE.legR.x + 0.36 * tLegs * (sd > 0 ? 0.8 : 1.1), AV_BASE.legR.y - 0.24 * tLegs, AV_BASE.legR.z);
-          head.position.set(AV_BASE.head.x + 0.2 * sd * tHead, AV_BASE.head.y + 0.52 * tHead, AV_BASE.head.z);
-          _avEuler.set(0.2 * tArmL, 0.3 * tArmL, 0.7 * tArmL, 'XYZ');
-          _avProcS.setFromEuler(_avEuler);
-          armL.shoulder.quaternion.multiply(_avProcS);
-          _avEuler.set(0.15 * tArmR, -0.25 * tArmR, -0.6 * tArmR, 'XYZ');
-          _avProcS.setFromEuler(_avEuler);
-          armR.shoulder.quaternion.multiply(_avProcS);
-          legL.hip.rotation.z -= 0.5 * tLegs;
-          legR.hip.rotation.z += 0.5 * tLegs;
-          head.rotation.z += sd * 0.9 * tHead;
-          head.rotation.y += sd * 0.5 * tHead;
-        }
-        // Лужа крови: растекается после падения и растёт по мере того, как героя рвут
-        const poolK = easeOut(clamp((dt0 - landT) / 0.5, 0, 1));
-        bloodPool.visible = dt0 > landT * 0.7;
+        const poolK = easeOut(clamp((dt0 - airT) / 0.5, 0, 1));
+        bloodPool.visible = dt0 > airT - 0.06;
         bloodPool.position.set(st.x, 0.028, st.z);
         bloodPool.scale.setScalar(0.35 + 0.85 * poolK + 0.75 * tear);
+        // Оторванные крокодилами части тела: полёт в пасть, болтанка в челюстях, проглатывание
+        updateChunks(st.parts);
       } else {
         bloodPool.visible = false;
         armL.shoulder.position.copy(AV_BASE.armL);

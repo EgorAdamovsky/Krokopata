@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Crocodile } from './crocodile.js';
 import { PoopPile } from './poop.js';
-import { DEATH, HIT_T, HIT_LAND_AT, QTE_DODGE_T, KNOCK_V, KNOCK_DECEL } from './friend.js';
+import { DEATH, HIT_T, QTE_DODGE_T, KNOCK, KNOCK_AIR, KNOCK_HOPS, knockAt } from './friend.js';
 import { Trailer } from './trailer.js';
 import { TEXTS, SHOVEL_ICO } from './texts.js';
 import { speechLang } from './i18n.js';
@@ -81,6 +81,15 @@ const CLIMB = {
 };
 // Тексты чата, оператора и зрителей лежат в src/texts.js
 const DEATH_LINES = TEXTS.death.operatorLines;
+// Части тела, которые крокодилы отрывают и съедают по очереди (торс - последним).
+// Часть летит в пасть 0.24 с, держится в челюстях HOLD и проглатывается за SWALLOW.
+const DEATH_PARTS = ['armL', 'armR', 'legL', 'legR', 'head', 'torso'];
+const PART_HOLD = 0.45;
+const PART_SWALLOW = 0.3;
+// Ускоренный цикл укусов у крокодилов, которые рвут тело: выпад-укус-восстановление
+const FEED_WINDUP = 0.36;
+const FEED_RECOVER = 0.24;
+const FEED_COOLDOWN = 0.05;
 const TT_VIEWERS = TEXTS.viewerNames;
 const TT_USER_COLORS = TEXTS.viewerColors;
 const TT_AUTO_CHAT = TEXTS.autoChat;
@@ -507,6 +516,10 @@ export class Game {
       // Укусы: число попаданий для видимых повреждений и таймер отшатывания
       bites: 0,
       hitT: -1,
+      // Высота центра тяжести в полёте-мячике после укуса (0 на песке)
+      hitY: 0,
+      hitFromX: 0,
+      hitFromZ: 0,
       sandCooldown: 0,
       sandLoaded: false,
       digT: -1,
@@ -3132,8 +3145,10 @@ export class Game {
     this.hitSlow = 0;
     this.deathRollSign = Math.random() < 0.5 ? 1 : -1;
     this.deathOrbitSide = Math.random() < 0.5 ? 1 : -1;
-    // Степень разрывания тела (0..1) и крокодилы, которые подходят рвать героя
+    // Степень разрывания тела (0..1), оторванные части и крокодилы, которые рвут героя
     this.deathTear = 0;
+    this.deathParts = [];
+    this._deathPartIdx = 0;
     this.deathFeeders = [];
     this.pendingGameoverSound = 0.42;
     // Ближайший крокодил в момент гибели: от него камера отъезжает по дуге, чтобы не лезть в текстуры
@@ -3187,10 +3202,17 @@ export class Game {
       for (const c of pick) {
         c._deathFeed = true;
         c._deathBit = false;
+        // На время пира укусы быстрее: короче замах и восстановление, без долгой паузы
+        if (typeof c._deathWindup !== 'number') {
+          c._deathWindup = c.windupTime;
+          c._deathRecover = c.recoverTime;
+        }
+        c.windupTime = Math.min(c.windupTime, FEED_WINDUP);
+        c.recoverTime = Math.min(c.recoverTime, FEED_RECOVER);
         // Ночная соня тоже проснётся на запах крови
         c.sleepy = false;
         c.baskOpen = false;
-        c.attackCooldown = rand(0.25, 0.7);
+        c.attackCooldown = rand(0.05, 0.25);
         if (c.state !== 'chase' && c.state !== 'windup' && c.state !== 'lunge' && c.state !== 'recover') {
           c.setState('chase');
         }
@@ -3231,45 +3253,119 @@ export class Game {
   }
 
   /**
+   * Отскок летящего от укуса героя от борта бассейна и забора вольера.
+   * Возвращает скорость удара о преграду (0, если отскока не было).
+   */
+  bounceKnock(p) {
+    let hit = 0;
+    const pdx = p.x - POOL.x;
+    const pdz = p.z - POOL.z;
+    const pd = Math.hypot(pdx, pdz) || 1;
+    const minPool = POOL.r + 0.95;
+    if (pd < minPool) {
+      const nx = pdx / pd;
+      const nz = pdz / pd;
+      p.x = POOL.x + nx * minPool;
+      p.z = POOL.z + nz * minPool;
+      const vn = p.vx * nx + p.vz * nz;
+      if (vn < 0) {
+        p.vx -= (1 + KNOCK.bounce) * vn * nx;
+        p.vz -= (1 + KNOCK.bounce) * vn * nz;
+        hit = -vn;
+      }
+    }
+    const rr = Math.hypot(p.x, p.z) || 1;
+    if (rr > ARENA.playerBound) {
+      const nx = p.x / rr;
+      const nz = p.z / rr;
+      p.x = nx * ARENA.playerBound;
+      p.z = nz * ARENA.playerBound;
+      const vn = p.vx * nx + p.vz * nz;
+      if (vn > 0) {
+        p.vx -= (1 + KNOCK.bounce) * vn * nx;
+        p.vz -= (1 + KNOCK.bounce) * vn * nz;
+        hit = Math.max(hit, vn);
+      }
+    }
+    if (hit === 0) this.clampPlayer();
+    return hit;
+  }
+
+  /** Звучный отскок от преграды: песок, кольцо, тряска и низкое «бам». */
+  knockWallFx(p, speed) {
+    const power = clamp(speed / 8, 0.25, 1);
+    this.fx.sandPuff(new THREE.Vector3(p.x, 0.08, p.z), 8 + Math.round(6 * power));
+    this.fx.ring(new THREE.Vector3(p.x, 0.35, p.z), 0xffe2a8, 1.0 + 0.5 * power, 0.24);
+    this.trauma = Math.min(1, this.trauma + 0.25 + 0.25 * power);
+    this.sound.synthThud({ vol: 0.7 + 0.3 * power, power: power * 0.9, rate: 0.86 });
+  }
+
+  /**
    * Отлёт героя после смертельного укуса. Ветка dying не вызывает updatePlayer,
-   * поэтому тот же затухающий полёт (KNOCK_V / KNOCK_DECEL) ведём здесь: герой
-   * пролетает около 1.9 м, приземляется в песок с облачком и остаётся лежать.
+   * поэтому тот же полёт-мячик (отскоки от песка и преград) ведём здесь: герой
+   * скачет через вольер, приземляется в песок и остаётся лежать.
    */
   updateDeathFlight(dt) {
     const p = this.player;
     if (dt <= 0 || p.hitT < 0) return;
     const prev = p.hitT;
     p.hitT += dt;
-    const landAt = HIT_T * HIT_LAND_AT;
-    if (prev < landAt && p.hitT <= HIT_T) {
-      // Пока герой в воздухе, скорость гасится только сопротивлением (как в updatePlayer)
-      const decel = Math.exp(-KNOCK_DECEL * dt);
+    if (prev < KNOCK_AIR) {
+      // Пока герой скачет, скорость гасится только сопротивлением (как в updatePlayer)
+      const decel = Math.exp(-KNOCK.decel * dt);
       p.vx *= decel;
       p.vz *= decel;
       p.x += p.vx * dt;
       p.z += p.vz * dt;
-      this.clampPlayer();
+      const wallV = this.bounceKnock(p);
+      if (wallV > 0.6) this.knockWallFx(p, wallV);
+      if (p.hitT >= KNOCK_AIR) {
+        p.vx = 0;
+        p.vz = 0;
+      }
     }
-    if (prev < landAt && p.hitT >= landAt) {
-      // Приземление на спину: облако песка, короткое кольцо, глухой удар
-      p.vx = 0;
-      p.vz = 0;
-      this.fx.sandPuff(new THREE.Vector3(p.x, 0.07, p.z), 14);
-      this.fx.ring(new THREE.Vector3(p.x, 0.22, p.z), 0xe8c98a, 1.35, 0.28);
-      this.trauma = Math.min(1, this.trauma + 0.38);
-      this.sound.synthStep({ vol: 1, soft: true, rate: 0.6 });
+    // Каждое касание песка: облачко, кольцо, тряска и «баам» (слабее с каждым отскоком)
+    for (const hop of KNOCK_HOPS) {
+      if (prev < hop.t1 && p.hitT >= hop.t1) {
+        const power = hop.vy / KNOCK.vy0;
+        this.fx.sandPuff(new THREE.Vector3(p.x, 0.07, p.z), 8 + Math.round(8 * power));
+        this.fx.ring(new THREE.Vector3(p.x, 0.22, p.z), 0xe8c98a, 0.95 + 0.6 * power, 0.22 + 0.08 * power);
+        this.trauma = Math.min(1, this.trauma + 0.22 + 0.3 * power);
+        this.sound.synthThud({ vol: 0.65 + 0.35 * power, power });
+      }
     }
+    p.hitY = knockAt(Math.min(p.hitT, KNOCK_AIR)).y;
     if (p.hitT > HIT_T) {
       p.hitT = -1;
+      p.hitY = 0;
       p.vx = 0;
       p.vz = 0;
     }
-    // После приземления крокодилы набрасываются на тело: разрывание нарастает само,
-    // а каждый укус (ниже в updateDyingCrocs) рывком продвигает его вперёд
-    if (this.deathT > landAt + 0.25) {
-      const feed = clamp((this.deathT - landAt - 0.25) / 3.0, 0, 1) * 0.86;
-      if (feed > this.deathTear) this.deathTear = feed;
-    }
+  }
+
+  /**
+   * Очередной укус по телу отрывает следующую часть (руки, ноги, голова, в конце торс):
+   * кровь, песок, кольцо, хруст и чавканье, тряска камеры. Часть летит в пасть укусившему.
+   */
+  tearDeathPart(croc) {
+    if (this._deathPartIdx >= DEATH_PARTS.length) return;
+    const p = this.player;
+    const name = DEATH_PARTS[this._deathPartIdx];
+    this._deathPartIdx += 1;
+    const mouth = croc.getMouthWorld(new THREE.Vector3());
+    const dx = p.x - croc.x;
+    const dz = p.z - croc.z;
+    const dl = Math.hypot(dx, dz) || 1;
+    const part = { name, croc, age: 0, eat: 0, eaten: false, x: mouth.x, y: mouth.y, z: mouth.z };
+    this.deathParts.push(part);
+    this.deathTear = this._deathPartIdx / DEATH_PARTS.length;
+    const torso = name === 'torso';
+    this.fx.bloodBurst(mouth, new THREE.Vector3(dx / dl, 0.8, dz / dl), torso ? 26 : 17);
+    this.fx.sandPuff(new THREE.Vector3(p.x, 0.07, p.z), torso ? 12 : 7);
+    this.fx.ring(mouth, 0xff3b30, torso ? 1.5 : 1.05, 0.26);
+    this.sound.play('snap', { vol: 0.95, rate: rand(0.8, 1.02), minGap: 90 });
+    this.sound.synthSquelch({ vol: torso ? 1 : 0.7, rate: rand(0.85, 1.05) });
+    this.trauma = Math.min(1, this.trauma + (torso ? 0.55 : 0.34));
   }
 
   /** Крокодилы во время гибели: один гонится за оператором, остальные подходят рвать тело. */
@@ -3279,8 +3375,7 @@ export class Game {
     const e = this.deathFriendEaten ? this.deathEater : null;
     const chasing = !!e && this.deathBiteT < 0;
     const p = this.player;
-    const landAt = HIT_T * HIT_LAND_AT;
-    const feedOn = this.deathT > landAt * 0.72;
+    const feedOn = this.deathT > 0.2;
     if (!this._deathFeedTarget) this._deathFeedTarget = new THREE.Vector3();
     for (const c of this.crocs) {
       if (c === e) {
@@ -3292,28 +3387,44 @@ export class Game {
         c.update(dt, { playerPos: this._deathTarget, playerActive: chasing, playerSneaking: false });
         c.clampLand(false);
       } else if (c._deathFeed && feedOn) {
-        // Подходит к телу, встаёт мордой и с выпадом вцепляется в него
+        // Бежит за телом (даже пока герой скачет), встаёт мордой и с выпадом вцепляется.
+        // Укус засчитывается только после последнего приземления; каждому укусу - своя часть
         this._deathFeedTarget.x = p.x;
         this._deathFeedTarget.z = p.z;
+        if (c.attackCooldown > FEED_COOLDOWN) c.attackCooldown = FEED_COOLDOWN;
         c.update(dt, { playerPos: this._deathFeedTarget, playerActive: true, playerSneaking: false });
         c.clampLand(false);
         const bitNow = c.state === 'lunge' && c.biteResolved;
-        if (bitNow && !c._deathBit) {
-          // Укус по телу: рывок, кровь, песок, тряска камеры и тело рвут дальше
-          const mouth = c.getMouthWorld(new THREE.Vector3());
-          const dx = p.x - c.x;
-          const dz = p.z - c.z;
-          const dl = Math.hypot(dx, dz) || 1;
-          this.fx.bloodBurst(mouth, new THREE.Vector3(dx / dl, 0.75, dz / dl), 16);
-          this.fx.sandPuff(new THREE.Vector3(p.x, 0.07, p.z), 6);
-          this.sound.play('snap', { vol: 0.85, rate: rand(0.82, 1.02), minGap: 120 });
-          this.trauma = Math.min(1, this.trauma + 0.35);
-          this.deathTear = Math.min(1, this.deathTear + 0.16);
-        }
+        if (bitNow && !c._deathBit && p.hitT < 0 && this.deathT > KNOCK_AIR + 0.04) this.tearDeathPart(c);
         c._deathBit = bitNow;
       } else {
         c.update(dt, { playerPos: p, playerActive: false, playerSneaking: false });
       }
+    }
+    // Части в пасти: держатся в челюстях, затем проглатываются (eat 0 -> 1)
+    if (this.deathParts.length) {
+      if (!this._deathMouth) this._deathMouth = new THREE.Vector3();
+      for (const part of this.deathParts) {
+        if (part.eaten) continue;
+        part.age += dt;
+        part.eat = clamp((part.age - PART_HOLD) / PART_SWALLOW, 0, 1);
+        if (part.eat >= 1) {
+          part.eat = 1;
+          part.eaten = true;
+        }
+        if (part.croc) {
+          const m = part.croc.getMouthWorld(this._deathMouth);
+          part.x = m.x;
+          part.y = m.y;
+          part.z = m.z;
+        }
+      }
+    }
+    // Пока части не оторваны и не съедены, сцена гибели не обрывается (с потолком,
+    // чтобы застрявший крокодил не оставил игрока навсегда на экране гибели)
+    const feastLeft = this.deathParts.length < DEATH_PARTS.length || this.deathParts.some((part) => !part.eaten);
+    if (feastLeft && this.deathT > KNOCK_AIR + 0.4) {
+      this.deathDur = Math.max(this.deathDur, Math.min(this.deathT + 0.55, KNOCK_AIR + 9.0));
     }
     if (!chasing || !f) return;
     const was = this._eaterPrevState;
@@ -3347,6 +3458,12 @@ export class Game {
     for (const c of this.deathFeeders || []) {
       c._deathFeed = false;
       c._deathBit = false;
+      if (typeof c._deathWindup === 'number') {
+        c.windupTime = c._deathWindup;
+        c.recoverTime = c._deathRecover;
+        delete c._deathWindup;
+        delete c._deathRecover;
+      }
       if (c.state === 'windup' || c.state === 'recover') c.setState('idle');
     }
     this.deathFeeders = [];
@@ -3596,6 +3713,7 @@ export class Game {
     p.dead = false;
     p.bites = 0;
     p.hitT = -1;
+    p.hitY = 0;
     this.throwT = -1;
     this.viewmodel.setVisible(false);
     this.setHudVisible(false);
@@ -4199,6 +4317,8 @@ export class Game {
         deathT: this.deathT,
         deathSide: this.deathRollSign,
         tearK: this.deathTear || 0,
+        // Оторванные части тела (только в сцене гибели): имя, возраст, прогресс поедания, пасть
+        parts: mode === 'dying' ? this.deathParts || [] : [],
         selfieK: posing ? 1 : 0,
         selfiePose: posing ? this.selfiePose.pose : 0,
         selfieT: posing ? this.selfiePose.t : 0,
@@ -5115,7 +5235,7 @@ export class Game {
       if (p.hitT >= 0) q.bitten = true;
       const croc = q.croc;
       const lungeOver = !croc || croc.state !== 'lunge' || croc.inPool;
-      if ((q.bitten && p.hitT < 0) || (!q.bitten && lungeOver) || q.failedT > 2.4) this.clearQte();
+      if ((q.bitten && p.hitT < 0) || (!q.bitten && lungeOver) || q.failedT > 3.2) this.clearQte();
       return;
     }
     if (q.stage === 'swing') {
@@ -5385,10 +5505,12 @@ export class Game {
     }
 
     p.hp = Math.max(0, p.hp - damage);
-    p.invuln = 0.95;
+    // Неуязвимость на весь полёт-мячик и короткую передышку после подъёма
+    p.invuln = HIT_T + 0.25;
     p.bites = (p.bites || 0) + 1;
     this.clipPulse(1.0, '#ff4d6d', 'hurt');
     p.hitT = 0;
+    p.hitY = 0;
     // Укус во время первой фазы QTE означает провал уворота: фиксируем его,
     // чтобы герой в кадре со стороны докрутил полёт, а не пропал вместе с QTE
     if (this.qte && this.qte.phase === 1) {
@@ -5441,8 +5563,8 @@ export class Game {
     this.hurtCamX = dx;
     this.hurtCamZ = dz;
     this.hurtCamSide = dx * rgtX + dz * rgtZ >= 0 ? -1 : 1;
-    p.vx = dx * KNOCK_V;
-    p.vz = dz * KNOCK_V;
+    p.vx = dx * KNOCK.v0;
+    p.vz = dz * KNOCK.v0;
     p.leanT = 0;
     p.bobPhase += 1.2;
     this.clampPlayer();
@@ -5513,15 +5635,22 @@ export class Game {
     if (p.hitT >= 0) {
       const prevHit = p.hitT;
       p.hitT += dt;
-      const landAt = HIT_T * HIT_LAND_AT;
-      if (prevHit < landAt && p.hitT >= landAt) {
-        // Приземление после полёта: облако песка, короткая встряска и глухой удар
-        this.fx.sandPuff(new THREE.Vector3(p.x, 0.07, p.z), 10);
-        this.fx.ring(new THREE.Vector3(p.x, 0.3, p.z), 0xe8c98a, 1.15, 0.24);
-        this.trauma = Math.min(1, this.trauma + 0.32);
-        this.sound.synthStep({ vol: 0.95, soft: true, rate: 0.72 });
+      // Отлёт-мячик: каждое касание песка - облачко, кольцо, тряска и «баам»;
+      // сила удара падает с каждым следующим, более низким отскоком
+      for (const hop of KNOCK_HOPS) {
+        if (prevHit < hop.t1 && p.hitT >= hop.t1) {
+          const power = hop.vy / KNOCK.vy0;
+          this.fx.sandPuff(new THREE.Vector3(p.x, 0.07, p.z), 6 + Math.round(8 * power));
+          this.fx.ring(new THREE.Vector3(p.x, 0.24, p.z), 0xe8c98a, 0.9 + 0.65 * power, 0.2 + 0.1 * power);
+          this.trauma = Math.min(1, this.trauma + 0.18 + 0.3 * power);
+          this.sound.synthThud({ vol: 0.55 + 0.4 * power, power });
+        }
       }
-      if (p.hitT > HIT_T) p.hitT = -1;
+      p.hitY = knockAt(Math.min(p.hitT, KNOCK_AIR)).y;
+      if (p.hitT > HIT_T) {
+        p.hitT = -1;
+        p.hitY = 0;
+      }
     }
     if (p.sandCooldown > 0) p.sandCooldown = Math.max(0, p.sandCooldown - dt);
     if (this.comboTimer > 0) {
@@ -5554,9 +5683,10 @@ export class Game {
     if (Math.abs(p.crouch - (sneaking ? 1 : 0)) < 0.002) p.crouch = sneaking ? 1 : 0;
 
     // Ходьба одна: рывка нет, позицию двигает только шаг и QTE-шаг в сторону в qteSuccess.
-    // В полёте от укуса скорость затухает медленнее, чтобы героя ощутимо отбрасывало (~2 м).
-    const knockback = p.hitT >= 0 && p.hitT < HIT_T * HIT_LAND_AT;
-    const accel = 1 - Math.exp(-(knockback ? KNOCK_DECEL : 13) * dt);
+    // В полёте-мячике от укуса скорость затухает медленнее и только пока герой в воздухе,
+    // а от борта бассейна и забора он упруго отскакивает в сторону.
+    const knockback = p.hitT >= 0 && p.hitT < KNOCK_AIR;
+    const accel = 1 - Math.exp(-(knockback ? KNOCK.decel : 13) * dt);
     p.vx += (dirX * moveSpeed - p.vx) * accel;
     p.vz += (dirZ * moveSpeed - p.vz) * accel;
     if (Math.abs(p.vx) < 0.008) p.vx = 0;
@@ -5564,7 +5694,12 @@ export class Game {
     p.x += p.vx * dt;
     p.z += p.vz * dt;
 
-    this.clampPlayer();
+    if (knockback) {
+      const wallV = this.bounceKnock(p);
+      if (wallV > 0.6) this.knockWallFx(p, wallV);
+    } else {
+      this.clampPlayer();
+    }
 
     const moved = Math.hypot(p.x - prevX, p.z - prevZ);
     if (moved > 0.0001) {
@@ -5836,16 +5971,18 @@ export class Game {
       const orbitA = awayA + side * (0.42 + k * 0.85);
       const radius = 3.55 + Math.sin(k * Math.PI * 0.5) * 0.85;
       const orbitY = 2.3 + 0.5 * k + Math.sin(time * 0.8) * 0.08;
+      // Герой скачет по вольеру после укуса: камера поднимается за ним и провожает взглядом
+      const hitY = p.hitT >= 0 ? p.hitY || 0 : 0;
       _qteCamPos.set(
         p.x + Math.sin(orbitA) * radius,
-        Math.max(2.35, orbitY),
+        Math.max(2.35, orbitY + hitY * 0.35),
         p.z + Math.cos(orbitA) * radius
       );
       // Смотрим на героя и чуть-чуть в сторону крокодила, чтобы в кадре были оба
       const lookX = cr ? lerp(p.x, cr.x, 0.24) : p.x;
       const lookZ = cr ? lerp(p.z, cr.z, 0.24) : p.z;
       // К концу герой лежит на песке — взгляд опускается ниже
-      _qteCamLook.set(lookX, lerp(0.72, 0.5, k), lookZ);
+      _qteCamLook.set(lookX, lerp(0.72, 0.5, k) + hitY * 0.8, lookZ);
       // Стартовая точка: за спиной героя и над головой
       _qteCamPos2.set(p.x + Math.sin(awayA) * 1.95, 2.06, p.z + Math.cos(awayA) * 1.95);
       _qteObjA.position.copy(_qteCamPos2);
@@ -5876,11 +6013,13 @@ export class Game {
     const sx = (Math.sin(time * 83.0) * 0.055 + Math.sin(time * 47.3 + 1.7) * 0.03) * s;
     const sy = (Math.sin(time * 71.0 + 0.9) * 0.05 + Math.sin(time * 39.1) * 0.022) * s;
 
-    cam.position.set(p.x + sx, eye + sy, p.z);
+    // Полёт-мячик от укуса: камера от первого лица скачет вместе с героем
+    const airY = p.hitT >= 0 ? p.hitY || 0 : 0;
+    cam.position.set(p.x + sx, eye + airY + sy, p.z);
     cam.rotation.order = 'YXZ';
     cam.rotation.y = yaw + Math.sin(time * 67.0 + 2.0) * 0.02 * s;
     cam.rotation.x = pitch + Math.sin(time * 73.0 + 1.1) * 0.02 * s;
-    cam.rotation.z = roll + Math.sin(time * 59.0 + 0.4) * 0.045 * s;
+    cam.rotation.z = roll + Math.sin(time * 59.0 + 0.4) * 0.045 * s + (p.hitT >= 0 ? Math.sin(p.hitT * 9.5) * 0.055 : 0);
 
     // Укус: камеру от первого лица отбрасывает назад по линии удара, приседает и вскидывает
     // голову, потом пружинисто возвращает на место — удар читается и без вида со стороны

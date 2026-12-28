@@ -762,6 +762,25 @@ export class AudioManager {
     });
   }
 
+  /**
+   * Сочный удар «баам»: низкий мягкий бум с падением высоты, глухой хлопок о песок
+   * и шорох разлетающегося песка. power 0..1 задаёт силу удара.
+   */
+  synthThud(opts = {}) {
+    const power = Math.max(0, Math.min(1, opts.power ?? 1));
+    const s = this._synthStart({ vol: (opts.vol ?? 1) * (0.55 + 0.45 * power) });
+    if (!s) return;
+    const { ctx, out, vol } = s;
+    const rate = opts.rate ?? 1;
+    // Сабовый удар: «ба-а-ам»
+    this._toneSweep(ctx, out, { from: 150 * rate, to: 42 * rate, dur: 0.26 + 0.1 * power, vol: vol * 0.9 });
+    this._toneSweep(ctx, out, { from: 84 * rate, to: 30 * rate, dur: 0.34 + 0.1 * power, vol: vol * 0.55 * power, delay: 0.012 });
+    // Глухой хлопок корпуса о песок
+    this._noiseBurst(ctx, out, { dur: 0.12, freq: 1500, sweepTo: 260, q: 0.6, vol: vol * 0.7, attack: 0.002, curve: 2.4 });
+    // Шорох песка в стороны
+    this._noiseBurst(ctx, out, { dur: 0.28, freq: 2800, sweepTo: 700, q: 0.9, vol: vol * 0.3 * (0.5 + 0.5 * power), attack: 0.012, delay: 0.02, curve: 1.4 });
+  }
+
   /** Короткий звонкий тик: крокодил промахнулся, открылось окно крита. */
   synthCritCue(opts = {}) {
     const s = this._synthStart(opts);
