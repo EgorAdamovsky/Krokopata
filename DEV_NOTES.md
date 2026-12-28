@@ -1351,3 +1351,45 @@ __krokopata.snapshot();
 - Headless-сценарии: `it35_selfie.mjs` (цель Аркадий со звездой, 4 патрульных с конусами, 16 кнопок поз, поза мышкой, кнопка кадра активна после удержания, вспышка 55 и видима, фото 90 КБ, средняя яркость 148.6, 62.3% светлых пикселей, после кадра grace 8.47 с, герой не съеден), `it35_patrol.mjs` (конусы, шум 0.55, при провале dying), `it34_selfie.mjs`, `it34_flow.mjs`, `it34_boom.mjs`, `it34_opcam.mjs`, `it34_voice.mjs`, `it33_clipcam.mjs`, `it33_phone.mjs`: ERRS [], ERRORS [].
 - `npm run i18n:check`: 0 новых, 0 устаревших по EN и BE; `node --check` изменённых файлов и `npm run build`: OK.
 - Скрины it35bounce (полёт кубарем, кадр гибели, пир с частями в пастях) просмотрены, выглядят нормально. Звук «баам» и чавканье проверены только по вызовам WebAudio без вывода звука, на слух остаются пользователю.
+
+
+## Итерация 36: озвучка героя, взрыв и шаги, зум без HUD, яйцо на лопате, крокодилы и слоу-мо
+
+Что просил пользователь:
+- Починить пропадание озвучки на записи.
+- Переделать звук и внешний вид взрыва, звук шагов по песку.
+- Убрать HUD зума и исправить логику использования зума.
+- Переделать миниигру с яйцом на лопате, не усложняя.
+- Исправить вертикальную лопату и яйцо под ней при переноске в записи.
+- В режиме яиц крокодилы не должны убегать в воду.
+- Увеличить расфокус при смене зума.
+- Убрать лопату из рук героя в селфи-режиме.
+- На скриншоте оставить только цель, убрав просмотры и название ролика.
+- Красные глаза яростным крокодилам; проверить смену цвета бровей при ударе крокодила.
+- Показывать отлёт от удара в слоу-мо.
+- Проверять всё: Node-харнессы, сборка, i18n, короткие headless-сессии; не сломать режимы, мобилку, запись ролика и голоса.
+
+Что придумал агент и что сделано:
+- П.1, озвучка героя (src/voice.js, src/audio.js, public/audio/voice/{ru,en,be}/hero-*.mp3): сгенерированы 348 mp3 (116 реплик по 3 языка, отчёт hero-gen-report.json: ok=348, failed=0). Ключи hero-<kind>-<i>, hero-climbLine-0/1, hero-deathLine-0/1 добавлены в VOICE/VOICE_EN/VOICE_BE. heroSay переведён на _heroSpeak(text, kind, lineIndex) по образцу _operatorSpeak: ключ hero-<kind>-<lineIndex>, громкость 0.95, rate 1, запасной синтез. В preloadVoices приоритет у hero climbLine/deathLine. Голос идёт через шину эффектов и слышен в записи ролика.
+- П.2, взрыв и шаги (src/audio.js, src/fx.js): synthExplosion с _boomNoise (компрессор, слои рёва, удара, саба, зерна и пыли, гард на отсутствие createDynamicsCompressor); в fx.js новая makeFlameTexture, пулы 104 пламени, 72 дыма и 80 обломков, тёмная палитра, слои взрыва собраны в explosion(). Шаги: SFX_DEFS.step на 10 сэмплах, play() возвращает boolean, synthStep смешивает сэмпл с гранулярным синтезом.
+- П.3 и 4, зум и HUD (src/friend.js, src/clip.js, src/game.js): удалён HUD зума (_drawZoomUi, zoomUiT, zoomIdx в интерфейсе). Логика ступеней: пауза FRIEND_ZOOM_HOLD = 1.1; прицел при aiming && ak > 0.65 даёт 1.5x, селфи > 0.5 или fear > 0.55 дают 0.8x, bagK > 0.5 берёт eggFov, иначе 1x.
+- П.5, яйцо (src/game.js): миниигра упрощена до спокойного лежания с лёгким покачиванием от шагов; мышь, камера и время яйцо не роняют. Пружина -eggTilt*8.0, демпфер exp(-dt*5.2), визуальное покачивание sway = cos(bob*2)*0.05*speed*steady, наклон рига -clamp(eggTilt+sway,-1,1)*0.72 (maxSway около 0.036). Укус даёт eggTiltV += side*2.6 и eggTilt += (rand-0.5)*0.24: один укус даёт пик около 0.43, яйцо возвращается и не падает; при жёстком толчке (eggTiltV=8) разбитие остаётся. AV.carry включается и при st.carriedEgg.
+- П.6, яйцо в записи (src/game.js): markersOf скрывает eggCarryRig только для камеры оператора, чтобы яйцо не двоилось с avatarEgg на модели; для камеры на лбу риг остаётся видимым, иначе в ролике яйцо исчезало. Проверено кадрами: в кадре оператора герой с вертикальной лопатой и одним яйцом на штыке, в кадре на лбу лопата с яйцом на риге.
+- П.7, крокодилы в яйцах (src/crocodile.js, src/game.js): Crocodile.noFlee при gm === 'eggs'. startFlee при noFlee не убегает: hp = max(1, hp), defeated = false, rageT = rageDur, stunTime = 0.36, state stunned, возвращает false. takeShovelHit при noFlee возвращает fled: !noFlee и hp не ниже 1; sandInMouth/sandFace возвращают фактический fled. В game.js noFlee включён для selfie и eggs.
+- П.8, расфокус (src/clip.js, src/friend.js): blurPx = w * 0.028 * pow(refocusK, 0.85), затухание refocusK через exp(-stepDt * 4.8).
+- П.9, селфи (src/friend.js, src/game.js, src/texts.js, en/be, i18n-state.json): поза 2 переименована в «Мир» / «Peace» / «Мір» (обе руки V); в селфи-позе shovel.visible = false, на весь селфи-режим viewmodel.setVisible(false); вне позы скрыты и avatar, и viewmodel.
+- П.10, HUD (index.html, src/style.css, src/game.js, src/texts.js, en/be, i18n-state.json): удалены #hudShift, .objective__score с #hudScore, punchScore() и все вызовы, CSS .objective__shift/.objective__score*, три мобильных правила и @keyframes score-bump, текст hud.views. В HUD цели остались label, word, count, bar, mode, combo.
+- П.11 и 12, глаза и брови (src/crocodile.js): raging = (rageT > 0 || enraged) && !defeated && !sleeping; angerK плавно (k = 9) переводит глаз 0xffc233 -> 0xff2412, emissive 0x8a4a00 -> 0xff1808, бровь darkColor -> 0x7a1409, emissiveIntensity + angerK*0.95. При спокойствии цвета возвращаются к базовым.
+- П.13, слоу-мо отлёта (src/game.js): BITE_SLOW_SCALE = 0.42, BITE_SLOW_TIME = KNOCK_AIR / 0.42 + 0.08 (около 3.318 с), hitSlow = BITE_SLOW_TIME в handleBite. startDeath ставит hitSlow (если hitT >= 0) и hitStop = 0. В ветке dying hitSlow тикает по realDt, deathSimDt идёт в updateDeathFlight и updateDyingCrocs; добавлен deathAnimT (сброс в конструкторе, смене и startDeath, накопление deathSimDt) и avatar в updateFriend получает deathT: mode === 'dying' ? deathAnimT : deathT, чтобы полёт, кувырок и приземление модели шли в том же слоу-мо, что физика. deathT остаётся реальным для камеры, чата и UI. Нелетальный отлёт: стоп-кадр 0.11 с и слоу-мо, приземление в реальном времени около 3.35 с; смертельный: приземление около 3.24 с, полный кадр около 3.90 с.
+- i18n: после правок текстов выполнен npm run i18n:accept, затем npm run i18n:check (EN и BE: 0 новых, 0 устаревших).
+- Харнессы обновлены под намеренно изменённое поведение (eggcheck, bitecheck, eggzoomcheck, phonecamcheck, selfiepose и другие).
+
+Как проверено:
+- Все 30 Node-харнессов (voicecheck, boomcheck, eggcheck, bitecheck, selfiestate, selfiepose, impcheck, deathcam, trailerflow, clipcheck, avcheck, aveggcheck, bagcheck, dashcheck, oopscheck, mcheck, sanity, aicheck, aimcheck, qtestate, qtecheck, rigtest, climbcheck, poopcheck, selfienoise, eggsim, eggsim2, eggbal, eggzoomcheck, phonecamcheck): exit=0, FAIL нет.
+- Headless-браузер короткими сессиями (960x600, mute-audio, профиль Chrome удаляется после запуска), сценарии it36_*.mjs через run33.ps1, ошибок в консоли нет:
+  - it36_boom.mjs: взрыв на титуле срабатывает, пламя/дым/обломки/кольца/свет/кратеры на месте, фоновые крокодилы исчезают, через 220 кадров дым и обломки оседают, FOV возвращается к 60. Кадры it36boom просмотрены.
+  - it36_hud.mjs: в HUD только цель, нет #hudShift, #hudScore, элементов score/shift и HUD зума, нет _drawZoomUi и zoomUiT; расфокус refocusK 1 -> 0.923 за кадр и 0 за 60 кадров; в селфи-позе avatar виден, avatarShovel скрыт, viewmodel скрыт; вне позы скрыты оба. Скриншоты it36hud просмотрены (включая чистый кадр позы 2 «Мир» без лопаты).
+  - it36_eggclip.mjs: яйцо подобрано и переносится; в кадре оператора markersHideEggRig = true, avatarEgg виден, кадр показывает героя с лопатой и одним яйцом на штыке; в кадре на лбу markersHideEggRig = false, яйцо и лопата на риге видны. Кадры it36egg просмотрены.
+  - it36_crocvoice.mjs: голос героя hero-climbLine-0 готов, буфер ru mp3 с пиком 0.855, во время реплики voiceActive/voiceSrc true, gain 0.95, после stopVoice сброшено. Нелетальный отлёт: hitSlow 3.318, при реальных 0.5 с hitT 0.161 (сдвиг 1.21 м), к 3.4 с сдвиг 3.26 м и hitSlow 0. Смертельный: deathT 1.0 при deathAnimT 0.42, hitT 0.42, rotX 3.81 (не финальный), сдвиг 3.25 м. В eggs allNoFlee true; яростный: angerK 1, глаз ff2412, emissive ff1808, бровь 7a1409, emissiveIntensity 2.19; спокойный возвращается к базовым ffc233 и базовой брови; takeShovelHit даёт fled false, stunned, hp 1; sandInMouth даёт fled false, stunned, hp 3; прямой startFlee возвращает false, stunned, hp 3. Скриншоты it36croc просмотрены: тёмно-багровые брови и красно-оранжевое свечение глаз.
+- npm run i18n:check: по EN и BE 0 новых, 0 устаревших; node --check src/game.js: OK; npm run build: OK (предупреждение о размере чанка прежнее).
+- Звук взрыва и шагов на слух не проверен (headless без вывода звука), проверены только вызовы WebAudio без исключений; тембр остаётся на слуховую проверку пользователем.
