@@ -110,6 +110,7 @@ export class Trailer {
     // Пошаговый показ: одна реплика диктора на шаг, следующая только по кнопке
     this.steps = [];
     this.step = -1;
+    this._footIdx = null;
     this.stepScene = '';
     this.stepFrom = 0;
     this.stepTo = 0;
@@ -538,6 +539,7 @@ export class Trailer {
     this.waiting = false;
     this.t = this.stepFrom;
     this._stepFx = 0;
+    this._footIdx = null;
     this._cueKey = `${cue.from}|${cue.line}`;
     const vKey = `trailer-${step.idx}`;
     const vMeta = voiceMeta(vKey, getLang());
@@ -914,6 +916,7 @@ export class Trailer {
 
   _enterScene(scene) {
     const st = this.avatarState;
+    this._footIdx = null;
     // Короткий щелчок на склейке: монтаж звучит собраннее. Плюс вспышка и кик камеры на переходе
     if (scene !== 'card') {
       this.game.sound.uiClick({ big: true, vol: 0.24 });
@@ -1050,6 +1053,18 @@ export class Trailer {
     cam.rotation.z = 0;
   }
 
+  /** Шаг звучит ровно на границе фазы походки героя (та же bobPhase, что у анимации). */
+  _footSound(phase, active) {
+    const idx = Math.floor((phase - Math.PI / 2) / Math.PI);
+    if (this._footIdx === null || this._footIdx === undefined) {
+      this._footIdx = idx;
+      return;
+    }
+    if (idx === this._footIdx) return;
+    this._footIdx = idx;
+    if (active) this.game.sound.synthStep({ vol: 0.72, rate: 0.96 + Math.random() * 0.06 });
+  }
+
   _updateCardAndWalk(dt, t) {
     const g = this.game;
     const st = this.avatarState;
@@ -1088,6 +1103,7 @@ export class Trailer {
     const moving = 1 - smooth(k, 0.84, 0.97);
     st.speedFactor = 0.86 * moving * (k < 0.03 ? smooth(k, 0, 0.03) : 1);
     st.bobPhase = 0.6 + wk * flen * 3.3 * Math.PI * 0.5;
+    this._footSound(st.bobPhase, st.speedFactor > 0.12);
     st.sandLoaded = false;
     st.digT = -1;
     st.swingT = -1;
@@ -1336,8 +1352,9 @@ export class Trailer {
     st.digT = -1;
     st.dodgeT = 0;
     st.speedFactor = 0.75 * smooth(local, 0.05, 0.3) * (1 - smooth(local, 1.95, 2.25));
-    this._poolPhase = (this._poolPhase + dt * 3.6 * st.speedFactor) % (Math.PI * 2);
+    this._poolPhase += dt * 3.6 * st.speedFactor;
     st.bobPhase = this._poolPhase;
+    this._footSound(st.bobPhase, st.speedFactor > 0.12);
     st.ready = 0.55 * smooth(local, 0.05, 0.4) * (1 - smooth(local, 2.1, 2.5));
     // Крокодил уже в воде: герой вскидывает лопату и ликует, повернувшись к камере
     const cheerK = smooth(local, 2.6, 3.25);
