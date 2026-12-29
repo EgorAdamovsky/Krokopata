@@ -13,11 +13,11 @@ const SFX_DEFS = {
     { file: 'shovel-bonk-1.mp3', vol: 1.0, rate: [0.84, 0.96] },
     { file: 'shovel-bonk-2.mp3', vol: 0.96, rate: [0.82, 0.94] },
   ],
-  grunt: [{ file: 'croc-grunt.mp3', vol: 0.8, rate: [0.92, 1.08] }],
+  grunt: [{ file: 'croc-grunt.mp3', vol: 1.05, rate: [0.92, 1.08] }],
   sandThrow: [{ file: 'sand-throw.mp3', vol: 0.85, rate: [0.94, 1.08] }],
   sandHit: [{ file: 'sand-in-mouth.mp3', vol: 0.95, rate: [0.94, 1.06] }],
-  hiss: [{ file: 'croc-hiss.mp3', vol: 0.8, rate: [0.9, 1.08] }],
-  snap: [{ file: 'croc-snap.mp3', vol: 0.95, rate: [0.92, 1.06] }],
+  hiss: [{ file: 'croc-hiss.mp3', vol: 1.0, rate: [0.9, 1.08] }],
+  snap: [{ file: 'croc-snap.mp3', vol: 1.1, rate: [0.92, 1.06] }],
   hurt: [{ file: 'player-hurt.mp3', vol: 1.0, rate: [0.94, 1.04] }],
   splash: [{ file: 'splash-dive.mp3', vol: 0.85, rate: [0.92, 1.08] }],
   // Шаги по песку: одиночные сэмплы Fantozzi's Footsteps (CC0), 6 вариантов, без синтеза.
@@ -315,13 +315,15 @@ export class AudioManager {
   _setVoiceMix(on) {
     if (this.voiceActive === on) return;
     this.voiceActive = on;
-    this.loopDuck = on ? 0.34 : 1;
+    // Музыка/эмбиент уходят в фон, а эффекты лишь слегка приседают: голос оператора
+    // не должен глушить бой и крокодилов, иначе теряется весь импакт
+    this.loopDuck = on ? 0.58 : 1;
     this._applyLoopVolumes(0.14);
     const ctx = this.ctx;
     const g = this.sfxBus && this.sfxBus.gain;
     if (!ctx || !g) return;
     const now = ctx.currentTime;
-    const target = on ? 0.5 : 1;
+    const target = on ? 0.86 : 1;
     try {
       if (typeof g.cancelScheduledValues === 'function') g.cancelScheduledValues(now);
       g.setValueAtTime(g.value, now);
@@ -411,10 +413,11 @@ export class AudioManager {
     const nz = hd > 1e-4 ? dz / hd : 0;
     const rightK = nx * rx + nz * rz;
     const fwdK = nx * fx + nz * fz;
-    // Затухание: вплотную 1.0, дальше плавно вниз; сзади чуть глуше
-    let gain = 1 / (1 + Math.max(0, dist - 2.4) / 11);
-    if (fwdK < 0) gain *= 1 - 0.32 * Math.min(1, -fwdK);
-    gain = Math.max(0.12, Math.min(1, gain));
+    // Затухание: вплотную 1.0, дальше плавно вниз; сзади чуть глуше.
+    // Пол не слишком низкий, чтобы крокодилы вдалеке не пропадали из микса
+    let gain = 1 / (1 + Math.max(0, dist - 3.0) / 10);
+    if (fwdK < 0) gain *= 1 - 0.26 * Math.min(1, -fwdK);
+    gain = Math.max(0.18, Math.min(1, gain));
     // Панорама: справа +, слева -, вплотную почти без сдвига
     const nearPan = Math.min(1, hd / 2.5);
     const pan = Math.max(-1, Math.min(1, rightK * 0.82 * nearPan));
