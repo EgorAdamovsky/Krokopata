@@ -269,13 +269,11 @@ export class Crocodile {
       ringFill: new THREE.MeshBasicMaterial({ color: 0xff3b2f, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }),
     };
     const M = this.mats;
-    // Цвета разъяренного крокодила: глаза наливаются красным, брови темнеют до багрового
+    // Цвета разъяренного крокодила: красным наливаются только глаза, брови не перекрашиваем
     this._eyeBase = M.eye.color.clone();
     this._eyeBaseEm = M.eye.emissive.clone();
     this._eyeAngry = new THREE.Color(0xff2412);
     this._eyeAngryEm = new THREE.Color(0xff1808);
-    this._browBase = M.brow.color.clone();
-    this._browAngry = new THREE.Color(0x7a1409);
     // Общая кожа с вершинными цветами (п.17): туловище, брюхо, челюсть, пасть,
     // язык, зубы и тёмные шипы сливаются в один меш на каждую жёсткую часть.
     // Свечение при ударе идёт через emissiveIntensity этой кожи.
@@ -1625,14 +1623,13 @@ export class Crocodile {
     const targetGlow = sleeping ? 0 : state === 'windup' ? 1 : state === 'lunge' ? 0.85 : raging ? 0.6 : state === 'chase' ? 0.3 : state === 'recover' ? 0.2 : 0;
     this.eyeGlow += (targetGlow - this.eyeGlow) * (1 - Math.exp(-dt * 8));
     const nightEye = this.night ? (sleeping ? 0.05 : state === 'idle' ? 0.55 : 1.15) : 0;
-    // Красные глаза и багровые брови у яростного крокодила (обычный удар или вторая фаза босса)
+    // Красные глаза у яростного крокодила (обычный удар или вторая фаза босса)
     const angryNow = raging && !coward ? 1 : 0;
     this.angerK += (angryNow - this.angerK) * (1 - Math.exp(-dt * 9));
     if (Math.abs(this.angerK - angryNow) < 0.002) this.angerK = angryNow;
     const aK = clamp(this.angerK, 0, 1);
     this.mats.eye.color.copy(this._eyeBase).lerp(this._eyeAngry, aK);
     this.mats.eye.emissive.copy(this._eyeBaseEm).lerp(this._eyeAngryEm, aK);
-    this.mats.brow.color.copy(this._browBase).lerp(this._browAngry, aK);
     this.mats.eye.emissiveIntensity = 0.55 + this.eyeGlow * 1.15 + nightEye + aK * 0.95;
 
     // Пасть (селфи-режим может приоткрыть её для позы «голова в пасть»)
