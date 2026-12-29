@@ -893,6 +893,51 @@ export class AudioManager {
   }
 
   /**
+   * Песок в пасть/на морду: сухое недовольное отплёвывание «пф-кха» —
+   * два резких шумовых выдоха и короткое кряхтение. Отличается от мокрого «бвэ» на говно.
+   */
+  synthCrocSpit(opts = {}) {
+    const s = this._synthStart(opts);
+    if (!s) return;
+    const { ctx, out, vol } = s;
+    const rate = opts.rate ?? 1;
+    try {
+      // Первый фырк: песок вылетает из пасти
+      this._noiseBurst(ctx, out, { dur: 0.13, freq: 2400 * rate, sweepTo: 700 * rate, q: 1.1, type: 'bandpass', vol: vol * 0.55, attack: 0.006, curve: 1.2 });
+      this._noiseBurst(ctx, out, { dur: 0.1, freq: 1400 * rate, sweepTo: 420 * rate, q: 0.9, type: 'bandpass', vol: vol * 0.34, attack: 0.006, delay: 0.03, curve: 1.3 });
+      // Второй короткий «кха» — откашливается
+      this._noiseBurst(ctx, out, { dur: 0.11, freq: 1700 * rate, sweepTo: 500 * rate, q: 1.3, type: 'bandpass', vol: vol * 0.4, attack: 0.008, delay: 0.15, curve: 1.4 });
+      // Недовольное кряхтение внизу
+      this._toneSweep(ctx, out, { from: 165 * rate, to: 78 * rate, dur: 0.16, vol: vol * 0.3, type: 'triangle', delay: 0.02 });
+      this._toneSweep(ctx, out, { from: 140 * rate, to: 70 * rate, dur: 0.12, vol: vol * 0.22, type: 'triangle', delay: 0.16 });
+    } catch {
+      /* звук не повод ронять игру */
+    }
+  }
+
+  /**
+   * Говно в пасть или по морде: мокрое брезгливое «бвэ» с чавком и злой
+   * утробный рык сквозь зубы. Совсем не похоже на сухой песочный фырк.
+   */
+  synthCrocYuck(opts = {}) {
+    const s = this._synthStart(opts);
+    if (!s) return;
+    const { ctx, out, vol } = s;
+    const rate = opts.rate ?? 1;
+    try {
+      // Мокрый чавк-шлепок
+      this._noiseBurst(ctx, out, { dur: 0.24, freq: 520 * rate, sweepTo: 130 * rate, q: 1.8, type: 'lowpass', vol: vol * 0.62, attack: 0.01, curve: 1.1 });
+      this._noiseBurst(ctx, out, { dur: 0.15, freq: 300 * rate, sweepTo: 90 * rate, q: 4.5, type: 'bandpass', vol: vol * 0.44, attack: 0.012, delay: 0.09 });
+      this._toneSweep(ctx, out, { from: 210 * rate, to: 55 * rate, dur: 0.26, vol: vol * 0.4, type: 'triangle' });
+      // Злой утробный рык
+      this._distTone(ctx, out, { from: 105 * rate, to: 44 * rate, dur: 0.55, vol: vol * 0.55, drive: 7, cutoff: 520, attack: 0.02 });
+      this._noiseBurst(ctx, out, { dur: 0.34, freq: 900 * rate, sweepTo: 260 * rate, q: 1.2, type: 'bandpass', vol: vol * 0.24, attack: 0.04, delay: 0.08, curve: 1.3 });
+    } catch {
+      /* звук не повод ронять игру */
+    }
+  }
+
+  /**
    * Шаг по песку: только живые сэмплы Fantozzi's Footsteps (CC0, 6 вариантов).
    * Никакого синтеза; в приседе тише и чуть глуше, чтобы не выдавать игрока.
    */

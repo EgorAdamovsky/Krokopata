@@ -5011,13 +5011,15 @@ export class Game {
         this.sound.play('grunt', { vol: 0.85, rate: rand(1.28, 1.42), minGap: 0, pos: mouth });
         this.sound.synthYelp({ vol: 0.62, pos: mouth });
       } else {
-        // Говно в пасть: крокодил впадает в ярость — низкий рык, злое шипение и клац зубами
+        // Говно в пасть: крокодил впадает в ярость — мокрое «бвэ», низкий рык, злое шипение и клац зубами
+        this.sound.synthCrocYuck({ vol: 0.9, pos: mouth });
         this.sound.play('grunt', { vol: 1.0, rate: rand(0.6, 0.7), minGap: 0, pos: mouth });
         this.sound.play('hiss', { vol: 0.85, rate: rand(0.78, 0.9), minGap: 0, pos: mouth });
         this.sound.play('snap', { vol: 0.7, rate: rand(0.82, 0.92), minGap: 0, pos: mouth });
       }
     } else {
-      // Песок в пасть: просто раздражённо рычит и шипит, без истерики
+      // Песок в пасть: сухое отплёвывание «пф-кха» и лёгкое раздражённое рычание
+      this.sound.synthCrocSpit({ vol: 0.85, pos: mouth });
       this.sound.play('grunt', { vol: 0.42, rate: rand(0.86, 0.98), minGap: 60, pos: mouth });
       this.sound.play('hiss', { vol: 0.28, rate: rand(0.95, 1.08), minGap: 60, pos: mouth });
     }
@@ -5065,7 +5067,8 @@ export class Game {
         this.sound.play('grunt', { vol: 0.85, rate: rand(1.28, 1.42), minGap: 0, pos: face });
         this.sound.synthYelp({ vol: 0.62, pos: face });
       } else {
-        // Говно по морде: та же ярость, что и в пасть
+        // Говно по морде: та же мокрая брезгливость и ярость, что и в пасть
+        this.sound.synthCrocYuck({ vol: 0.9, pos: face });
         this.sound.play('grunt', { vol: 1.0, rate: rand(0.6, 0.7), minGap: 0, pos: face });
         this.sound.play('hiss', { vol: 0.85, rate: rand(0.78, 0.9), minGap: 0, pos: face });
         this.sound.play('snap', { vol: 0.7, rate: rand(0.82, 0.92), minGap: 0, pos: face });
@@ -5086,7 +5089,8 @@ export class Game {
     this.popup(face, pick(MISS_WORDS), 'miss', stunned && stunned.hit ? TEXTS.popups.needOpenMouth : '');
     this.trauma = Math.min(1, this.trauma + 0.07);
     this.sound.play('sandThrow', { vol: 0.55, rate: 1.25, minGap: 0, pos: face });
-    // Песок попал по морде мимо пасти: короткое недовольное рычание
+    // Песок попал по морде мимо пасти: короткое отплёвывание и недовольное рычание
+    this.sound.synthCrocSpit({ vol: 0.7, pos: face });
     this.sound.play('grunt', { vol: 0.32, rate: rand(0.88, 1.0), minGap: 80, pos: face });
     if (this.night) this.emitNoise(c.x, c.z, 2.4, c);
   }
