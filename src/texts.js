@@ -147,11 +147,14 @@ const RU = {
     live: 'LIVE',
     boom: 'БУМ!',
     start: 'В ЭФИР ▶',
-    startKey: 'Enter',
     help: '❓ УПРАВЛЕНИЕ',
     guide: '📖 СПРАВКА',
     trailer: '🎬 ОБУЧЕНИЕ',
     bestLabel: '🏆 Рекорд:',
+    bestUnit: { one: 'просмотр', few: 'просмотра', many: 'просмотров' },
+    clipCamLabel: 'Камера ролика:',
+    clipCamOperator: '🎥 Оператор',
+    clipCamHead: '📱 На лбу героя',
   },
 
   // Режимы игры: игрок сам выбирает, во что играть. Ночь больше не включается по чётным сменам,
@@ -164,32 +167,32 @@ const RU = {
       normal: {
         chip: '🎬 ОБЫЧНЫЙ',
         name: 'ОБЫЧНЫЙ ЭФИР',
-        desc: 'Загони всех крокодилов в бассейн. На каждый третий забег придёт босс вольера.',
+        desc: 'Загони всех крокодилов в бассейн любым удобным способом.',
       },
       eggs: {
         chip: '🥚 ЯЙЦА',
         name: 'КРАЖА ЯИЦ',
-        desc: 'Одно гнездо с яйцами в дальнем углу вольера под охраной трёх дремлющих крокодилов: подхвати яйцо лопатой, балансируй мышью, чтобы не уронить, донеси до оператора и брось яйцо в его сумку - пока яйцо на штыке, лопатой ничего не сделать.',
+        desc: 'Укради яйца крокодилов и продай их барыгам за лавэ.',
       },
       selfie: {
         chip: '🤳 СЕЛФИ',
-        name: 'СЕЛФИ С КРОКОДИЛОМ',
-        desc: 'Тихо (Shift) прокрадись к крокодилу со звездой ★ мимо патрульных: они ходят вокруг и смотрят жёлтым конусом, а заметив героя, бросаются в погоню. У цели спереди задержи шаг: оператор встанет напротив, выбери нужную позу из задания мышкой и жми «Снять кадр» (Пробел или ЛКМ). За смену нужна одна фотография цели, лопата в селфи не шумит.',
+        name: 'ПАПАРАЦЦИ',
+        desc: 'Сделай дерзкое фото с крокодилом, пока он спит.',
       },
       sand: {
         chip: '🏖️ ПЕСОК',
         name: 'ТОЛЬКО ПЕСОК',
-        desc: 'Лопата на грани: бить нельзя, но можно бросать песок.',
+        desc: 'Лопата на грани: бить ею нельзя, но можно бросаться песком.',
       },
       poop: {
         chip: '💩 ГОВНО',
         name: 'ТОЛЬКО ГОВНО',
-        desc: 'Лопата на грани: бить нельзя, но можно бросать говно.',
+        desc: 'Лопата на грани: бить ею нельзя, но можно бросаться говном.',
       },
       boss: {
         chip: '👑 БОСС',
         name: 'ВЕНДЕТТА',
-        desc: 'Всего один крокодил, зато какой: у каждого босса свои фишки.',
+        desc: 'Всего один крокодил, зато какой!',
       },
     },
     hud: {
@@ -1511,7 +1514,7 @@ function renderGuide(root) {
   }
 }
 
-// Применяет тексты к разметке: data-text, data-html, data-aria-label, data-title.
+// Применяет тексты к разметке: data-text, data-html, data-aria-label.
 export function applyTexts(root = document) {
   if (!root) return;
   const doc = root.ownerDocument || root;
@@ -1532,11 +1535,15 @@ export function applyTexts(root = document) {
     const value = el.dataset.ariaLabel.split('.').reduce((o, k) => (o == null ? undefined : o[k]), TEXTS);
     if (typeof value === 'string') el.setAttribute('aria-label', value);
   });
-  root.querySelectorAll('[data-title]').forEach((el) => {
-    const value = el.dataset.title.split('.').reduce((o, k) => (o == null ? undefined : o[k]), TEXTS);
-    if (typeof value === 'string') el.setAttribute('title', value);
+  // Логотип собирается из переведённого названия: первые 5 букв сверху, остальные снизу
+  root.querySelectorAll('[data-logo]').forEach((el) => {
+    const lines = el.querySelectorAll('[data-logo-line]');
+    const title = String((TEXTS.meta && TEXTS.meta.title) || '');
+    if (lines.length === 2 && title.length >= 8) {
+      lines[0].textContent = title.slice(0, 5);
+      lines[1].textContent = title.slice(5);
+    }
   });
-
   renderControls(root);
   renderGuide(root);
 }

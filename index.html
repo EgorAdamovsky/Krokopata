@@ -77,7 +77,7 @@
           </div>
         </div>
 
-        <button id="btnPauseMobile" class="mobile-pause" type="button" data-aria-label="a11y.pause" data-title="hud.pauseTitle">⏸</button>
+        <button id="btnPauseMobile" class="mobile-pause" type="button" data-aria-label="a11y.pause">⏸</button>
       </div>
 
       <!-- Crosshair -->
@@ -114,26 +114,32 @@
         <div id="eggHudHint" class="egg-hud__hint"></div>
       </div>
 
-      <button id="musicBtn" class="mute-btn mute-btn--music" type="button" data-title="a11y.musicTitle" data-aria-label="a11y.musicBtn">🎵</button>
-      <button id="muteBtn" class="mute-btn" type="button" data-title="a11y.muteTitle" data-aria-label="a11y.muteBtn">🔊</button>
+      <button id="musicBtn" class="mute-btn mute-btn--music" type="button" data-aria-label="a11y.musicBtn">🎵</button>
+      <button id="muteBtn" class="mute-btn" type="button" data-aria-label="a11y.muteBtn">🔊</button>
 
       <!-- TITLE -->
       <section id="screenTitle" class="screen screen--title">
         <div class="title-content">
           <a class="title-kicker" href="https://www.tiktok.com/@krokopata_live" target="_blank" rel="noopener noreferrer"><img class="title-kicker__ava" src="./tiktok/avatar-256.png" alt="" aria-hidden="true" /><span class="tt-live-dot"></span><span data-text="title.handle"></span> <b class="title-live" data-text="title.live"></b><span class="title-kicker__go" aria-hidden="true">↗</span></a>
 
-          <div class="logo" aria-label="КРОКОПАТА">
-            <span class="logo__line logo__line--top">КРОКО</span>
-            <span class="logo__line logo__line--bottom">ПАТА</span>
+          <div class="logo" data-logo data-aria-label="meta.title" aria-label="КРОКОПАТА">
+            <span class="logo__line logo__line--top" data-logo-line>КРОКО</span>
+            <div class="logo__bottom">
+              <span class="logo__line logo__line--bottom" data-logo-line>ПАТА</span>
+              <button id="btnStart" class="btn btn--primary title-start" type="button">
+                <span id="btnStartLabel" data-text="title.start"></span>
+              </button>
+            </div>
           </div>
 
           <div id="modePicker" class="mode-picker" role="radiogroup" aria-label="Режим игры"></div>
+          <div id="modeDesc" class="mode-desc"></div>
+          <div class="clip-cam-row">
+            <span class="clip-cam-label" data-text="title.clipCamLabel"></span>
+            <div id="clipCamPicker" class="clip-cam-picker" role="radiogroup" data-aria-label="title.clipCamLabel"></div>
+          </div>
 
           <div class="title-actions">
-            <button id="btnStart" class="btn btn--primary btn--xl" type="button">
-              <span id="btnStartLabel" data-text="title.start"></span>
-              <span class="btn__sub" data-text="title.startKey"></span>
-            </button>
             <div class="title-secondary">
               <button id="btnHelp" class="btn btn--ghost title-help-btn" type="button" aria-expanded="false" aria-controls="controlsPanel" data-text="title.help"></button>
               <button id="btnGuide" class="btn btn--ghost title-help-btn" type="button" data-text="title.guide"></button>
@@ -147,7 +153,7 @@
           </div>
 
           <div class="title-meta-row">
-            <div id="titleBest" class="title-best"><span data-text="title.bestLabel"></span> <strong id="titleBestValue">0</strong></div>
+            <div id="titleBest" class="title-best"><span data-text="title.bestLabel"></span> <strong id="titleBestValue">0</strong> <span id="titleBestUnit">просмотров</span></div>
             <!-- Переключатель языка: выбор запоминается и перезагружает страницу -->
             <div id="langSwitch" class="lang-switch" role="radiogroup" aria-label="Язык / Language / Мова">
               <button type="button" class="lang-btn" data-lang="ru" role="radio" aria-checked="true">
@@ -211,7 +217,7 @@
 
         <div id="trailerEnd" class="trailer-end hidden" aria-live="polite">
           <span class="trailer-end__kicker" data-text="trailer.end.kicker"></span>
-          <div class="trailer-end__logo" aria-label="КРОКОПАТА"><span>КРОКО</span><span>ПАТА</span></div>
+          <div class="trailer-end__logo" data-logo data-aria-label="meta.title" aria-label="КРОКОПАТА"><span data-logo-line>КРОКО</span><span data-logo-line>ПАТА</span></div>
           <span class="trailer-end__rule" aria-hidden="true"></span>
           <p class="trailer-end__lead" data-text="trailer.end.lead"></p>
           <div class="trailer-end__actions">

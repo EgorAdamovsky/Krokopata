@@ -4,7 +4,7 @@ import { PoopPile } from './poop.js';
 import { DEATH, HIT_T, QTE_DODGE_T, KNOCK, KNOCK_AIR, KNOCK_HOPS, knockAt } from './friend.js';
 import { Trailer } from './trailer.js';
 import { TEXTS, SHOVEL_ICO } from './texts.js';
-import { speechLang } from './i18n.js';
+import { speechLang, getLang } from './i18n.js';
 import {
   ARENA,
   SHIFT_NAMES,
@@ -50,6 +50,18 @@ const MODE_KEY = 'krokopata.mode.v1';
 // Выбор камеры ролика: оператор со стороны или камера на лбу героя
 const CLIP_CAM_KEY = 'krokopata.clipcam.v1';
 const GAME_MODES = ['normal', 'eggs', 'selfie', 'sand', 'poop', 'boss'];
+
+// Единица измерения рекорда (просмотры) в нужной форме для числа
+function bestUnitText(n) {
+  const f = TEXTS.title.bestUnit;
+  if (!f) return '';
+  if (getLang() === 'en') return n === 1 ? f.one : f.many;
+  const n10 = n % 10;
+  const n100 = n % 100;
+  if (n10 === 1 && n100 !== 11) return f.one;
+  if (n10 >= 2 && n10 <= 4 && (n100 < 12 || n100 > 14)) return f.few;
+  return f.many;
+}
 // Дистанция, с которой можно начать селфи-съёмку у спящего крокодила
 const SELFIE_RANGE = 3.7;
 // Дальше этой дистанции проснувшийся крокодил в селфи-режиме успокаивается и снова засыпает
@@ -262,6 +274,8 @@ export class Game {
       hudObjectiveWord: document.getElementById('hudObjectiveWord'),
       hudMode: document.getElementById('hudMode'),
       modePicker: document.getElementById('modePicker'),
+      modeDesc: document.getElementById('modeDesc'),
+      clipCamPicker: document.getElementById('clipCamPicker'),
       hpPanel: document.getElementById('hpPanel'),
       hpFill: document.getElementById('hpFill'),
       hpValue: document.getElementById('hpValue'),
@@ -577,9 +591,11 @@ export class Game {
   }
 
   updateBestUI() {
-    const best = this.best.score > 0 ? formatScore(this.best.score) : '0';
+    const score = this.best.score > 0 ? Math.max(0, Math.round(this.best.score)) : 0;
     const value = document.getElementById('titleBestValue');
-    if (value) value.textContent = best;
+    if (value) value.textContent = formatScore(score);
+    const unit = document.getElementById('titleBestUnit');
+    if (unit) unit.textContent = bestUnitText(score);
   }
 
   // ============================================================
@@ -626,7 +642,6 @@ export class Game {
         btn.dataset.mode = id;
         btn.setAttribute('role', 'radio');
         btn.textContent = info.chip;
-        btn.title = info.desc;
         btn.addEventListener('click', () => {
           this.sound.unlock();
           this.setGameMode(id);
@@ -640,8 +655,21 @@ export class Game {
       btn.setAttribute('aria-checked', on ? 'true' : 'false');
       btn.tabIndex = on ? 0 : -1;
     }
+    const desc = this.dom.modeDesc;
+    const info = list[this.gameMode] || list.normal;
+    if (desc && info) {
+      desc.replaceChildren();
+      const b = document.createElement('b');
+      b.textContent = `${info.name}. `;
+      desc.append(b, document.createTextNode(info.desc));
+    }
     const startLabel = document.getElementById('btnStartLabel');
     if (startLabel) startLabel.textContent = TEXTS.modes.button || TEXTS.title.start;
+    // В селфи-режиме ролик не записывается, поэтому выбор камеры ролика не нужен
+    const camRow = this.dom.clipCamPicker && typeof this.dom.clipCamPicker.closest === 'function'
+      ? this.dom.clipCamPicker.closest('.clip-cam-row')
+      : null;
+    if (camRow) camRow.classList.toggle('hidden', this.gameMode === 'selfie');
   }
 
   modeInfo() {
@@ -758,6 +786,7 @@ export class Game {
     this.closeGuide();
     this.showScreen('title');
     this.renderModePicker();
+    this.renderClipCamPicker();
     this.updateBestUI();
     this.camera.fov = ARENA.titleFov;
     this.camera.updateProjectionMatrix();
@@ -1566,9 +1595,7 @@ export class Game {
       btn.type = 'button';
       btn.className = 'selfie-pose';
       btn.dataset.pose = String(i);
-      const label = `${i + 1}. ${P.names[i]}`;
-      btn.textContent = label;
-      btn.title = label;
+      btn.textContent = `${i + 1}. ${P.names[i]}`;
       btn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -1591,7 +1618,6 @@ export class Game {
     // Заголовок-задание - это кнопка: один клик ставит героя в нужную позу
     if (d.selfieTitle && !d.selfieTitle.dataset.bound) {
       d.selfieTitle.dataset.bound = '1';
-      d.selfieTitle.title = P.title;
       d.selfieTitle.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -2275,6 +2301,7 @@ export class Game {
       this.startNewGame({ intro: true });
     });
     d.btnPauseMenu.addEventListener('click', () => this.toMenu());
+    this.renderClipCamPicker();
     d.btnNext.addEventListener('click', () => this.nextShift());
     d.btnRetry.addEventListener('click', () => {
       this.sound.unlock();
@@ -2959,6 +2986,7 @@ export class Game {
     this.dom.stealthHud.classList.add('hidden');
     this.showScreen('title');
     this.renderModePicker();
+    this.renderClipCamPicker();
     this.setHudVisible(false);
     this.hideLabels();
     this.dom.crocLabels.classList.add('hidden');
@@ -6735,6 +6763,50 @@ export class Game {
     this.clipCam = mode === 'head' ? 'head' : 'operator';
     this.saveClipCam();
     if (this.recorder && typeof this.recorder.setClipCam === 'function') this.recorder.setClipCam(this.clipCam);
+    this.updateClipCamBtn();
+  }
+
+  toggleClipCam() {
+    this.setClipCam(this.clipCam === 'head' ? 'operator' : 'head');
+    return this.clipCam;
+  }
+
+  /** Выбор камеры ролика на титуле: две карточки, как у режимов, выбор запоминается. */
+  renderClipCamPicker() {
+    const box = this.dom && this.dom.clipCamPicker;
+    if (!box) return;
+    const opts = [
+      { id: 'operator', label: TEXTS.title.clipCamOperator },
+      { id: 'head', label: TEXTS.title.clipCamHead },
+    ];
+    if (box.children.length !== opts.length) {
+      box.replaceChildren();
+      for (const o of opts) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'clip-cam-chip';
+        btn.dataset.clipCam = o.id;
+        btn.setAttribute('role', 'radio');
+        btn.textContent = o.label;
+        btn.addEventListener('click', () => {
+          this.sound.unlock();
+          this.setClipCam(o.id);
+        });
+        box.appendChild(btn);
+      }
+    }
+    this.updateClipCamBtn();
+  }
+
+  updateClipCamBtn() {
+    const box = this.dom && this.dom.clipCamPicker;
+    if (!box) return;
+    for (const btn of box.children) {
+      const on = btn.dataset.clipCam === this.clipCam;
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-checked', on ? 'true' : 'false');
+      btn.tabIndex = on ? 0 : -1;
+    }
   }
 
   /** Личный комментарий героя (камера ролика на лбу): чат, субтитр ролика и озвучка браузером. */

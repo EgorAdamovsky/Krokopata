@@ -1381,32 +1381,9 @@ button {
   box-shadow: 0 1px 0 rgba(0, 0, 0, 0.28);
 }
 
-.btn--xl {
-  flex-direction: column;
-  gap: 1px;
-  padding: 15px 40px 14px;
-  font-size: clamp(24px, 2.7vw, 32px);
-  border-width: 3px;
-  transform: rotate(-1.2deg);
-  animation: cta-pulse 2.2s ease-in-out infinite;
-}
-
-.btn--xl:hover {
-  transform: translateY(-2px) rotate(-1.8deg) scale(1.02);
-}
-
 .btn--wide {
   padding-left: 30px;
   padding-right: 30px;
-}
-
-.btn__sub {
-  font-family: var(--body);
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  opacity: 0.72;
 }
 
 .btn__key {
@@ -1494,23 +1471,24 @@ button {
 }
 
 .logo {
+  --logo-size: clamp(68px, 10.2vw, 142px);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   margin: 0 0 0 -0.04em;
-  transform: rotate(-1.6deg) skewX(-3deg);
-  transform-origin: left center;
 }
 
 .logo__line {
   display: block;
   font-family: var(--display);
-  font-size: clamp(68px, 10.2vw, 142px);
+  font-size: var(--logo-size);
   line-height: 0.82;
   letter-spacing: 0.005em;
   -webkit-text-stroke: 0.03em #2a120a;
   paint-order: stroke fill;
   text-shadow: 0 0.045em 0 #2a120a, 0 0.12em 0.28em rgba(0, 0, 0, 0.5);
+  transform: rotate(-1.6deg) skewX(-3deg);
+  transform-origin: left center;
 }
 
 .logo__line--top {
@@ -1520,6 +1498,42 @@ button {
 .logo__line--bottom {
   color: var(--coral);
   margin-left: 0.28em;
+}
+
+/* Строка «ПАТА» и кнопка запуска рядом с ней: вместе по ширине ровно как «КРОКО» */
+.logo__bottom {
+  display: flex;
+  align-items: stretch;
+  gap: calc(var(--logo-size) * 0.06);
+  /* width:0 + min-width:100%: ширина строки берётся только от «КРОКО», а не от кнопки */
+  width: 0;
+  min-width: 100%;
+}
+
+.title-start {
+  flex: 1 1 auto;
+  min-width: 0;
+  align-self: center;
+  aspect-ratio: 1 / 1;
+  margin: 0;
+  padding: 4px 3px;
+  border-radius: calc(var(--logo-size) * 0.09);
+  font-size: clamp(11px, calc(var(--logo-size) * 0.115), 17px);
+  line-height: 1.05;
+  letter-spacing: 0.01em;
+  white-space: normal;
+  text-align: center;
+  box-shadow: 0 4px 0 #8f3b16, 0 8px 16px rgba(0, 0, 0, 0.35), inset 0 2px 0 rgba(255, 255, 255, 0.45);
+}
+
+.title-start:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 0 #8f3b16, 0 10px 18px rgba(0, 0, 0, 0.38), inset 0 2px 0 rgba(255, 255, 255, 0.45);
+}
+
+.title-start:active {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 #8f3b16, 0 4px 8px rgba(0, 0, 0, 0.3), inset 0 2px 0 rgba(255, 255, 255, 0.35);
 }
 
 /* Выбор режима на титуле: ряд компактных карточек, выбранная подсвечена */
@@ -1566,6 +1580,81 @@ button {
   outline-offset: 2px;
 }
 
+.mode-desc {
+  min-height: 1.35em;
+  max-width: 100%;
+  font-size: 12px;
+  line-height: 1.35;
+  font-weight: 600;
+  color: rgba(247, 227, 193, 0.78);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+}
+
+.mode-desc b {
+  color: var(--sand);
+}
+
+/* Выбор камеры ролика на титуле: кто снимает забег, решается до старта */
+.clip-cam-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 4px;
+}
+
+.clip-cam-label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: rgba(247, 227, 193, 0.78);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+}
+
+.clip-cam-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.clip-cam-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px 4px;
+  border-radius: 9px;
+  border: 1px solid rgba(0, 242, 234, 0.24);
+  background: rgba(20, 11, 7, 0.6);
+  color: rgba(247, 227, 193, 0.82);
+  font-family: var(--body);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  line-height: 1.1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.clip-cam-chip:hover {
+  border-color: rgba(0, 242, 234, 0.65);
+  color: #fff3d6;
+}
+
+.clip-cam-chip.is-active {
+  background: linear-gradient(180deg, #6ff5ee, #25b8c9);
+  border-color: #c8fffb;
+  color: #07262b;
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.32), 0 0 16px rgba(0, 242, 234, 0.28);
+  transform: translateY(-1px);
+}
+
+.clip-cam-chip:focus-visible {
+  outline: 2px solid var(--sand);
+  outline-offset: 2px;
+}
+
 .title-actions {
   display: flex;
   flex-direction: column;
@@ -1573,10 +1662,6 @@ button {
   gap: 10px;
   width: min(560px, 100%);
   margin-top: 2px;
-}
-
-.title-actions .btn--xl {
-  width: 100%;
 }
 
 .title-secondary {
@@ -2205,8 +2290,9 @@ button {
     gap: 8px;
   }
 
-  .logo__line {
-    font-size: clamp(62px, 9.6vw, 128px);
+  .logo {
+    --logo-size: clamp(62px, 9.6vw, 128px);
+    margin-top: 6px;
   }
 
   .logo__sticker {
@@ -2226,11 +2312,6 @@ button {
   .title-howto {
     font-size: 12px;
     line-height: 1.42;
-  }
-
-  .btn--xl {
-    padding: 12px 34px 11px;
-    font-size: 24px;
   }
 }
 
@@ -2339,8 +2420,8 @@ button {
     padding: 6px 9px 5px;
   }
 
-  .logo__line {
-    font-size: clamp(64px, 20vw, 110px);
+  .logo {
+    --logo-size: clamp(64px, 20vw, 110px);
   }
 
   .logo__sticker {
@@ -2350,7 +2431,6 @@ button {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .btn--xl,
   .crosshair[data-state='mouth'] .aim-hint,
   .hud-bottom-left .stat-panel.is-low {
     animation: none;
@@ -3915,8 +3995,7 @@ a.title-kicker:hover {
   letter-spacing: 0.03em;
 }
 
-#app.is-mobile .btn__key,
-#app.is-mobile .btn__sub {
+#app.is-mobile .btn__key {
   display: none;
 }
 
@@ -4017,8 +4096,37 @@ a.title-kicker:hover {
     gap: 6px;
   }
 
+  /* Альбомный телефон: логотип снова двумя строками, «В ЭФИР» отдельной широкой кнопкой под ним */
+  #app.is-mobile .screen--title .logo,
+  #app.is-mobile .screen--title .logo__bottom {
+    display: contents;
+  }
+
   #app.is-mobile .screen--title .logo__line {
     font-size: clamp(40px, 12vh, 64px);
+  }
+
+  #app.is-mobile .screen--title .title-kicker { order: 0; }
+  #app.is-mobile .screen--title .logo__line--top { order: 1; }
+  #app.is-mobile .screen--title .logo__line--bottom { order: 2; }
+  #app.is-mobile .screen--title .mode-picker { order: 3; }
+  #app.is-mobile .screen--title .mode-desc { order: 4; }
+  #app.is-mobile .screen--title .clip-cam-row { order: 5; }
+  #app.is-mobile .screen--title .title-start { order: 6; }
+  #app.is-mobile .screen--title .title-actions { order: 7; }
+  #app.is-mobile .screen--title .controls-panel { order: 8; }
+  #app.is-mobile .screen--title .title-meta-row { order: 9; }
+
+  #app.is-mobile .screen--title .title-start {
+    flex: none;
+    width: 100%;
+    aspect-ratio: auto;
+    margin: 0 0 4px;
+    padding: 8px 18px;
+    border-radius: 12px;
+    border-width: 2px;
+    font-size: 20px;
+    box-shadow: 0 4px 0 #8f3b16, 0 8px 14px rgba(0, 0, 0, 0.35), inset 0 2px 0 rgba(255, 255, 255, 0.45);
   }
 
   /* Альбомный телефон: режимы идут одной компактной строкой */
@@ -4036,20 +4144,32 @@ a.title-kicker:hover {
     gap: 3px;
   }
 
+  #app.is-mobile .screen--title .mode-desc {
+    font-size: 10.5px;
+    line-height: 1.3;
+  }
+
+  #app.is-mobile .screen--title .clip-cam-row {
+    gap: 3px 6px;
+    margin-top: 0;
+  }
+
+  #app.is-mobile .screen--title .clip-cam-label {
+    display: none;
+  }
+
+  #app.is-mobile .screen--title .clip-cam-chip {
+    padding: 4px 7px 3px;
+    border-radius: 7px;
+    font-size: 9.5px;
+    letter-spacing: 0.03em;
+    gap: 3px;
+  }
+
   #app.is-mobile .screen--title .title-actions {
     width: 100%;
     gap: 8px;
     margin-top: 2px;
-  }
-
-  #app.is-mobile .screen--title .title-actions .btn {
-    width: 100%;
-  }
-
-  #app.is-mobile .screen--title .title-actions .btn--xl {
-    padding: 9px 22px;
-    font-size: 20px;
-    min-height: 0;
   }
 
   #app.is-mobile .screen--title .title-secondary {
