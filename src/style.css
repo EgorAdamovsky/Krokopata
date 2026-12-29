@@ -1483,23 +1483,26 @@ button {
   flex-direction: column;
   align-items: flex-start;
   margin: calc(var(--logo-size) * 0.07) 0 0;
-  /* Всё название целиком — кнопка запуска */
+  /* Всё название целиком — одна кнопка запуска: реагирует на наведение и нажатие целиком */
   cursor: pointer;
-  transition: transform 0.12s ease;
+  transform-origin: 100% 55%;
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+
+.logo:hover {
+  transform: translateY(-3px) scale(1.02);
+  filter: brightness(1.08);
 }
 
 .logo:active {
-  transform: translateY(2px);
+  transform: translateY(3px) scale(0.985);
+  filter: brightness(0.92);
 }
 
 .logo:has(#btnStart:focus-visible) {
   outline: 3px solid var(--cream);
   outline-offset: 6px;
   border-radius: 14px;
-}
-
-.logo:hover .logo__line {
-  filter: brightness(1.05);
 }
 
 /* В белорусской локали верхняя строка «КРАКА» чуть уже «КРОКО»: коэффициент свой,
@@ -1570,30 +1573,21 @@ html[lang='be'] .logo {
 .title-start__play {
   display: block;
   flex: none;
-  width: calc(var(--logo-size) * 0.5);
-  height: calc(var(--logo-size) * 0.5);
+  /* Треугольник размером с прописные буквы логотипа и вплотную к «ПАТА»:
+     правая кромка треугольника совпадает с правым краем колонки */
+  width: calc(var(--logo-size) * 0.83);
+  height: calc(var(--logo-size) * 0.83);
   overflow: visible;
-  transform: rotate(-1.6deg) skewX(-3deg);
+  transform: rotate(-1.6deg) skewX(-3deg) translateY(calc(var(--logo-size) * -0.025));
   transform-origin: left center;
   filter: drop-shadow(0 calc(var(--logo-size) * 0.045) 0 #2a120a) drop-shadow(0 calc(var(--logo-size) * 0.1) calc(var(--logo-size) * 0.1) rgba(0, 0, 0, 0.45));
-  transition: transform 0.14s ease, filter 0.14s ease;
 }
 
 .title-start__play path {
   fill: var(--coral);
   stroke: #2a120a;
-  stroke-width: 1.9;
+  stroke-width: 1.15;
   stroke-linejoin: round;
-}
-
-.logo:hover .title-start__play {
-  transform: rotate(-1.6deg) skewX(-3deg) translateX(calc(var(--logo-size) * 0.025)) scale(1.04);
-  filter: drop-shadow(0 calc(var(--logo-size) * 0.045) 0 #2a120a) drop-shadow(0 calc(var(--logo-size) * 0.1) calc(var(--logo-size) * 0.14) rgba(0, 0, 0, 0.5)) brightness(1.06);
-}
-
-.logo:active .title-start__play {
-  transform: rotate(-1.6deg) skewX(-3deg) translateY(2px) scale(0.98);
-  filter: drop-shadow(0 calc(var(--logo-size) * 0.02) 0 #2a120a) drop-shadow(0 calc(var(--logo-size) * 0.05) calc(var(--logo-size) * 0.08) rgba(0, 0, 0, 0.4));
 }
 
 /* Блок режимов: чипы и описание вместе, в аккуратной рамке, чтобы было ясно, что описание к ним */
