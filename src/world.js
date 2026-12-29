@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ARENA, rand } from './config.js';
 import { mergeRigid, batchStatic } from './batch.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { TEXTS } from './texts.js';
 
 const POOL = ARENA.pool;
@@ -1464,22 +1465,24 @@ function createSky(sunDir) {
           col += vec3(0.5, 0.6, 0.9) * band * uNight * mask;
         }
 
-        // Процедурные облака: приплюснутые слои с подсветкой со стороны солнца
+        // Верхняя дымка: мягкие горизонтальные полосы высоких облаков.
+        // Считаем по азимуту и высоте, чтобы у горизонта не растягивалось в диагональные мазки.
         if (h > 0.004) {
-          vec2 uv = d.xz / (h + 0.17);
-          float t = uTime * 0.007;
-          vec2 cp = uv * vec2(1.05, 0.55) + vec2(t, t * 0.22);
-          float n = fbm4(cp + fbm4(cp * 0.55 + 4.0) * 0.6);
-          float cover = smoothstep(mix(0.52, 0.28, uOver), mix(0.76, 0.62, uOver), n);
-          float fade = smoothstep(0.004, 0.15, h) * (1.0 - smoothstep(0.6, 0.95, h) * 0.7);
+          float phi = atan(d.x, d.z);
+          float t = uTime * 0.004;
+          vec2 cp = vec2(phi * 1.7 + t, h * 4.6 + t * 0.35);
+          float n = fbm4(cp);
+          float n2 = fbm4(cp * 2.1 + 5.0);
+          float cover = smoothstep(mix(0.56, 0.3, uOver), mix(0.86, 0.7, uOver), n + n2 * 0.12);
+          float fade = smoothstep(0.004, 0.1, h) * (1.0 - smoothstep(0.32, 0.78, h) * 0.92);
           float cmask = cover * fade;
           vec3 clD = mix(vec3(0.52, 0.32, 0.46), vec3(1.0, 0.68, 0.42), smoothstep(0.1, 0.9, az) * 0.85 + pow(sd, 4.0) * 0.45);
-          clD = mix(clD, vec3(1.0, 0.82, 0.64), smoothstep(0.6, 0.82, n) * (0.25 + 0.5 * pow(sd, 3.0)));
-          vec3 clN = mix(vec3(0.035, 0.05, 0.11), vec3(0.14, 0.18, 0.32), smoothstep(0.52, 0.8, n));
+          clD = mix(clD, vec3(1.0, 0.82, 0.64), smoothstep(0.58, 0.86, n) * (0.2 + 0.45 * pow(sd, 3.0)));
+          vec3 clN = mix(vec3(0.035, 0.05, 0.11), vec3(0.14, 0.18, 0.32), smoothstep(0.5, 0.82, n));
           vec3 cl = mix(clD, clN, uNight);
-          cl = mix(cl, vec3(0.96, 0.98, 1.0), uDay * (1.0 - uNight) * 0.8);
-          cl = mix(cl, vec3(0.42, 0.45, 0.5), uOver * 0.9);
-          col = mix(col, cl, cmask * mix(0.78, 0.5, uNight));
+          cl = mix(cl, vec3(0.9, 0.94, 0.98), uDay * (1.0 - uNight) * 0.7);
+          cl = mix(cl, vec3(0.44, 0.47, 0.52), uOver * 0.9);
+          col = mix(col, cl, cmask * mix(0.36, 0.26, uNight));
 
           // Пасмурное, дождливое или туманное небо: ровный серый тон без яркого солнца
           vec3 colO = mix(vec3(0.5, 0.53, 0.58), vec3(0.24, 0.27, 0.34), smoothstep(0.0, 0.55, h));
@@ -2407,15 +2410,29 @@ export function buildWorld(scene, renderer) {
     scene.add(mesh);
   }
 
-  // Облака: многослойные гряды из пухлых сфер
+  // Облака: пухлые кучевые из округлых клубов, по одному мешу на облако.
+  // Светотень зашита в цвета вершин: верх клубов светлее, низ темнее и холоднее,
+  // поэтому облака читаются объёмными, а не плоскими блинами.
   const cloudMats = [
-    new THREE.MeshBasicMaterial({ color: 0xffd9b8, transparent: true, opacity: 0.92, fog: false }),
-    new THREE.MeshBasicMaterial({ color: 0xffb48f, transparent: true, opacity: 0.88, fog: false }),
-    new THREE.MeshBasicMaterial({ color: 0xffe7cf, transparent: true, opacity: 0.84, fog: false }),
-    new THREE.MeshBasicMaterial({ color: 0xc99fb8, transparent: true, opacity: 0.78, fog: false }),
+    new THREE.MeshBasicMaterial({ color: 0xffd9b8, transparent: true, opacity: 0.92, fog: false, vertexColors: true }),
+    new THREE.MeshBasicMaterial({ color: 0xffb48f, transparent: true, opacity: 0.88, fog: false, vertexColors: true }),
+    new THREE.MeshBasicMaterial({ color: 0xffe7cf, transparent: true, opacity: 0.84, fog: false, vertexColors: true }),
+    new THREE.MeshBasicMaterial({ color: 0xc99fb8, transparent: true, opacity: 0.78, fog: false, vertexColors: true }),
   ];
   world.cloudMats = cloudMats;
-  const cloudGeo = new THREE.SphereGeometry(1, 10, 7);
+  const cloudPuffGeo = new THREE.SphereGeometry(1, 12, 9);
+  // Силуэт облака: широкое плоское основание и несколько куполов сверху
+  // [x, y, z, ширина, высота, глубина] в долях размера облака
+  const cloudShape = [
+    [-4.4, -0.4, 0.4, 4.2, 2.1, 3.0],
+    [0.0, -0.7, 0.0, 5.4, 2.4, 3.5],
+    [4.6, -0.5, -0.3, 4.3, 2.1, 3.0],
+    [-2.1, 1.7, 0.2, 3.4, 2.9, 2.8],
+    [1.3, 2.4, -0.1, 4.0, 3.4, 3.1],
+    [4.2, 1.2, 0.3, 2.7, 2.3, 2.3],
+    [-4.9, 1.0, -0.2, 2.4, 2.0, 2.1],
+    [0.4, 0.5, 1.5, 2.9, 2.2, 1.9],
+  ];
   const cloudDefs = [
     { x: -52, y: 36, z: -108, s: 1.35, mat: 0 },
     { x: 30, y: 29, z: -118, s: 0.95, mat: 1 },
@@ -2429,20 +2446,46 @@ export function buildWorld(scene, renderer) {
     { x: 46, y: 51, z: -90, s: 0.75, mat: 1 },
     { x: 6, y: 28, z: -128, s: 0.7, mat: 0 },
     { x: -98, y: 46, z: -70, s: 0.85, mat: 3 },
+    { x: -152, y: 35, z: -14, s: 0.95, mat: 1 },
+    { x: 150, y: 30, z: -62, s: 0.88, mat: 2 },
+    { x: -22, y: 33, z: -86, s: 0.72, mat: 0 },
+    { x: 92, y: 60, z: -114, s: 0.8, mat: 1 },
+    { x: -70, y: 63, z: -120, s: 0.75, mat: 2 },
+    { x: 58, y: 66, z: -130, s: 0.7, mat: 3 },
   ];
+  const cloudMat4 = new THREE.Matrix4();
+  const cloudQuat = new THREE.Quaternion();
+  const cloudPos = new THREE.Vector3();
+  const cloudScl = new THREE.Vector3();
   for (let i = 0; i < cloudDefs.length; i++) {
     const d = cloudDefs[i];
-    const g = new THREE.Group();
-    const puffs = 6;
-    for (let k = 0; k < puffs; k++) {
-      const t = k / (puffs - 1) - 0.5;
-      const center = 1 - Math.abs(t) * 1.2;
-      const puff = new THREE.Mesh(cloudGeo, cloudMats[(d.mat + (k % 3 === 0 ? 1 : 0)) % cloudMats.length]);
-      puff.position.set(t * 19 * d.s + rand(-1.5, 1.5), rand(-1.3, 1.6) * d.s * center, rand(-2.4, 2.4));
-      puff.scale.set(rand(6.5, 10.5) * d.s * (0.7 + center * 0.6), rand(2.0, 3.4) * d.s * (0.75 + center * 0.4), rand(3.2, 5.2) * d.s);
-      g.add(puff);
+    const geos = [];
+    for (const [cx, cy, cz, sx, sy, sz] of cloudShape) {
+      const g = cloudPuffGeo.toNonIndexed();
+      // Цвета считаем по нормалям исходной сферы: верх клуба светлее, низ в тени
+      const nrm = g.attributes.normal;
+      const colors = new Float32Array(nrm.count * 3);
+      for (let v = 0; v < nrm.count; v++) {
+        const t = Math.min(1, Math.max(0, (nrm.getY(v) + 0.55) / 1.5));
+        const k = 0.62 + 0.38 * t * t * (3 - 2 * t);
+        colors[v * 3] = k;
+        colors[v * 3 + 1] = k;
+        colors[v * 3 + 2] = Math.min(1, k * 1.07 + 0.01);
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      cloudPos.set((cx + rand(-0.35, 0.35)) * d.s, (cy + rand(-0.2, 0.25)) * d.s, (cz + rand(-0.6, 0.6)) * d.s);
+      cloudScl.set(sx * d.s * rand(0.92, 1.08), sy * d.s * rand(0.92, 1.08), sz * d.s * rand(0.92, 1.08));
+      cloudMat4.compose(cloudPos, cloudQuat, cloudScl);
+      g.applyMatrix4(cloudMat4);
+      geos.push(g);
     }
-    g.position.set(d.x, d.y, d.z);
+    const geo = mergeGeometries(geos, false);
+    for (const g of geos) g.dispose();
+    const mesh = new THREE.Mesh(geo, cloudMats[d.mat % cloudMats.length]);
+    const g = new THREE.Group();
+    g.add(mesh);
+    g.position.set(d.x, d.y + 2.2, d.z);
+    g.rotation.y = rand(-0.45, 0.45);
     scene.add(g);
     world.clouds.push({ group: g, baseX: d.x, phase: i * 1.9 });
   }
@@ -2838,10 +2881,10 @@ export function buildWorld(scene, renderer) {
     halo.scale.set(on ? 32 : 62, on ? 32 : 62, 1);
     const cloudDay = [0xffd9b8, 0xffb48f, 0xffe7cf, 0xc99fb8];
     const cloudDayOp = [0.92, 0.88, 0.84, 0.78];
-    const cloudNight = [0x1a2442, 0x141c36, 0x222f52, 0x18203c];
+    const cloudNight = [0x2c3858, 0x263250, 0x354268, 0x2a3654];
     for (let i = 0; i < cloudMats.length; i++) {
       cloudMats[i].color.setHex(on ? cloudNight[i] : cloudDay[i]);
-      cloudMats[i].opacity = on ? 0.55 : cloudDayOp[i];
+      cloudMats[i].opacity = on ? 0.62 : cloudDayOp[i];
     }
     setRidges(on);
     world.fireflies.visible = on;
@@ -3042,7 +3085,7 @@ export function buildWorld(scene, renderer) {
       rim.color.setHex(0x2c3c78);
       rim.intensity = 0.4;
       halo.material.opacity = 0.12;
-      setClouds([0x131a2c, 0x0e1424, 0x1a2236, 0x10172a], [0.78, 0.72, 0.7, 0.66]);
+      setClouds([0x46536f, 0x3c4864, 0x53607f, 0x404c69], [0.88, 0.84, 0.84, 0.8]);
       world.fireflies.visible = false;
       for (const torch of world.torches) torch.baseIntensity = 30;
       if (world.shackGlow) {
@@ -3073,7 +3116,7 @@ export function buildWorld(scene, renderer) {
       rim.intensity = 0.45;
       halo.material.opacity = 0.2;
       halo.scale.set(40, 40, 1);
-      setClouds([0x1f2a44, 0x1a243c, 0x26324e, 0x1c2740], [0.5, 0.46, 0.44, 0.42]);
+      setClouds([0x42506d, 0x394661, 0x4d5b7a, 0x3d4a66], [0.66, 0.62, 0.6, 0.58]);
       world.fireflies.visible = false;
       for (const torch of world.torches) torch.baseIntensity = 26;
       if (world.shackGlow) {
