@@ -25,7 +25,7 @@ export default {
   title: {
     live: 'LIVE',
     boom: 'BOOM!',
-    start: 'GO LIVE ▶',
+    start: 'GO LIVE',
     help: '❓ CONTROLS',
     guide: '📖 GUIDE',
     trailer: '🎬 TUTORIAL',
@@ -42,7 +42,7 @@ export default {
   modes: {
     aria: 'Game mode',
     descLabel: 'MODE',
-    button: 'GO LIVE ▶',
+    button: 'GO LIVE',
     list: {
       normal: {
         chip: '🎬 CLASSIC',
@@ -55,7 +55,7 @@ export default {
         desc: 'Steal crocodile eggs and sell them to the shady dealers for cash.',
       },
       selfie: {
-        chip: '🤳 SELFIE',
+        chip: '🤳 PHOTO',
         name: 'PAPARAZZI',
         desc: 'Take a daring photo with a crocodile while it sleeps.',
       },

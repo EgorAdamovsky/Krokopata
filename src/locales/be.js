@@ -25,7 +25,7 @@ export default {
   title: {
     live: 'LIVE',
     boom: 'БАБАХ!',
-    start: 'У ЭФІР ▶',
+    start: 'У ЭФІР',
     help: '❓ КІРАВАННЕ',
     guide: '📖 ДАВЕДКА',
     trailer: '🎬 НАВУЧАННЕ',
@@ -42,7 +42,7 @@ export default {
   modes: {
     aria: 'Рэжым гульні',
     descLabel: 'РЭЖЫМ',
-    button: 'У ЭФІР ▶',
+    button: 'У ЭФІР',
     list: {
       normal: {
         chip: '🎬 ЗВЫЧАЙНЫ',
@@ -55,7 +55,7 @@ export default {
         desc: 'Скрадзі яйкі кракадзілаў і прадай іх барыгам за лавэ.',
       },
       selfie: {
-        chip: '🤳 СЭЛФІ',
+        chip: '🤳 ФОТА',
         name: 'ПАПАРАЦЫ',
         desc: 'Зрабі смелае фота з кракадзілам, пакуль ён спіць.',
       },

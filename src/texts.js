@@ -146,7 +146,7 @@ const RU = {
     handle: '@krokopata_live',
     live: 'LIVE',
     boom: 'БУМ!',
-    start: 'В ЭФИР ▶',
+    start: 'В ЭФИР',
     help: '❓ УПРАВЛЕНИЕ',
     guide: '📖 СПРАВКА',
     trailer: '🎬 ОБУЧЕНИЕ',
@@ -162,7 +162,7 @@ const RU = {
   modes: {
     aria: 'Режим игры',
     descLabel: 'РЕЖИМ',
-    button: 'В ЭФИР ▶',
+    button: 'В ЭФИР',
     list: {
       normal: {
         chip: '🎬 ОБЫЧНЫЙ',
@@ -175,7 +175,7 @@ const RU = {
         desc: 'Укради яйца крокодилов и продай их барыгам за лавэ.',
       },
       selfie: {
-        chip: '🤳 СЕЛФИ',
+        chip: '🤳 ФОТО',
         name: 'ПАПАРАЦЦИ',
         desc: 'Сделай дерзкое фото с крокодилом, пока он спит.',
       },

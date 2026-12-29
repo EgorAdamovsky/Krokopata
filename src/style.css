@@ -1440,10 +1440,14 @@ button {
   padding: clamp(20px, 3.4vh, 44px) clamp(20px, 5vw, 86px) clamp(42px, 5vh, 56px);
 }
 
+/* Вся титульная колонка: логотип, режимы, камера, кнопки и подвал тянутся на одну
+   ширину и заканчиваются на одной правой линии. container-type нужен, чтобы логотип
+   считался от ширины колонки (cqw) и строка «КРОКО» ровно доходила до её правого края. */
 .title-content {
   position: relative;
   z-index: 1;
-  width: min(640px, 100%);
+  width: min(640px, 100%, 90vh);
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -1471,11 +1475,20 @@ button {
 }
 
 .logo {
-  --logo-size: clamp(68px, 10.2vw, 142px);
+  /* Ширина строки «КРОКО» ровно по колонке: коэффициент подобран по фактической ширине
+     Russo One с учётом наклона строк (проверяется пробой по правому краю). */
+  --logo-size: calc(100cqw / 3.55);
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  margin: 0 0 0 -0.04em;
+  margin: calc(var(--logo-size) * 0.07) 0 0;
+}
+
+/* В белорусской локали верхняя строка «КРАКА» чуть уже «КРОКО»: коэффициент свой,
+   чтобы её правый край тоже совпадал с правой линией меню. */
+html[lang='be'] .logo {
+  --logo-size: calc(100cqw / 3.45);
 }
 
 .logo__line {
@@ -1505,34 +1518,72 @@ button {
   display: flex;
   align-items: stretch;
   gap: calc(var(--logo-size) * 0.04);
-  /* width:0 + min-width:100%: ширина строки берётся только от «КРОКО», а не от кнопки */
-  width: 0;
-  min-width: 100%;
+  width: 100%;
 }
 
+/* Кнопка «В ЭФИР» — часть логотипа, а не отдельная карточка: та же толстая тёмная
+   обводка и объёмная тень, что у букв, жёлтая заливка верхней строки, коралловый
+   треугольник-плей в тёмной обводке (цвет нижней строки). */
 .title-start {
   flex: 1 1 auto;
   min-width: 0;
   align-self: stretch;
   margin: 0;
-  padding: 4px 4px;
-  border-radius: calc(var(--logo-size) * 0.09);
-  font-size: clamp(12px, calc(var(--logo-size) * 0.14), 20px);
-  line-height: 1.05;
-  letter-spacing: 0.015em;
-  white-space: normal;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--logo-size) * 0.03);
+  padding: calc(var(--logo-size) * 0.03) calc(var(--logo-size) * 0.02);
+  border: calc(var(--logo-size) * 0.036) solid #2a120a;
+  border-radius: calc(var(--logo-size) * 0.13);
+  background: linear-gradient(180deg, #ffe27a 0%, #ffc233 46%, #ff9a2e 100%);
+  color: #2a120a;
+  font-size: calc(var(--logo-size) * 0.15);
+  line-height: 1;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
   text-align: center;
-  box-shadow: 0 4px 0 #8f3b16, 0 8px 16px rgba(0, 0, 0, 0.35), inset 0 2px 0 rgba(255, 255, 255, 0.45);
+  box-shadow:
+    0 calc(var(--logo-size) * 0.05) 0 #2a120a,
+    0 calc(var(--logo-size) * 0.15) calc(var(--logo-size) * 0.24) rgba(0, 0, 0, 0.45),
+    inset 0 calc(var(--logo-size) * 0.02) 0 rgba(255, 255, 255, 0.5);
+}
+
+.title-start__play {
+  display: block;
+  flex: none;
+  width: calc(var(--logo-size) * 0.48);
+  height: calc(var(--logo-size) * 0.48);
+  transition: transform 0.14s ease;
+}
+
+.title-start__play path {
+  fill: var(--coral);
+  stroke: #2a120a;
+  stroke-width: 3.6;
+  stroke-linejoin: round;
 }
 
 .title-start:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 0 #8f3b16, 0 10px 18px rgba(0, 0, 0, 0.38), inset 0 2px 0 rgba(255, 255, 255, 0.45);
+  transform: translateY(-2px) scale(1.02);
+  filter: brightness(1.04);
+  box-shadow:
+    0 calc(var(--logo-size) * 0.07) 0 #2a120a,
+    0 calc(var(--logo-size) * 0.18) calc(var(--logo-size) * 0.26) rgba(0, 0, 0, 0.48),
+    inset 0 calc(var(--logo-size) * 0.02) 0 rgba(255, 255, 255, 0.5);
+}
+
+.title-start:hover .title-start__play {
+  transform: translateX(calc(var(--logo-size) * 0.025));
 }
 
 .title-start:active {
-  transform: translateY(2px);
-  box-shadow: 0 2px 0 #8f3b16, 0 4px 8px rgba(0, 0, 0, 0.3), inset 0 2px 0 rgba(255, 255, 255, 0.35);
+  transform: translateY(2px) scale(0.99);
+  box-shadow:
+    0 calc(var(--logo-size) * 0.018) 0 #2a120a,
+    0 calc(var(--logo-size) * 0.06) calc(var(--logo-size) * 0.14) rgba(0, 0, 0, 0.4),
+    inset 0 calc(var(--logo-size) * 0.02) 0 rgba(255, 255, 255, 0.4);
 }
 
 /* Блок режимов: чипы и описание вместе, в аккуратной рамке, чтобы было ясно, что описание к ним */
@@ -1541,6 +1592,7 @@ button {
   flex-direction: column;
   align-items: flex-start;
   gap: 7px;
+  width: 100%;
   max-width: 100%;
   padding: 8px 10px 9px;
   border-radius: 14px;
@@ -1607,6 +1659,7 @@ button {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
+  width: 100%;
   margin-top: 4px;
 }
 
@@ -1623,6 +1676,8 @@ button {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
+  /* Кнопки камеры прижаты к правому краю строки, к общей правой линии меню */
+  margin-left: auto;
 }
 
 .clip-cam-chip {
@@ -1688,7 +1743,7 @@ button {
   flex-direction: column;
   align-items: stretch;
   gap: 10px;
-  width: min(560px, 100%);
+  width: 100%;
   margin-top: 2px;
 }
 
@@ -1707,8 +1762,8 @@ button {
 }
 
 .controls-panel {
-  /* В панели всего две карточки, поэтому она сжимается по содержимому, а не тянется под три */
-  width: fit-content;
+  /* Панель тянется на ширину колонки, чтобы её правый край совпадал с остальными */
+  width: 100%;
   max-width: 100%;
   min-width: 0;
   display: flex;
@@ -1794,12 +1849,14 @@ button {
   color: var(--sand);
 }
 
-/* Строка под кнопками титула: рекорд и переключатель языка */
+/* Строка под кнопками титула: рекорд слева, переключатель языка по правому краю */
 .title-meta-row {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 14px;
+  width: 100%;
 }
 
 /* Переключатель языка: три компактные пилюли, активная подсвечена песком */
@@ -1807,6 +1864,8 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  /* Прижимается к правому краю строки, даже если мета-строка перенеслась на две */
+  margin-left: auto;
   padding: 3px;
   border-radius: 999px;
   background: rgba(20, 11, 7, 0.62);
@@ -2319,11 +2378,6 @@ button {
     gap: 8px;
   }
 
-  .logo {
-    --logo-size: clamp(62px, 9.6vw, 128px);
-    margin-top: 6px;
-  }
-
   .logo__sticker {
     bottom: 0.52em;
   }
@@ -2363,7 +2417,7 @@ button {
 
   .title-content {
     margin: auto;
-    width: min(640px, 100%);
+    width: min(640px, 100%, 90vh);
   }
 
   .objective {
@@ -2447,10 +2501,6 @@ button {
   .mute-btn {
     font-size: 10px;
     padding: 6px 9px 5px;
-  }
-
-  .logo {
-    --logo-size: clamp(64px, 20vw, 110px);
   }
 
   .logo__sticker {
@@ -4152,13 +4202,20 @@ a.title-kicker:hover {
 
   #app.is-mobile .screen--title .title-start {
     flex: none;
+    flex-direction: row;
     width: 100%;
+    gap: 8px;
     margin: 0 0 4px;
     padding: 8px 18px;
     border-radius: 12px;
-    border-width: 2px;
+    border-width: 3px;
     font-size: 20px;
-    box-shadow: 0 4px 0 #8f3b16, 0 8px 14px rgba(0, 0, 0, 0.35), inset 0 2px 0 rgba(255, 255, 255, 0.45);
+    box-shadow: 0 4px 0 #2a120a, 0 8px 14px rgba(0, 0, 0, 0.4), inset 0 2px 0 rgba(255, 255, 255, 0.45);
+  }
+
+  #app.is-mobile .screen--title .title-start__play {
+    width: 22px;
+    height: 22px;
   }
 
   /* Альбомный телефон: режимы идут одной компактной строкой */
