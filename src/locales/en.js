@@ -35,9 +35,9 @@ export default {
       few: 'views',
       many: 'views',
     },
-    clipCamLabel: 'Clip camera:',
-    clipCamOperator: '🎥 Operator',
-    clipCamHead: '📱 Hero forehead',
+    clipCamLabel: 'Who is filming?',
+    clipCamOperator: '🎥 Buddy',
+    clipCamHead: '📱 Me myself',
   },
   modes: {
     aria: 'Game mode',
@@ -47,12 +47,12 @@ export default {
       normal: {
         chip: '🎬 CLASSIC',
         name: 'CLASSIC STREAM',
-        desc: 'Herd all the crocodiles into the pool any way you like.',
+        desc: 'Herd all the crocodiles into the pool any way that suits you.',
       },
       eggs: {
         chip: '🥚 EGGS',
         name: 'EGG HEIST',
-        desc: 'Steal crocodile eggs and sell them to the shady dealers for cash.',
+        desc: 'Steal crocodile eggs and resell them to the shady dealers for a ton of cash.',
       },
       selfie: {
         chip: '🤳 PHOTO',
