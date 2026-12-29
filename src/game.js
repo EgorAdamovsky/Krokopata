@@ -104,6 +104,7 @@ const escapeHtml = (s) =>
   String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
+const _v3 = new THREE.Vector3();
 
 function shuffled(arr) {
   const a = [...arr];
@@ -4636,21 +4637,30 @@ export class Game {
       const hdRoot = Math.hypot(c.x - p.x, c.z - p.z);
       if (mode === 'shovel' ? hdRoot > SHOVEL.range + 1.3 : hdRoot > SAND.range + 2.5) continue;
 
-      this.getAimPoint(c, mode, _v1);
-      const dx = _v1.x - p.x;
-      const dz = _v1.z - p.z;
-      const dh = Math.max(0.05, Math.hypot(dx, dz));
-      if (dh > spec.range + (mode === 'shovel' ? 0.7 : 1.8)) continue;
-
-      const yawTo = Math.atan2(-dx, -dz);
-      const dYaw = Math.abs(wrapAngle(yawTo - p.yaw));
-      const pitchTo = Math.atan2(_v1.y - EYE, dh);
-      const dPitch = Math.abs(pitchTo - p.pitch);
-      if (dYaw > spec.yawTol || dPitch > spec.pitchTol) continue;
-
-      const score = (dYaw / spec.yawTol) ** 2 + (dPitch / spec.pitchTol) ** 2 + dh * (mode === 'sand' ? 0.004 : 0.018);
-      if (score < bestScore) {
-        bestScore = score;
+      // Проверяем несколько точек силуэта: игрок целится в крокодила целиком,
+      // а не в одну точку. Иначе при открытой пасти прицел требовал попасть ровно в неё,
+      // и выстрел «в крокодила» мимо пасти считался промахом.
+      let local = Infinity;
+      const testPoint = (pt) => {
+        const dx = pt.x - p.x;
+        const dz = pt.z - p.z;
+        const dh = Math.max(0.05, Math.hypot(dx, dz));
+        if (dh > spec.range + (mode === 'shovel' ? 0.7 : 1.8)) return;
+        const yawTo = Math.atan2(-dx, -dz);
+        const dYaw = Math.abs(wrapAngle(yawTo - p.yaw));
+        const pitchTo = Math.atan2(pt.y - EYE, dh);
+        const dPitch = Math.abs(pitchTo - p.pitch);
+        if (dYaw > spec.yawTol || dPitch > spec.pitchTol) return;
+        const score = (dYaw / spec.yawTol) ** 2 + (dPitch / spec.pitchTol) ** 2 + dh * (mode === 'sand' ? 0.004 : 0.018);
+        if (score < local) local = score;
+      };
+      testPoint(c.getCoreWorld(_v1));
+      if (mode === 'sand') {
+        testPoint(c.getFaceWorld(_v2));
+        if (c.isMouthOpen()) testPoint(c.getMouthWorld(_v3));
+      }
+      if (local < bestScore) {
+        bestScore = local;
         best = c;
       }
     }
@@ -4968,7 +4978,9 @@ export class Game {
         continue;
       }
 
-      if (c.isMouthOpen()) {
+      // Пасть была открыта в момент броска — засчитываем в пасть, даже если за время
+      // полёта (0.34 с) крокодил успел её прикрыть. Игрок видел открытую пасть, когда бросал.
+      if (pr.aimedAtMouth || c.isMouthOpen()) {
         this.resolveSandInMouth(c, !!pr.poop);
       } else {
         this.resolveSandMiss(c, !!pr.poop);
