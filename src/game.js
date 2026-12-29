@@ -538,6 +538,7 @@ export class Game {
       speedFactor: 0,
       stepAcc: 0,
       footAcc: 0,
+      stepIdx: -1,
       crouch: 0,
       dead: false,
     };
@@ -3727,6 +3728,7 @@ export class Game {
     p.crouch = 0;
     p.speedFactor = 0;
     p.bobPhase = 0;
+    p.stepIdx = -1;
     p.leanT = 0;
     p.digT = -1;
     p.poopDigT = -1;
@@ -3980,6 +3982,7 @@ export class Game {
     p.pitch = -0.07;
     p.speedFactor = 0;
     p.bobPhase = 0;
+    p.stepIdx = -1;
     p.crouch = 0;
     // Вид из глаза или из-за спины героя: модель и лопата от первого лица зависят от режима
     this.viewmodel.reset();
@@ -5579,6 +5582,7 @@ export class Game {
     p.vz = dz * KNOCK.v0;
     p.leanT = 0;
     p.bobPhase += 1.2;
+    p.stepIdx = Math.floor((p.bobPhase - Math.PI / 2) / Math.PI);
     this.clampPlayer();
 
     if (p.hp <= 0) {
@@ -5716,17 +5720,17 @@ export class Game {
     const moved = Math.hypot(p.x - prevX, p.z - prevZ);
     if (moved > 0.0001) {
       p.bobPhase += moved * 2.15;
+      // Шаг звучит ровно в такт покачиванию (камера/лопата): одна граница фазы — один шаг
+      const stepIdx = Math.floor((p.bobPhase - Math.PI / 2) / Math.PI);
+      if (stepIdx !== p.stepIdx) {
+        p.stepIdx = stepIdx;
+        this.sound.synthStep({ vol: sneaking ? 0.46 : 0.78, soft: sneaking, rate: rand(0.96, 1.06) });
+      }
       p.stepAcc += moved;
       if (p.stepAcc > 0.58) {
         p.stepAcc = 0;
         this.fx.sandPuff(new THREE.Vector3(p.x + rand(-0.15, 0.15), 0.06, p.z + rand(-0.15, 0.15)), sneaking ? 1 : 2);
         if (this.night && !sneaking) this.emitNoise(p.x, p.z, NIGHT.noiseStep);
-      }
-      // Шаги звучат по своей дистанции: бег чаще, тихий шаг реже и глуше
-      p.footAcc += moved;
-      if (p.footAcc > (sneaking ? 0.78 : 0.98)) {
-        p.footAcc = 0;
-        this.sound.synthStep({ vol: sneaking ? 0.46 : 0.78, soft: sneaking, rate: rand(0.92, 1.1) });
       }
     }
     const curSpeed = dt > 0 ? moved / dt : 0;

@@ -20,19 +20,14 @@ const SFX_DEFS = {
   snap: [{ file: 'croc-snap.mp3', vol: 0.95, rate: [0.92, 1.06] }],
   hurt: [{ file: 'player-hurt.mp3', vol: 1.0, rate: [0.94, 1.04] }],
   splash: [{ file: 'splash-dive.mp3', vol: 0.85, rate: [0.92, 1.08] }],
-  // Шаги по песку: живые сэмплы (Kenney RPG Audio, CC0), 10 вариантов, чтобы не повторялись.
-  // В шуме шага они подмешиваются к мягкому синтезу песка, в приседе срезаются фильтром.
+  // Шаги по песку: одиночные сэмплы Fantozzi's Footsteps (CC0), 6 вариантов, без синтеза.
   step: [
-    { file: 'step-0.mp3', vol: 0.8, rate: [0.92, 1.08] },
-    { file: 'step-1.mp3', vol: 0.8, rate: [0.92, 1.08] },
-    { file: 'step-2.mp3', vol: 0.8, rate: [0.92, 1.08] },
-    { file: 'step-3.mp3', vol: 0.8, rate: [0.92, 1.08] },
-    { file: 'step-4.mp3', vol: 0.8, rate: [0.92, 1.08] },
-    { file: 'step-5.mp3', vol: 0.8, rate: [0.92, 1.08] },
-    { file: 'step-6.mp3', vol: 0.8, rate: [0.92, 1.08] },
-    { file: 'step-7.mp3', vol: 0.8, rate: [0.92, 1.08] },
-    { file: 'step-8.mp3', vol: 0.8, rate: [0.92, 1.08] },
-    { file: 'step-9.mp3', vol: 0.8, rate: [0.92, 1.08] },
+    { file: 'step-sand-0.ogg', vol: 0.85, rate: [0.94, 1.06] },
+    { file: 'step-sand-1.ogg', vol: 0.85, rate: [0.94, 1.06] },
+    { file: 'step-sand-2.ogg', vol: 0.85, rate: [0.94, 1.06] },
+    { file: 'step-sand-3.ogg', vol: 0.85, rate: [0.94, 1.06] },
+    { file: 'step-sand-4.ogg', vol: 0.85, rate: [0.94, 1.06] },
+    { file: 'step-sand-5.ogg', vol: 0.85, rate: [0.94, 1.06] },
   ],
   win: [{ file: 'win-jingle.mp3', vol: 0.8, rate: [1, 1] }],
   gameover: [{ file: 'gameover.mp3', vol: 0.85, rate: [1, 1] }],
@@ -760,67 +755,20 @@ export class AudioManager {
   }
 
   /**
-   * Шаг по песку: живой сэмпл (10 вариантов) приглушается фильтром, чтобы не стучал
-   * каблуком, и обволакивается мягким песочным синтезом. Подошва утопает в низком
-   * «пуфе», поверх сыплется россыпь песчинок и песок ссыпается с подошвы уже после
-   * шага. В приседе тише, глуше и без верхних зёрен. Если сэмплы ещё не загрузились,
-   * остаётся только синтез, так что шаги слышны с первого шага.
+   * Шаг по песку: только живые сэмплы Fantozzi's Footsteps (CC0, 6 вариантов).
+   * Никакого синтеза; в приседе тише и чуть глуше, чтобы не выдавать игрока.
    */
   synthStep(opts = {}) {
     const soft = !!opts.soft;
     const baseVol = Math.max(0, Math.min(1, opts.vol ?? 0.62));
     this.lastPlayed.step = performance.now();
     this.stepCount = (this.stepCount || 0) + 1;
-    const rate = (opts.rate ?? 1) * (0.94 + Math.random() * 0.12) * (soft ? 0.9 : 1);
-    // Сэмпл шага без жёсткого верха: в приседе режем ещё ниже, чтобы не выдавать игрока
-    this.play('step', { vol: baseVol * (soft ? 0.5 : 0.9), rate, lowpass: soft ? 900 : 1900, minGap: 0 });
-    const s = this._synthStart({ vol: baseVol * (soft ? 0.55 : 0.9) });
-    if (!s) return;
-    const { ctx, out, vol } = s;
-    // Подошва утопает в песке: мягкий низкий «пуф» без стука
-    this._noiseBurst(ctx, out, {
-      dur: 0.13,
-      freq: 230 * rate,
-      sweepTo: 85 * rate,
-      q: 0.6,
-      type: 'lowpass',
-      vol: vol * 0.62,
-      attack: 0.022,
-      curve: 1.3,
-    });
-    // Песок проседает под весом: широкий шорох, уходящий вниз
-    this._noiseBurst(ctx, out, {
-      dur: soft ? 0.17 : 0.14,
-      freq: 1300 * rate,
-      sweepTo: 420 * rate,
-      q: 0.7,
-      vol: vol * 0.5,
-      attack: 0.016,
-      curve: 1.5,
-    });
-    // Отдельные песчинки: россыпь коротких зерён в первые 0.15 с
-    const grains = soft ? 4 : 9;
-    for (let i = 0; i < grains; i += 1) {
-      this._noiseBurst(ctx, out, {
-        dur: 0.012 + Math.random() * 0.02,
-        freq: (1500 + Math.random() * 2300) * rate,
-        sweepTo: (900 + Math.random() * 1200) * rate,
-        q: 2.2 + Math.random() * 1.6,
-        vol: vol * (0.12 + Math.random() * 0.16),
-        attack: 0.003,
-        delay: 0.014 + Math.random() * 0.14,
-      });
-    }
-    // Хвост: песок ссыпается с подошвы уже после шага
-    this._noiseBurst(ctx, out, {
-      dur: 0.11,
-      freq: 680 * rate,
-      sweepTo: 280 * rate,
-      q: 0.8,
-      vol: vol * 0.16,
-      attack: 0.03,
-      delay: 0.07 + Math.random() * 0.02,
-      curve: 1.4,
+    const rate = (opts.rate ?? 1) * (soft ? 0.94 : 0.97 + Math.random() * 0.07);
+    this.play('step', {
+      vol: baseVol * (soft ? 0.68 : 1),
+      rate,
+      lowpass: soft ? 1700 : 0,
+      minGap: 0,
     });
   }
 
