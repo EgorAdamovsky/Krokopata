@@ -3052,7 +3052,8 @@ export class Game {
     this.clearQte();
     this.qteCamK = 0;
     this.qteCamPhaseK = 0;
-    this.operatorSay('win');
+    // Победная реплика звучит обязательно: если оператор ещё договаривает прошлую, она встанет в очередь
+    this.operatorSay('win', { force: true, queue: true });
     this.mode = 'result';
     this.attackHeld = false;
     clearKeys(this.keys);
@@ -3619,6 +3620,25 @@ export class Game {
     this.pushChat(openLine, false, headCam ? HERO.name : TEXTS.tiktok.operatorName);
     if (headCam) this._heroSpeak(openLine, 'climbLine', 0);
     else this._operatorSpeak(openLine, 'climbLine', 0);
+  }
+
+  /**
+   * Сколько ещё звучит голос и держится субтитр ролика, с. Пока это больше нуля,
+   * запись не останавливаем: иначе ролик обрывается посреди фразы.
+   */
+  voiceTail() {
+    const now = performance.now();
+    let left = 0;
+    if (this._voiceLoading) left = Math.max(left, 0.7);
+    left = Math.max(left, (this._voiceBusyUntil - now) / 1000);
+    if (this._voiceQueue.length > 0) left = Math.max(left, 1.0);
+    const rec = this.recorder;
+    if (rec && rec.recording && rec._line) {
+      const dur = rec._line.dur || 0;
+      const t = rec._line.t || 0;
+      if (t < dur) left = Math.max(left, dur - t);
+    }
+    return Math.max(0, left);
   }
 
   /** Остановить запись и показать кнопку видео, когда ролик будет готов. */
@@ -4389,6 +4409,7 @@ export class Game {
         hitDirX: p.hitDirX || 0,
         hitDirZ: p.hitDirZ || 0,
         hitSide: p.hitSide || 1,
+        night: !!this.night,
         lift: climb ? climb.lift : 0,
         climb: climb ? climb.climb : -1,
         dead: mode === 'dying' || mode === 'gameover' || mode === 'clip',
@@ -6933,8 +6954,10 @@ export class Game {
     if (!lines || !lines.length) return false;
     if (this.mode === 'title' || this.mode === 'trailer' || this.mode === 'paused' || this.mode === 'cutscene') return false;
     const now = performance.now();
-    // Пока звучит или грузится предыдущая реплика, новую не начинаем: не обрываем и не накладываем
-    if (now < this._voiceBusyUntil || this._voiceLoading) return false;
+    // Пока звучит или грузится предыдущая реплика, новую не начинаем: не обрываем и не накладываем.
+    // Важные финальные реплики (opts.queue) встают в очередь и договариваются до конца
+    const busy = now < this._voiceBusyUntil || this._voiceLoading;
+    if (busy && !opts.queue) return false;
     const base = (HERO.cooldown || 3) * 1000;
     const combat = kind === 'crit' || kind === 'counter' || kind === 'hurt' || kind === 'combo' || kind === 'win';
     const cd = base * (combat ? 0.5 : 0.62);
@@ -6976,8 +6999,10 @@ export class Game {
     if (!lines || !lines.length) return false;
     if (this.mode === 'title' || this.mode === 'trailer' || this.mode === 'paused' || this.mode === 'cutscene') return false;
     const now = performance.now();
-    // Пока звучит или грузится предыдущая реплика, новую не начинаем: не обрываем и не накладываем
-    if (now < this._voiceBusyUntil || this._voiceLoading) return false;
+    // Пока звучит или грузится предыдущая реплика, новую не начинаем: не обрываем и не накладываем.
+    // Важные финальные реплики (opts.queue) встают в очередь и договариваются до конца
+    const busy = now < this._voiceBusyUntil || this._voiceLoading;
+    if (busy && !opts.queue) return false;
     // Оператор тараторит бодрее: пауза между репликами короче, а боевые реплики
     // (крит, контратака, укус, комбо, победа) проскакивают вперёд бытовых
     const base = (OPERATOR.cooldown || 3) * 1000;
@@ -7658,7 +7683,11 @@ export class Game {
       this.world.update(realDt, time);
       this.fx.update(realDt);
       this.updateFriend(realDt, time);
-      if (this.ending && this.ending.t >= this.ending.dur) {
+      // Победная реплика и субтитр ролика должны дозвучать до конца: держим финальный
+      // кадр у забора, пока голос не смолкнет (с потолком ожидания)
+      const tailWin = this.ending && this.ending.t >= this.ending.dur ? this.voiceTail() : 0;
+      const holdWin = tailWin > 0.08 && this.ending.t < this.ending.dur + 8;
+      if (this.ending && this.ending.t >= this.ending.dur && !holdWin) {
         this.ending = null;
         if (this.avatar) this.avatar.group.visible = false;
         this.showScreen('result');
@@ -7722,7 +7751,16 @@ export class Game {
       }
       // После укуса другу хватает пары секунд на песке, дольше ждать нечего
       if (this.deathBiteT >= 0 && this.deathDur > this.deathBiteT + DEATH.fallT + 2.4) {
-        this.deathDur = this.deathBiteT + DEATH.fallT + 2.4;
+        this.deathDur = Math.max(this.deathBiteT + DEATH.fallT + 2.4, this.deathT + DEATH.fadeT);
+      }
+      // Запись не обрываем посреди фразы: пока звучит или ждёт очереди реплика либо висит
+      // субтитр ролика, затемнение не начинается и финал откладывается. Потолок по времени
+      // нужен, чтобы зависший голос не оставил игрока на экране гибели навсегда
+      if (this.deathT < 24) {
+        const tail = this.voiceTail();
+        if (this.deathT >= this.deathDur - DEATH.fadeT && tail > 0.08) {
+          this.deathDur = Math.max(this.deathDur, this.deathT + DEATH.fadeT + tail + 0.18);
+        }
       }
       // Затемнение в конце записи и обрыв на экране «ТЕБЯ СЪЕЛИ»
       if (this.recorder) {

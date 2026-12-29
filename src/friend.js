@@ -98,13 +98,13 @@ export const QTE_DODGE_T = 0.56;
 // KNOCK_AIR - сколько герой скачет до последнего приземления, HIT_T - полное время
 // отлёта с подъёмом на ноги (HIT_LAND_AT - доля HIT_T до последнего приземления).
 export const KNOCK = {
-  v0: 14.2,         // горизонтальный толчок: злой разгон спиной вперёд, а не вверх
-  decel: 2.3,
+  v0: 19.0,         // горизонтальный толчок: злой разгон спиной вперёд, а не вверх
+  decel: 2.4,
   g: 26,
-  vy0: 4.6,         // ниже и площе: импульс уходит назад, а не в небо
-  rest: 0.52,
+  vy0: 5.0,         // ниже и площе: импульс уходит назад, а не в небо
+  rest: 0.55,
   minVy: 0.95,
-  recover: 0.30,
+  recover: 1.05,    // после приземления герой реально встаёт на ноги (см. getUpApply)
   bounce: 0.62,
 };
 export const KNOCK_HOPS = [];
@@ -179,9 +179,15 @@ const RAG = {
   sub: 1 / 80,      // максимальный шаг подшага, с
   flailHit: 11.5,   // рывки конечностей в полёте после укуса, м/с2
   flailDeath: 15,   // то же при смертельном укусе: дрыгается сильнее
-  getUp: 0.44,      // плавный подъём из рэгдолла в стойку после несмертельного укуса, с
+  getUp: 0.44,      // запасной плавный переход из рэгдолла в стойку, если подъём не успел
+  settle: 0.16,     // сколько тело ещё досыпает на песке после последнего приземления, с
   preRoll: 0.05,    // предролл в момент укуса: стоп-кадр уже показывает реакцию тела
 };
+// Подъём на ноги после несмертельного укуса: с момента последнего приземления тело
+// ещё RAG.settle секунд досыпает в рэгдолле, затем замороженная поза по ключевым
+// кадрам переходит в упор на четвереньках, глубокий присед, вставание и стойку.
+const GETUP_T0 = KNOCK_AIR + RAG.settle;
+const GETUP_DUR = Math.max(0.4, KNOCK.end - GETUP_T0);
 // Стойка скелета в локальных координатах модели (лицо в -Z, рост 1.8 м):
 // [x, y, z, масса, радиус столкновения с песком]
 const RAG_REST = [
@@ -1941,6 +1947,32 @@ export function createAvatar(scene) {
   head.add(box(0.245, 0.018, 0.16, capDark, 0, 0.217, 0.21));
   head.add(lowCyl(0.025, 0.025, 0.026, capDark, 0, 0.354, 0.006, 6));
   head.add(box(0.072, 0.036, 0.012, white, 0, 0.288, -0.154));
+
+  // Налобный фонарь на кепке: тёмный ремень вокруг тульи, корпус на лбу и светящаяся
+  // линза. Днём спрятан, ночью горит и на модели (её снимает оператор), и на камере
+  // на лбу. Луч света идёт вперёд (лицо смотрит в -Z), без теней.
+  const lampShell = mat(0x24282e, { roughness: 0.45, metalness: 0.35 });
+  const lampLensMat = mat(0xfff3c8, { roughness: 0.25, emissive: 0xffdf8a, emissiveIntensity: 0.05 });
+  const headLamp = new THREE.Group();
+  headLamp.name = 'avatarHeadLamp';
+  headLamp.visible = false;
+  headLamp.add(lowCyl(0.154, 0.162, 0.036, lampShell, 0, 0.3, 0.006, 8));
+  headLamp.add(box(0.1, 0.062, 0.038, lampShell, 0, 0.302, -0.158));
+  headLamp.add(lowCyl(0.036, 0.041, 0.026, lampShell, 0, 0.302, -0.184, 8));
+  const lampLens = lowCyl(0.034, 0.034, 0.01, lampLensMat, 0, 0.302, -0.2, 8);
+  lampLens.rotation.x = Math.PI / 2;
+  headLamp.add(lampLens);
+  const lampLight = new THREE.SpotLight(0xffe6b0, 0, 20, 0.6, 0.7, 1.6);
+  lampLight.name = 'avatarHeadLampLight';
+  lampLight.castShadow = false;
+  lampLight.visible = false;
+  lampLight.position.set(0, 0.302, -0.2);
+  const lampTarget = new THREE.Object3D();
+  lampTarget.position.set(0, -0.05, -6);
+  lampLight.target = lampTarget;
+  headLamp.add(lampLight);
+  headLamp.add(lampTarget);
+  head.add(headLamp);
   upper.add(head);
 
   // Группы повреждений: отдельные узлы, чтобы их можно было включать по числу укусов
@@ -2502,7 +2534,7 @@ export function createAvatar(scene) {
       mw += p.m;
     }
     cmx /= mw; cmy /= mw; cmz /= mw;
-    const spin = (isDeath ? 10.0 : 9.0) + Math.random() * 2.6;
+    const spin = (isDeath ? 12.0 : 11.0) + Math.random() * 3.0;
     const roll = rollSide * ((isDeath ? 1.5 : 1.1) + Math.random() * 1.8);
     const yawW = (Math.random() - 0.5) * (isDeath ? 3.2 : 2.4);
     // ось кувырка через спину: cross(UP, dir) = (dz, 0, -dx)
@@ -2553,9 +2585,8 @@ export function createAvatar(scene) {
     outQ.copy(parentQ).invert().multiply(_ragQA);
   };
 
-  // Наложение позы рэгдолла на скелет. w < 1 - плавный переход от процедурной позы
-  // (подъём после укуса); при смерти w = 1 и оторванные части не трогаем.
-  const ragApply = (w, dead) => {
+  // Расчёт позы рэгдолла в кватернионы суставов (без применения к скелету).
+  const ragSolve = () => {
     const pel = ragP[0];
     const ch = ragP[1];
     const hd = ragP[2];
@@ -2590,7 +2621,12 @@ export function createAvatar(scene) {
     ragLimbQ(10, 11, _ragQKnL, _ragQHipL);
     ragLimbQ(12, 13, _ragQHipR, _ragIdQ);
     ragLimbQ(13, 14, _ragQKnR, _ragQHipR);
+  };
 
+  // Наложение позы рэгдолла на скелет. w < 1 - плавный переход от процедурной позы;
+  // при смерти w = 1 и оторванные части не трогаем.
+  const ragApply = (w, dead) => {
+    ragSolve();
     if (dead) {
       // торс оторван и летит в пасть - весь root уже чужой, не перезаписываем
       if (deathChunks.has('torso')) return;
@@ -2659,8 +2695,159 @@ export function createAvatar(scene) {
     }
   };
 
+  // ------------------------------------------------------------
+  //  ПОДЪЁМ НА НОГИ ПОСЛЕ ПИНКА
+  // ------------------------------------------------------------
+  // После последнего приземления рэгдолл замирает, его поза снимается в guSnap, и дальше
+  // герой встаёт по ключевым кадрам: лежит -> упор на четвереньках -> глубокий присед
+  // -> выпрямляется -> процедурная стойка с лопатой. Руки берутся за лопату к приседу.
+  const _guE = new THREE.Euler();
+  const guEulerQ = (out, x, y = 0, z = 0) => out.setFromEuler(_guE.set(x, y, z, 'XYZ'));
+  const makeGuKey = (o) => ({
+    off: o.off,
+    rr: o.rr || [0, 0, 0],
+    up: o.up, hd: o.hd,
+    shL: o.shL, elL: o.elL || 0, shR: o.shR, elR: o.elR || 0,
+    hipL: o.hipL, knL: o.knL, ftL: o.ftL || 0,
+    hipR: o.hipR, knR: o.knR, ftR: o.ftR || 0,
+  });
+  // Упор на четвереньках: таз над песком, колени под собой, ладони впереди, голова поднята
+  const GU_PRONE = makeGuKey({
+    off: [0, -0.34, 0.06], rr: [-0.1, 0, 0],
+    up: [-1.16, 0.08, 0], hd: [0.72, 0, 0],
+    shL: [1.36, 0.28, -0.18], elL: 0.12, shR: [1.36, -0.28, 0.18], elR: 0.12,
+    hipL: [0.12, -0.04, 0.03], knL: -1.72, ftL: 1.2,
+    hipR: [0.12, 0.04, -0.03], knR: -1.72, ftR: 1.2,
+  });
+  // Глубокий присед на одном колене: левая голень на песке, правая стопа впереди
+  const GU_CROUCH = makeGuKey({
+    off: [0, -0.4, 0.02], rr: [-0.12, 0, 0],
+    up: [-0.62, 0.12, 0.02], hd: [0.42, -0.05, 0],
+    shL: [1.15, 0.2, -0.35], elL: 0.25, shR: [0.95, -0.25, 0.3], elR: 0.55,
+    hipL: [0.35, -0.04, 0.04], knL: -1.85, ftL: 1.15,
+    hipR: [1.28, 0.05, -0.03], knR: -1.62, ftR: 0.55,
+  });
+  // Выпрямляется: колени ещё согнуты, корпус подаётся вперёд
+  const GU_RISE = makeGuKey({
+    off: [0, -0.16, 0], rr: [-0.05, 0, 0],
+    up: [-0.28, 0.06, 0], hd: [0.12, 0, 0],
+    shL: [0.55, 0.22, -0.42], elL: 0.5, shR: [0.45, -0.22, 0.42], elR: 0.6,
+    hipL: [0.55, -0.02, 0], knL: -0.95, ftL: 0.35,
+    hipR: [0.65, 0.02, 0], knR: -1.05, ftR: 0.35,
+  });
+  const guNewPose = () => ({
+    pos: new THREE.Vector3(), q: new THREE.Quaternion(),
+    up: new THREE.Quaternion(), hd: new THREE.Quaternion(),
+    shL: new THREE.Quaternion(), elL: new THREE.Quaternion(),
+    shR: new THREE.Quaternion(), elR: new THREE.Quaternion(),
+    hipL: new THREE.Quaternion(), knL: new THREE.Quaternion(), ftL: new THREE.Quaternion(),
+    hipR: new THREE.Quaternion(), knR: new THREE.Quaternion(), ftR: new THREE.Quaternion(),
+  });
+  const guSnap = guNewPose();
+  const _guK = guNewPose();
+  const _guT = guNewPose();
+  const _guP = guNewPose();
+  const _guCurPos = new THREE.Vector3();
+  const _guCurQ = new THREE.Quaternion();
+  let guFrozen = false;
+  const guEase = (x) => {
+    const t = clamp(x, 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+  const guFillKey = (key, st, out) => {
+    const cy = Math.cos(st.yaw);
+    const sy = Math.sin(st.yaw);
+    const o = key.off;
+    out.pos.set(st.x + o[0] * cy + o[2] * sy, o[1], st.z - o[0] * sy + o[2] * cy);
+    out.q.setFromEuler(_guE.set(key.rr[0], st.yaw + key.rr[1], key.rr[2], 'YXZ'));
+    guEulerQ(out.up, key.up[0], key.up[1], key.up[2]);
+    guEulerQ(out.hd, key.hd[0], key.hd[1], key.hd[2]);
+    guEulerQ(out.shL, key.shL[0], key.shL[1], key.shL[2]);
+    guEulerQ(out.elL, key.elL);
+    guEulerQ(out.shR, key.shR[0], key.shR[1], key.shR[2]);
+    guEulerQ(out.elR, key.elR);
+    guEulerQ(out.hipL, key.hipL[0], key.hipL[1], key.hipL[2]);
+    guEulerQ(out.knL, key.knL);
+    guEulerQ(out.ftL, key.ftL);
+    guEulerQ(out.hipR, key.hipR[0], key.hipR[1], key.hipR[2]);
+    guEulerQ(out.knR, key.knR);
+    guEulerQ(out.ftR, key.ftR);
+    return out;
+  };
+  const guMix = (a, b, k, out) => {
+    const w = clamp(k, 0, 1);
+    out.pos.lerpVectors(a.pos, b.pos, w);
+    out.q.slerpQuaternions(a.q, b.q, w);
+    out.up.slerpQuaternions(a.up, b.up, w);
+    out.hd.slerpQuaternions(a.hd, b.hd, w);
+    out.shL.slerpQuaternions(a.shL, b.shL, w);
+    out.elL.slerpQuaternions(a.elL, b.elL, w);
+    out.shR.slerpQuaternions(a.shR, b.shR, w);
+    out.elR.slerpQuaternions(a.elR, b.elR, w);
+    out.hipL.slerpQuaternions(a.hipL, b.hipL, w);
+    out.knL.slerpQuaternions(a.knL, b.knL, w);
+    out.ftL.slerpQuaternions(a.ftL, b.ftL, w);
+    out.hipR.slerpQuaternions(a.hipR, b.hipR, w);
+    out.knR.slerpQuaternions(a.knR, b.knR, w);
+    out.ftR.slerpQuaternions(a.ftR, b.ftR, w);
+    return out;
+  };
+  // Замороженный рэгдолл -> ключевые позы -> процедурная стойка. u = 0..1 по GETUP_DUR.
+  const getUpApply = (u, st) => {
+    const kU = clamp(u, 0, 1);
+    let bodyK = 0;
+    if (kU < 0.34) {
+      guFillKey(GU_PRONE, st, _guK);
+      guMix(guSnap, _guK, guEase(kU / 0.34), _guP);
+    } else if (kU < 0.68) {
+      guFillKey(GU_PRONE, st, _guT);
+      guFillKey(GU_CROUCH, st, _guK);
+      guMix(_guT, _guK, guEase((kU - 0.34) / 0.34), _guP);
+    } else {
+      guFillKey(GU_CROUCH, st, _guT);
+      guFillKey(GU_RISE, st, _guK);
+      guMix(_guT, _guK, guEase((kU - 0.68) / 0.2), _guP);
+      if (kU > 0.88) bodyK = guEase((kU - 0.88) / 0.12);
+    }
+    const armK = guEase((kU - 0.46) / 0.28);
+    // Внимание: для кватернионов нужен именно _guCurQ (Quaternion), а не _guCurPos (Vector3):
+    // slerp читает qb._x/_y/_z/_w, и вектор давал NaN на всей последней стадии подъёма
+    _guCurPos.copy(root.position);
+    root.position.lerpVectors(_guP.pos, _guCurPos, bodyK);
+    _guCurQ.copy(root.quaternion);
+    root.quaternion.slerpQuaternions(_guP.q, _guCurQ, bodyK);
+    _guCurQ.copy(upper.quaternion);
+    upper.quaternion.slerpQuaternions(_guP.up, _guCurQ, bodyK);
+    _guCurQ.copy(head.quaternion);
+    head.quaternion.slerpQuaternions(_guP.hd, _guCurQ, bodyK);
+    _guCurQ.copy(legL.hip.quaternion);
+    legL.hip.quaternion.slerpQuaternions(_guP.hipL, _guCurQ, bodyK);
+    _guCurQ.copy(legL.knee.quaternion);
+    legL.knee.quaternion.slerpQuaternions(_guP.knL, _guCurQ, bodyK);
+    _guCurQ.copy(legL.foot.quaternion);
+    legL.foot.quaternion.slerpQuaternions(_guP.ftL, _guCurQ, bodyK);
+    _guCurQ.copy(legR.hip.quaternion);
+    legR.hip.quaternion.slerpQuaternions(_guP.hipR, _guCurQ, bodyK);
+    _guCurQ.copy(legR.knee.quaternion);
+    legR.knee.quaternion.slerpQuaternions(_guP.knR, _guCurQ, bodyK);
+    _guCurQ.copy(legR.foot.quaternion);
+    legR.foot.quaternion.slerpQuaternions(_guP.ftR, _guCurQ, bodyK);
+    _guCurQ.copy(armL.shoulder.quaternion);
+    armL.shoulder.quaternion.slerpQuaternions(_guP.shL, _guCurQ, armK);
+    _guCurQ.copy(armL.elbow.quaternion);
+    armL.elbow.quaternion.slerpQuaternions(_guP.elL, _guCurQ, armK);
+    _guCurQ.copy(armR.shoulder.quaternion);
+    armR.shoulder.quaternion.slerpQuaternions(_guP.shR, _guCurQ, armK);
+    _guCurQ.copy(armR.elbow.quaternion);
+    armR.elbow.quaternion.slerpQuaternions(_guP.elR, _guCurQ, armK);
+    armL.wrist.quaternion.slerp(_ragIdQ, armK);
+    armR.wrist.quaternion.slerp(_ragIdQ, armK);
+  };
+
   const avatar = {
     group: root,
+    headLamp,
+    headLampLight: lampLight,
 
     reset() {
       restoreChunks();
@@ -2670,6 +2857,11 @@ export function createAvatar(scene) {
       ragBlend = 0;
       ragPrevT = -1;
       ragTime = 0;
+      guFrozen = false;
+      headLamp.visible = false;
+      lampLight.visible = false;
+      lampLight.intensity = 0;
+      lampLensMat.emissiveIntensity = 0.05;
       root.visible = true;
       root.scale.setScalar(1);
       moveK = 0;
@@ -2725,7 +2917,16 @@ export function createAvatar(scene) {
       // (sim) времени, чтобы слоу-мо и стоп-кадр не ломали физику. После несмертельного
       // укуса, когда p.hitT обнуляется, тело ещё RAG.getUp секунд плавно встаёт в стойку.
       const inHit = !st.dead && st.hitT >= 0;
+      const gettingUp = inHit && st.hitT >= GETUP_T0;
+      const gu = gettingUp ? clamp((st.hitT - GETUP_T0) / GETUP_DUR, 0, 1) : 0;
+      // Налобный фонарь: ночью горит на модели и светит вперёд, пока герой жив
+      const lampOn = !!st.night && !st.dead;
+      headLamp.visible = lampOn;
+      lampLight.visible = lampOn;
+      lampLight.intensity = lampOn ? 26 : 0;
+      lampLensMat.emissiveIntensity = lampOn ? 2.2 : 0.05;
       if (st.dead) {
+        guFrozen = false;
         const dT0 = st.deathT || 0;
         if (!ragActive || !ragDeath || ragPrevT < 0 || dT0 < ragPrevT - 0.05) {
           ragInit(st, true);
@@ -2737,30 +2938,66 @@ export function createAvatar(scene) {
         }
         ragBlend = 1;
       } else if (inHit) {
-        if (!ragActive || ragDeath || ragPrevT < 0 || st.hitT < ragPrevT - 0.05) {
-          ragInit(st, false);
-          ragPrevT = st.hitT;
+        const restart = !ragActive || ragDeath || ragPrevT < 0 || st.hitT < ragPrevT - 0.05;
+        if (st.hitT < GETUP_T0) {
+          // Полёт и приземление: тело полностью ведёт рэгдолл
+          guFrozen = false;
+          if (restart) {
+            ragInit(st, false);
+            ragPrevT = st.hitT;
+          } else {
+            const dT = clamp(st.hitT - ragPrevT, 0, 0.05);
+            ragPrevT = st.hitT;
+            if (dT > 0) ragStep(dT, st, false);
+          }
+          ragBlend = 1;
         } else {
-          const dT = clamp(st.hitT - ragPrevT, 0, 0.05);
+          // Тело досыпало: замораживаем позу рэгдолла и встаём по ключевым кадрам
+          if (!guFrozen || restart) {
+            if (restart) {
+              ragInit(st, false);
+              ragPrevT = st.hitT;
+            } else {
+              const dT = clamp(st.hitT - ragPrevT, 0, 0.05);
+              if (dT > 0) ragStep(dT, st, false);
+            }
+            ragSolve();
+            guSnap.pos.copy(_ragRootPos);
+            guSnap.q.copy(_ragRootQ);
+            guSnap.up.copy(_ragIdQ);
+            guSnap.hd.copy(_ragQHead);
+            guSnap.shL.copy(_ragQShL);
+            guSnap.elL.copy(_ragQElL);
+            guSnap.shR.copy(_ragQShR);
+            guSnap.elR.copy(_ragQElR);
+            guSnap.hipL.copy(_ragQHipL);
+            guSnap.knL.copy(_ragQKnL);
+            guSnap.hipR.copy(_ragQHipR);
+            guSnap.knR.copy(_ragQKnR);
+            guSnap.ftL.identity();
+            guSnap.ftR.identity();
+            guFrozen = true;
+          }
           ragPrevT = st.hitT;
-          if (dT > 0) ragStep(dT, st, false);
+          ragBlend = 0;
         }
-        ragBlend = 1;
       } else if (ragActive && !ragDeath) {
-        // Укус кончился: тело ещё досыпает на песке и встаёт в стойку
+        // Укус кончился раньше, чем герой встал (пропуск кадров): досыпаем и встаём разом
         ragPrevT = -1;
+        guFrozen = false;
         ragBlend = Math.max(0, ragBlend - stepDt / RAG.getUp);
         ragStep(clamp(dt, 0, 0.05), st, false);
         if (ragBlend <= 0) ragActive = false;
       } else {
         ragPrevT = -1;
+        guFrozen = false;
         if (ragDeath) {
           ragActive = false;
           ragDeath = false;
           ragBlend = 0;
         }
       }
-      if (!st.dead && ragBlend > 0.35) shovel.visible = false;
+      if (!st.dead && (ragBlend > 0.35 || (gettingUp && gu < 0.7))) shovel.visible = false;
       const crT = clamp(st.crouch || 0, 0, 1);
       const climbRaw = typeof st.climb === 'number' ? st.climb : -1;
       const climbing = climbRaw >= 0;
@@ -2963,7 +3200,7 @@ export function createAvatar(scene) {
       let hitSpin = 0;
       let hitArc = 0;
       let landK = 0;
-      if (st.hitT >= 0) {
+      if (st.hitT >= 0 && st.hitT < GETUP_T0) {
         const t = st.hitT;
         const ka = knockAt(t);
         const h = clamp(t / HIT_T, 0, 1);
@@ -3449,7 +3686,7 @@ export function createAvatar(scene) {
         const pyBase = -crouchHit + bob + lift + hop + climbDropY;
         const yawR = st.yaw + rootYawClimb + qteAim + 0.18 * hitShake + dodgeDir * 0.42 * dodgeK;
         const rollR = tiltZ + rootRollClimb + 0.07 * Math.sin(time * 0.72 + 0.3) * idle + 0.2 * hitShake;
-        if (st.hitT >= 0) {
+        if (st.hitT >= 0 && st.hitT < GETUP_T0) {
           // Отлёт от укуса: центр тяжести идёт за игроком (st.x/st.z), а модель
           // откидывается назад вокруг него по дуге, не уходя головой в песок.
           const centerY = 0.9 + pyBase + hitArc;
@@ -3473,6 +3710,8 @@ export function createAvatar(scene) {
       if (ragBlend > 0) {
         if (st.dead) ragApply(1, true);
         else ragApply(ragBlend, false);
+      } else if (gettingUp) {
+        getUpApply(gu, st);
       }
       // Оторванные крокодилами части тела: полёт в пасть, болтанка в челюстях,
       // проглатывание. Идёт после рэгдолла: часть отрывается уже из его позы.
