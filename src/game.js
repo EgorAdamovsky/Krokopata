@@ -658,8 +658,8 @@ export class Game {
     const desc = this.dom.modeDesc;
     const info = list[this.gameMode] || list.normal;
     if (desc && info) desc.textContent = info.desc;
-    const startLabel = document.getElementById('btnStartLabel');
-    if (startLabel) startLabel.textContent = TEXTS.modes.button || TEXTS.title.start;
+    const startBtn = document.getElementById('btnStart');
+    if (startBtn) startBtn.setAttribute('aria-label', TEXTS.modes.button || TEXTS.title.start);
     // Камеру ролика не прячем: в селфи налобный вариант просто становится недоступным
     this.updateClipCamBtn();
   }
@@ -2269,6 +2269,12 @@ export class Game {
     d.btnStart.addEventListener('click', () => {
       this.sound.unlock();
       this.startNewGame({ intro: true });
+    });
+    // Кнопка запуска — всё название «КРОКОПАТА» с треугольником: клик по любой его части стартует игру
+    const titleLogo = document.querySelector('.logo');
+    titleLogo?.addEventListener('click', (e) => {
+      if (e.target === d.btnStart || d.btnStart.contains(e.target)) return;
+      d.btnStart.click();
     });
     d.btnHelp.addEventListener('click', () => {
       const open = d.controlsPanel.classList.toggle('hidden') === false;

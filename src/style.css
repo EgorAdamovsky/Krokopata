@@ -1483,6 +1483,23 @@ button {
   flex-direction: column;
   align-items: flex-start;
   margin: calc(var(--logo-size) * 0.07) 0 0;
+  /* Всё название целиком — кнопка запуска */
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+.logo:active {
+  transform: translateY(2px);
+}
+
+.logo:has(#btnStart:focus-visible) {
+  outline: 3px solid var(--cream);
+  outline-offset: 6px;
+  border-radius: 14px;
+}
+
+.logo:hover .logo__line {
+  filter: brightness(1.05);
 }
 
 /* В белорусской локали верхняя строка «КРАКА» чуть уже «КРОКО»: коэффициент свой,
@@ -1505,6 +1522,9 @@ html[lang='be'] .logo {
 }
 
 .logo__line--top {
+  /* Буквы сдвинуты вправо на свой правый просвет, чтобы видимый край «О» совпадал
+     с правой линией меню (у transformed-бокса край врёт на пару пикселей). */
+  transform: translateX(calc(var(--logo-size) * 0.033)) rotate(-1.6deg) skewX(-3deg);
   color: var(--sand);
 }
 
@@ -1513,84 +1533,74 @@ html[lang='be'] .logo {
   margin-left: 0.06em;
 }
 
-/* Строка «ПАТА» и кнопка запуска рядом с ней: вместе по ширине ровно как «КРОКО» */
+/* Строка «ПАТА» и кнопка запуска рядом с ней: вместе по ширине ровно как «КРОКО».
+   Кнопка не плашка, а продолжение леттеринга: та же строка, что «ПАТА», только
+   с треугольником-плеем вместо буквы. */
 .logo__bottom {
   display: flex;
   align-items: stretch;
-  gap: calc(var(--logo-size) * 0.04);
+  gap: calc(var(--logo-size) * 0.02);
   width: 100%;
 }
 
-/* Кнопка «В ЭФИР» — часть логотипа, а не отдельная карточка: та же толстая тёмная
-   обводка и объёмная тень, что у букв, жёлтая заливка верхней строки, коралловый
-   треугольник-плей в тёмной обводке (цвет нижней строки). */
+/* От «В ЭФИР» остался только треугольник-плей — в стиле логотипа: коралловый,
+   с той же толстой тёмной обводкой, объёмной тенью и наклоном, что у букв.
+   Кнопка занимает остаток строки «ПАТА», прижата к правому краю колонки; кликабельно
+   всё название «КРОКОПАТА» (обработчик на .logo). */
 .title-start {
   flex: 1 1 auto;
   min-width: 0;
   align-self: stretch;
   margin: 0;
   display: inline-flex;
-  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: calc(var(--logo-size) * 0.03);
-  padding: calc(var(--logo-size) * 0.03) calc(var(--logo-size) * 0.02);
-  border: calc(var(--logo-size) * 0.036) solid #2a120a;
-  border-radius: calc(var(--logo-size) * 0.13);
-  background: linear-gradient(180deg, #ffe27a 0%, #ffc233 46%, #ff9a2e 100%);
-  color: #2a120a;
-  font-size: calc(var(--logo-size) * 0.15);
-  line-height: 1;
-  letter-spacing: 0.01em;
-  white-space: nowrap;
-  text-align: center;
-  box-shadow:
-    0 calc(var(--logo-size) * 0.05) 0 #2a120a,
-    0 calc(var(--logo-size) * 0.15) calc(var(--logo-size) * 0.24) rgba(0, 0, 0, 0.45),
-    inset 0 calc(var(--logo-size) * 0.02) 0 rgba(255, 255, 255, 0.5);
+  justify-content: flex-end;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.title-start:focus-visible {
+  outline: none;
 }
 
 .title-start__play {
   display: block;
   flex: none;
-  width: calc(var(--logo-size) * 0.48);
-  height: calc(var(--logo-size) * 0.48);
-  transition: transform 0.14s ease;
+  width: calc(var(--logo-size) * 0.5);
+  height: calc(var(--logo-size) * 0.5);
+  overflow: visible;
+  transform: rotate(-1.6deg) skewX(-3deg);
+  transform-origin: left center;
+  filter: drop-shadow(0 calc(var(--logo-size) * 0.045) 0 #2a120a) drop-shadow(0 calc(var(--logo-size) * 0.1) calc(var(--logo-size) * 0.1) rgba(0, 0, 0, 0.45));
+  transition: transform 0.14s ease, filter 0.14s ease;
 }
 
 .title-start__play path {
   fill: var(--coral);
   stroke: #2a120a;
-  stroke-width: 3.6;
+  stroke-width: 1.9;
   stroke-linejoin: round;
 }
 
-.title-start:hover {
-  transform: translateY(-2px) scale(1.02);
-  filter: brightness(1.04);
-  box-shadow:
-    0 calc(var(--logo-size) * 0.07) 0 #2a120a,
-    0 calc(var(--logo-size) * 0.18) calc(var(--logo-size) * 0.26) rgba(0, 0, 0, 0.48),
-    inset 0 calc(var(--logo-size) * 0.02) 0 rgba(255, 255, 255, 0.5);
+.logo:hover .title-start__play {
+  transform: rotate(-1.6deg) skewX(-3deg) translateX(calc(var(--logo-size) * 0.025)) scale(1.04);
+  filter: drop-shadow(0 calc(var(--logo-size) * 0.045) 0 #2a120a) drop-shadow(0 calc(var(--logo-size) * 0.1) calc(var(--logo-size) * 0.14) rgba(0, 0, 0, 0.5)) brightness(1.06);
 }
 
-.title-start:hover .title-start__play {
-  transform: translateX(calc(var(--logo-size) * 0.025));
-}
-
-.title-start:active {
-  transform: translateY(2px) scale(0.99);
-  box-shadow:
-    0 calc(var(--logo-size) * 0.018) 0 #2a120a,
-    0 calc(var(--logo-size) * 0.06) calc(var(--logo-size) * 0.14) rgba(0, 0, 0, 0.4),
-    inset 0 calc(var(--logo-size) * 0.02) 0 rgba(255, 255, 255, 0.4);
+.logo:active .title-start__play {
+  transform: rotate(-1.6deg) skewX(-3deg) translateY(2px) scale(0.98);
+  filter: drop-shadow(0 calc(var(--logo-size) * 0.02) 0 #2a120a) drop-shadow(0 calc(var(--logo-size) * 0.05) calc(var(--logo-size) * 0.08) rgba(0, 0, 0, 0.4));
 }
 
 /* Блок режимов: чипы и описание вместе, в аккуратной рамке, чтобы было ясно, что описание к ним */
 .mode-panel {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: stretch;
   gap: 7px;
   width: 100%;
   max-width: 100%;
@@ -1601,18 +1611,22 @@ html[lang='be'] .logo {
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
-/* Выбор режима на титуле: ряд компактных карточек, выбранная подсвечена */
+/* Выбор режима на титуле: кнопки поровну делят ширину панели на 6 колонок,
+   выбранная подсвечена */
 .mode-picker {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 6px;
+  width: 100%;
 }
 
 .mode-chip {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  padding: 7px 11px 6px;
+  min-width: 0;
+  padding: 7px 6px 6px;
   border-radius: 11px;
   border: 1px solid rgba(255, 222, 164, 0.22);
   background: rgba(20, 11, 7, 0.6);
@@ -1620,7 +1634,7 @@ html[lang='be'] .logo {
   font-family: var(--body);
   font-size: 11.5px;
   font-weight: 800;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   line-height: 1.1;
   cursor: pointer;
   white-space: nowrap;
@@ -1650,6 +1664,7 @@ html[lang='be'] .logo {
   font-size: 12px;
   line-height: 1.35;
   font-weight: 600;
+  text-align: center;
   color: rgba(247, 227, 193, 0.86);
 }
 
@@ -2445,6 +2460,24 @@ html[lang='be'] .logo {
     right: 0;
   }
 
+}
+
+/* Колонка уже обычной (низкий экран): кнопки режимов остаются в шесть колонок,
+   но текст и отступы чуть компактнее, чтобы «ОБЫЧНЫЙ» влезал */
+@container (min-width: 500px) and (max-width: 580px) {
+  .mode-chip {
+    gap: 3px;
+    padding: 7px 3px 6px;
+    font-size: 10.5px;
+    letter-spacing: 0.03em;
+  }
+}
+
+/* Узкий портрет: шесть кнопок режимов не влезают в строку, раскладываем в две по три */
+@media (max-width: 560px) {
+  .mode-picker {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 680px) {
@@ -4166,7 +4199,7 @@ a.title-kicker:hover {
 
   /* Альбомный телефон: титул ужат по высоте, чтобы все кнопки влезали без прокрутки.
      Логотип считается от высоты экрана, а не от ширины (иначе на 667x375 он занимал полэкрана),
-     кнопки идут компактным блоком: «В ЭФИР» и ряд из трёх малых */
+     кнопки идут компактным блоком: треугольник у «ПАТА» и ряд из трёх малых */
   #app.is-mobile .screen--title {
     padding: calc(10px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) 10px calc(16px + env(safe-area-inset-left, 0px));
   }
@@ -4175,19 +4208,26 @@ a.title-kicker:hover {
     gap: 6px;
   }
 
-  /* Альбомный телефон: логотип снова двумя строками, «В ЭФИР» отдельной широкой кнопкой под ним */
-  #app.is-mobile .screen--title .logo,
-  #app.is-mobile .screen--title .logo__bottom {
-    display: contents;
+  /* Альбомный телефон: логотип двумя строками, треугольник-плей — сразу после «ПАТА» */
+  #app.is-mobile .screen--title .logo {
+    --logo-size: clamp(40px, 12vh, 64px);
   }
 
   #app.is-mobile .screen--title .logo__line {
-    font-size: clamp(40px, 12vh, 64px);
+    font-size: var(--logo-size);
+  }
+
+  #app.is-mobile .screen--title .logo__bottom {
+    width: auto;
+    align-items: center;
+    gap: calc(var(--logo-size) * 0.06);
+  }
+
+  #app.is-mobile .screen--title .title-start {
+    flex: none;
   }
 
   #app.is-mobile .screen--title .title-kicker { order: 0; }
-  #app.is-mobile .screen--title .logo__line--top { order: 1; }
-  #app.is-mobile .screen--title .logo__line--bottom { order: 2; }
   #app.is-mobile .screen--title .mode-panel {
     order: 3;
     padding: 4px 6px 5px;
@@ -4195,28 +4235,9 @@ a.title-kicker:hover {
     border-radius: 10px;
   }
   #app.is-mobile .screen--title .clip-cam-row { order: 4; }
-  #app.is-mobile .screen--title .title-start { order: 5; }
   #app.is-mobile .screen--title .title-actions { order: 6; }
   #app.is-mobile .screen--title .controls-panel { order: 7; }
   #app.is-mobile .screen--title .title-meta-row { order: 8; }
-
-  #app.is-mobile .screen--title .title-start {
-    flex: none;
-    flex-direction: row;
-    width: 100%;
-    gap: 8px;
-    margin: 0 0 4px;
-    padding: 8px 18px;
-    border-radius: 12px;
-    border-width: 3px;
-    font-size: 20px;
-    box-shadow: 0 4px 0 #2a120a, 0 8px 14px rgba(0, 0, 0, 0.4), inset 0 2px 0 rgba(255, 255, 255, 0.45);
-  }
-
-  #app.is-mobile .screen--title .title-start__play {
-    width: 22px;
-    height: 22px;
-  }
 
   /* Альбомный телефон: режимы идут одной компактной строкой */
   #app.is-mobile .screen--title .mode-picker {
