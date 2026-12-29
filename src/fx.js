@@ -520,6 +520,51 @@ export class FX {
     this.burst(PARTICLE_COLORS.stink, pos, { count, speed: 0.8, speedMin: 0.1, up: 1.4, upVar: 0.6, size: [0.05, 0.1], life: [0.8, 1.4], gravity: -0.7, bounce: false, drag: 1.4, spread: 0.6 });
   }
 
+  // Завеса после броска: из точки попадания поперёк линии броска поднимается стена
+  // песка (или зелёной вони для говна). Клубы вспухают разом по фронту, ползут вверх
+  // и расходятся в стороны — удар читается как накрывшая цель волна, даже если
+  // сам крокодил далеко или его закрыл экран.
+  throwCurtain(pos, isPoop = false) {
+    const cols = isPoop
+      ? [0x6b4423, 0x7d512b, 0x9bb85a, 0x8a6b2f, 0x7ea24a]
+      : [0xe8b567, 0xd59b4f, 0xf2c983, 0xc98e45, 0xf6dfa6];
+    const dir = _v.copy(pos).sub(this.camera.position);
+    dir.y = 0;
+    if (dir.lengthSq() < 1e-4) dir.set(0, 0, -1);
+    dir.normalize();
+    const sx = -dir.z;
+    const sz = dir.x;
+    const n = isPoop ? 8 : 10;
+    const half = isPoop ? 1.2 : 1.5;
+    const baseY = Math.min(pos.y, 0.5);
+    for (let i = 0; i < n; i++) {
+      const f = n > 1 ? (i / (n - 1)) * 2 - 1 : 0;
+      const along = f * half + rand(-0.12, 0.12);
+      const out = f * rand(0.45, 1.0);
+      this._spawnSprite(this.smokeSprites, {
+        x: pos.x + sx * along + dir.x * rand(-0.16, 0.16),
+        y: baseY + rand(0.04, 0.2),
+        z: pos.z + sz * along + dir.z * rand(-0.16, 0.16),
+        vx: sx * out + dir.x * rand(-0.15, 0.2),
+        vy: rand(2.0, 3.3),
+        vz: sz * out + dir.z * rand(-0.15, 0.2),
+        s0: rand(0.6, 1.0),
+        s1: rand(2.0, 3.1),
+        dur: rand(0.95, 1.55),
+        delay: rand(0, 0.06) + Math.abs(f) * 0.05,
+        a: isPoop ? rand(0.5, 0.72) : rand(0.6, 0.82),
+        inT: 0.09,
+        alphaPow: 1.5,
+        ease: 2.2,
+        drag: 1.1,
+        grav: -0.9,
+        c0: pick(cols),
+        c1: pick(cols),
+        spin: rand(-0.6, 0.6),
+      });
+    }
+  }
+
   splash(pos, count = 22) {
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;

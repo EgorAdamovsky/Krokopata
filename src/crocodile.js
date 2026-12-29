@@ -1064,6 +1064,17 @@ export class Crocodile {
     const dist = Math.hypot(dx, dz);
     const targetYaw = Math.atan2(dx, dz);
 
+    // QTE: пока открыта полоса уворота (или выпад ждёт своей очереди), крокодил замирает
+    // на месте с распахнутой пастью. Иначе за супер-слоу-мо он успевал дотянуться и
+    // укусить раньше, чем бегунок доходил до зоны, и QTE проваливалось мгновенно
+    if (this.state === 'lunge' && ctx.holdLunge && ctx.holdLunge.has(this)) {
+      this.mouthTarget = 0.94;
+      this.moving = false;
+      this.animate(dt);
+      this.root.updateMatrixWorld(true);
+      return;
+    }
+
     this.stateTime += dt;
     if (this.flickT > 0) this.flickT = Math.max(0, this.flickT - dt);
     this.moving = false;

@@ -589,17 +589,17 @@ export default {
       title: 'VISITOR REMINDER',
       line1: 'THIS IS A CROCODILE.',
       line2: 'HE IS FASTER THAN HE LOOKS.',
-      line3: 'DO NOT FEED. DO NOT PET. DO NOT CHASE.',
-      line4: 'SMILE WHEN YOU MEET HIM. HE LIKES IT.',
+      line3: 'DO NOT FEED. DO NOT RUN (POINTLESS).',
+      line4: 'SMILE WHEN YOU MEET HIM, LIKE IT IS YOUR LAST TIME',
     },
     arch: {
       kicker: 'CROCOPARK',
       name: '"TOOTHY"',
-      sub: 'CROCODILE ENCLOSURE · CAREFUL, THEY ARE CUTE',
+      sub: 'CROCODILE ENCLOSURE · CAREFUL, THEY BITE!',
     },
     ticket: {
       title: 'TICKETS',
-      sub: 'TICKETS · SOUVENIRS · STICKERS',
+      sub: 'TICKETS · SOUVENIRS · PROSTHETICS',
     },
     signpost: {
       pool: 'POOL',
@@ -611,11 +611,11 @@ export default {
       sub: 'shovels · buckets · sand',
     },
     program: {
-      title: 'TODAY AT THE CROCOPARK',
+      title: 'TODAY AT THE CROCOPARK:',
       feed: '12:00 CROCODILE FEEDING',
-      swim: '15:00 SCHEDULED SWIM',
-      escape: '18:00 KEEPER ESCAPE (IF HE MAKES IT)',
-      note: 'TICKETS ARE NON-REFUNDABLE. SO ARE CROCODILES.',
+      swim: '15:00 CROCODILE SWIMMING',
+      escape: '18:00 CROCODILE FEEDING',
+      note: 'TICKETS AND LIMBS ARE NON-REFUNDABLE',
     },
     backSign: {
       title: 'CROCOPARK "TOOTHY"',

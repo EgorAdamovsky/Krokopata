@@ -443,6 +443,10 @@ export class Game {
     this.qteAimCur = 0;
     this.noiseT = 0;
     this.qte = null;
+    // Крокодилы, которые выпали, пока шло чужое QTE или держалась пауза: их выпад
+    // замирает и ждёт очереди, чтобы игрок не получал укус без полосы
+    this._qtePending = [];
+    this._qteHold = new Set();
     this.counterT = 0;
     this._bossCutsceneSeen = false;
     this._nightCutsceneSeen = false;
@@ -5015,6 +5019,8 @@ export class Game {
         } else {
           this.fx.sandBurst(pr.point, { count: 11, power: 2.4 });
         }
+        // Груз упал в песок (или цель уже нырнула): на месте падения тоже встаёт завеса
+        this.fx.throwCurtain(pr.point, !!pr.poop);
         continue;
       }
 
@@ -5050,6 +5056,8 @@ export class Game {
       this.fx.sandBurst(mouth, { count: 18, power: 4.4 });
       this.fx.ring(mouth, 0xffd166, 1.35, 0.28);
     }
+    // После попадания над крокодилом поднимается завеса песка или вони
+    this.fx.throwCurtain(mouth, isPoop);
 
     let sub = `+${formatScore(pts)}${mult > 1 ? `  ×${mult}` : ''}`;
     if (isPoop) sub += TEXTS.popups.poopFaceTag;
@@ -5105,6 +5113,7 @@ export class Game {
       this.fx.poopBurst(face, this.camera.position);
       this.fx.stinkPuff(face, 8);
       this.fx.ring(face, 0x8a6b2f, 1.3, 0.26);
+      this.fx.throwCurtain(face, true);
       const pt = TEXTS.popups;
       let sub = `+${formatScore(pts)}${mult > 1 ? `  ×${mult}` : ''}${pt.faceTag}`;
       if (res.fled) sub += pt.stinkTag;
@@ -5138,6 +5147,7 @@ export class Game {
     const stunned = c.sandFace(dirX, dirZ);
     this.fx.sandBurst(face, { count: 10, power: 3.1 });
     this.fx.ring(face, 0xffffff, 0.75, 0.18);
+    this.fx.throwCurtain(face, false);
     this.popup(face, pick(MISS_WORDS), 'miss', stunned && stunned.hit ? TEXTS.popups.needOpenMouth : '');
     this.trauma = Math.min(1, this.trauma + 0.07);
     this.sound.play('sandThrow', { vol: 0.55, rate: 1.25, minGap: 0, pos: face });
@@ -5185,18 +5195,20 @@ export class Game {
     this.sound.play('grunt', { vol: 0.48, rate: rand(0.72, 0.86), minGap: 160, pos: croc });
   }
 
-  /** Бросок крокодила вблизи: время почти встаёт, камера наезжает, чтобы игрок успел среагировать. */
-  handleLunge(croc) {
-    if (this.mode !== 'playing') return;
-    if (this.slowmoCd > 0) return;
+  /** Достанет ли начатый выпад до героя и можно ли сейчас показывать полосу уворота. */
+  lungeThreatens(croc) {
     const p = this.player;
     const d = Math.hypot(croc.x - p.x, croc.z - p.z);
-    if (d > SLOWMO.triggerDist + (croc.isBoss ? 2 : 0)) return;
+    if (d > SLOWMO.triggerDist + (croc.isBoss ? 2 : 0)) return false;
     // QTE только если выпад реально грозит герою: если он успел отойти в сторону или
     // отбежать, пока крокодил замахивался, крокодил просто кусает пустоту — без слоу-мо,
     // смены камеры и «уворота» от пасти, которая до героя не достаёт
-    if (p.hitT >= 0 || p.invuln > 0) return;
-    if (!croc.willLungeBite(p.x, p.z)) return;
+    if (p.hitT >= 0 || p.invuln > 0) return false;
+    return croc.willLungeBite(p.x, p.z);
+  }
+
+  /** Запуск QTE на уже замершего в выпаде крокодила: слоу-мо, камера, полоса. */
+  beginLungeQte(croc) {
     this.slowmoT = SLOWMO.duration;
     this.slowmoCd = SLOWMO.cooldown;
     if (this.app) this.app.classList.add('is-slowmo');
@@ -5210,6 +5222,33 @@ export class Game {
     this.sound.play('hiss', { vol: 0.95, rate: 0.58, minGap: 0, pos: face });
     this.sound.play('swing', { vol: 0.5, rate: 0.5, minGap: 0, pos: face });
     this.startQte(croc);
+  }
+
+  /** Бросок крокодила вблизи: время почти встаёт, камера наезжает, чтобы игрок успел среагировать. */
+  handleLunge(croc) {
+    if (this.mode !== 'playing') return;
+    if (!this.lungeThreatens(croc)) return;
+    // Полоса уже идёт или ещё держится пауза после прошлой: крокодил не кусает молча,
+    // а замирает в выпаде и ждёт своей очереди (см. updateQteQueue и holdLunge)
+    if (this.qte || this.slowmoCd > 0) {
+      if (!this._qtePending.includes(croc)) this._qtePending.push(croc);
+      return;
+    }
+    this.beginLungeQte(croc);
+  }
+
+  /** Очередь выпадов: отцепляет тех, кто уже не опасен, и запускает QTE следующему. */
+  updateQteQueue() {
+    if (!this._qtePending.length) return;
+    for (let i = this._qtePending.length - 1; i >= 0; i--) {
+      const c = this._qtePending[i];
+      if (!c || c.state !== 'lunge' || c.inPool || c.defeated || !this.crocs.includes(c) || !this.lungeThreatens(c)) {
+        this._qtePending.splice(i, 1);
+      }
+    }
+    if (this.mode !== 'playing' || this.qte) return;
+    const next = this._qtePending.shift();
+    if (next) this.beginLungeQte(next);
   }
 
   /** Что показать в центре кольца QTE: на компьютере ЛКМ, на телефоне кнопку с лопатой. */
@@ -5840,9 +5879,18 @@ export class Game {
     // Стартовая пауза агрессии тикает только в самой игре, а не в меню, роликах и катсценах
     if (playerActive && this.crocGrace > 0) this.crocGrace = Math.max(0, this.crocGrace - dt);
     const selfieCtx = this.mode === 'playing' && this.gameMode === 'selfie';
+    // QTE: крокодил замирает с распахнутой пастью, пока игрок целится в полосу уворота.
+    // В очереди так же ждут те, кто выпал, пока шло чужое QTE
+    const holdLunge = this._qteHold;
+    holdLunge.clear();
+    if (this.qte && this.qte.phase === 1 && this.qte.stage === 'bar' && !this.qte.failed && this.qte.croc) {
+      holdLunge.add(this.qte.croc);
+    }
+    for (const c of this._qtePending) holdLunge.add(c);
     const ctx = {
       playerPos: this.player,
       playerActive,
+      holdLunge,
       // В селфи-позе герой замирает у пасти, поэтому считается тихим, даже если Shift отпущен
       playerSneaking: !!this.keys.sneak || (selfieCtx && !!this.selfiePose),
       allowAggro: this.crocGrace <= 0,
@@ -6222,7 +6270,7 @@ export class Game {
         // Вторая фаза: камера перелетает на противоположную сторону, встаёт за плечом героя
         // и доворачивает на удар; радиус чуть больше, чтобы в кадр попали и герой, и пасть.
         // На добивающем ударе камера подъезжает к пасти и доворачивается на точку попадания.
-        const finK = q.stage === 'swing' ? easeOut(clamp(this.qteSwingT / SHOVEL.hitTime, 0, 1)) : q.stage === 'hold' ? 1 : 0;
+        const finK = q.stage === 'swing' ? easeOutCubic(clamp(this.qteSwingT / SHOVEL.hitTime, 0, 1)) : q.stage === 'hold' ? 1 : 0;
         const orbit2 = baseA - side * (0.76 + Math.sin(ot * 1.9) * 0.24);
         const r2 = (4.15 + Math.sin(ot * 1.5) * 0.24) * (1 - 0.24 * finK);
         _qteCamPos2.set(
@@ -6264,7 +6312,7 @@ export class Game {
       cam.rotateZ(rollTarget * k);
       let wantBase = lerp(55, 52, kp);
       if (q) {
-        const finK = q.stage === 'swing' ? easeOut(clamp(this.qteSwingT / SHOVEL.hitTime, 0, 1)) : q.stage === 'hold' ? 1 : 0;
+        const finK = q.stage === 'swing' ? easeOutCubic(clamp(this.qteSwingT / SHOVEL.hitTime, 0, 1)) : q.stage === 'hold' ? 1 : 0;
         if (finK > 0) wantBase = lerp(wantBase, 43, kp * finK);
         if (q.hitT >= 0) {
           const punch = clamp(q.hitT / 0.04, 0, 1) * (1 - easeInOut(clamp((q.hitT - 0.1) / 0.42, 0, 1)));
@@ -7642,6 +7690,8 @@ export class Game {
       if (this.qteSwingT >= SHOVEL.duration && !qHold) this.qteSwingT = -1;
     }
     this.updateQte(realDt);
+    // Выпады, ждавшие в очереди за чужим QTE, получают свою полосу, как только прошлая закрылась
+    this.updateQteQueue();
     // Контратака: пока герой бьёт, модель разворачивается к пасти, чтобы удар пришёлся в неё
     // На удержании кадра доворот заморожен: крокодил уже отлетает, а герой остаётся
     // в боевой стойке на месте удара, не разворачиваясь вслед за ним
