@@ -62,12 +62,12 @@ export default {
       sand: {
         chip: '🏖️ SAND',
         name: 'SAND ONLY',
-        desc: 'Shovel on the edge: you cannot hit, but you can throw sand.',
+        desc: 'The shovel is broken: you cannot hit with it, but you can throw sand.',
       },
       poop: {
         chip: '💩 POOP',
         name: 'POOP ONLY',
-        desc: 'Shovel on the edge: you cannot hit, but you can throw poop.',
+        desc: 'The shovel is cursed: you cannot hit with it, but you can throw poop.',
       },
       boss: {
         chip: '👑 BOSS',
