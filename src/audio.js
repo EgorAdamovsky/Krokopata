@@ -2,6 +2,8 @@ import { VOICE, voiceMeta } from './voice.js';
 import { getLang } from './i18n.js';
 
 const BASE = `${import.meta.env.BASE_URL}audio/`;
+// Настройки звука переживают перезагрузку страницы
+const SOUND_PREFS_KEY = 'krokopata.sound.v1';
 
 const SFX_DEFS = {
   swing: [{ file: 'swing-whoosh.mp3', vol: 0.5, rate: [0.9, 1.05] }],
@@ -55,6 +57,15 @@ export class AudioManager {
   constructor() {
     this.muted = false;
     this.musicMuted = false;
+    try {
+      const saved = JSON.parse(localStorage.getItem(SOUND_PREFS_KEY) || 'null');
+      if (saved) {
+        this.muted = !!saved.muted;
+        this.musicMuted = !!saved.musicMuted;
+      }
+    } catch {
+      /* приватный режим или битые данные — стартуем со звуком */
+    }
     // Музыка отдельно от эмбиента: пасхалка на титуле гасит именно музыку
     this.musicStopped = false;
     this.unlocked = false;
@@ -932,9 +943,18 @@ export class AudioManager {
     this._applyLoopVolumes();
   }
 
+  _saveSoundPrefs() {
+    try {
+      localStorage.setItem(SOUND_PREFS_KEY, JSON.stringify({ muted: this.muted, musicMuted: this.musicMuted }));
+    } catch {
+      /* память недоступна — просто не сохраняем */
+    }
+  }
+
   toggleMute() {
     this.muted = !this.muted;
     if (this.muted) this.stopVoice();
+    this._saveSoundPrefs();
     return this.muted;
   }
 
@@ -944,6 +964,7 @@ export class AudioManager {
     // Ручное включение музыки после пасхалки тоже возвращает её
     if (!this.musicMuted && this.musicStopped) this.musicStopped = false;
     this._applyLoopVolumes();
+    this._saveSoundPrefs();
     return this.musicMuted;
   }
 }

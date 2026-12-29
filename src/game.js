@@ -2191,26 +2191,36 @@ export class Game {
     }
   }
 
+  /** Привести кнопки звука в соответствие с сохранёнными/текущими настройками. */
+  syncAudioButtons() {
+    const d = this.dom;
+    const muted = this.sound.muted;
+    d.muteBtn.textContent = muted ? '🔇' : '🔊';
+    d.muteBtn.setAttribute('aria-label', muted ? TEXTS.a11y.muteOn : TEXTS.a11y.muteOff);
+    d.muteBtn.classList.toggle('is-muted', muted);
+    const musicMuted = this.sound.musicMuted;
+    d.musicBtn.textContent = musicMuted ? '🔇' : '🎵';
+    d.musicBtn.setAttribute('aria-label', musicMuted ? TEXTS.a11y.musicOn : TEXTS.a11y.musicOff);
+    d.musicBtn.classList.toggle('is-muted', musicMuted);
+  }
+
   toggleMute() {
     const muted = this.sound.toggleMute();
     if (muted) {
       this.operatorShutUp();
       if (this.trailer && this.trailer.active) this.trailer._shutUp();
     }
-    this.dom.muteBtn.textContent = muted ? '🔇' : '🔊';
-    this.dom.muteBtn.setAttribute('aria-label', muted ? TEXTS.a11y.muteOn : TEXTS.a11y.muteOff);
-    this.dom.muteBtn.classList.toggle('is-muted', muted);
+    this.syncAudioButtons();
   }
 
   toggleMusic() {
-    const muted = this.sound.toggleMusic();
-    this.dom.musicBtn.textContent = muted ? '🔇' : '🎵';
-    this.dom.musicBtn.setAttribute('aria-label', muted ? TEXTS.a11y.musicOn : TEXTS.a11y.musicOff);
-    this.dom.musicBtn.classList.toggle('is-muted', muted);
+    this.sound.toggleMusic();
+    this.syncAudioButtons();
   }
 
   bindUI() {
     const d = this.dom;
+    this.syncAudioButtons();
 
     // Музыка играет с самого начала (п.15): первый же жест на странице, даже на титуле
     // (тап, клик или клавиша), будит AudioContext, и цикл music.mp3 стартует сразу.
