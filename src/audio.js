@@ -828,12 +828,68 @@ export class AudioManager {
   _synthStart(opts = {}) {
     if (this.muted || !this.unlocked) return null;
     const ctx = this._makeCtx();
-    const out = this.sfxBus || (ctx && ctx.destination);
+    let out = this.sfxBus || (ctx && ctx.destination);
     if (!ctx || !out) return null;
     if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-    const vol = Math.max(0, Math.min(1, opts.vol ?? 1));
+    let vol = Math.max(0, Math.min(1, opts.vol ?? 1));
     if (vol <= 0) return null;
+    // Синтез тоже умеет позиционно: тише по дистанции и панорама по камере
+    const sp = this._spatial(opts.pos);
+    if (sp) {
+      vol *= sp.gain;
+      if (vol <= 0.0005) return null;
+      if (Math.abs(sp.pan) > 0.02 && typeof ctx.createStereoPanner === 'function') {
+        const panner = ctx.createStereoPanner();
+        panner.pan.value = sp.pan;
+        panner.connect(out);
+        out = panner;
+      }
+    }
     return { ctx, out, vol };
+  }
+
+  /**
+   * Трусливый визг сдавшегося крокодила: три коротких высоких «и-и-у» с дрожью,
+   * как у перепуганного щенка — слышно, что он окончательно сдался и удирает.
+   */
+  synthYelp(opts = {}) {
+    const baseVol = Math.max(0, Math.min(1, opts.vol ?? 0.7));
+    const s = this._synthStart({ vol: baseVol, pos: opts.pos });
+    if (!s) return;
+    const { ctx, out, vol } = s;
+    const now = ctx.currentTime;
+    const yelps = [
+      { at: 0, dur: 0.34, f0: 560, f1: 1180, f2: 300, gain: 1 },
+      { at: 0.26, dur: 0.26, f0: 700, f1: 1320, f2: 430, gain: 0.72 },
+      { at: 0.47, dur: 0.2, f0: 660, f1: 1040, f2: 360, gain: 0.45 },
+    ];
+    try {
+      for (const y of yelps) {
+        const osc = ctx.createOscillator();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(y.f0, now + y.at);
+        osc.frequency.exponentialRampToValueAtTime(y.f1, now + y.at + 0.06);
+        osc.frequency.exponentialRampToValueAtTime(y.f2, now + y.at + y.dur);
+        // Дрожь в голосе: визг срывается, как у перепуганного зверька
+        const lfo = ctx.createOscillator();
+        const lfoGain = ctx.createGain();
+        lfo.type = 'sine';
+        lfo.frequency.setValueAtTime(13, now + y.at);
+        lfoGain.gain.setValueAtTime(38, now + y.at);
+        lfo.connect(lfoGain).connect(osc.frequency);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, now + y.at);
+        g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol * y.gain * 0.62), now + y.at + 0.025);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + y.at + y.dur);
+        osc.connect(g).connect(out);
+        osc.start(now + y.at);
+        osc.stop(now + y.at + y.dur + 0.03);
+        lfo.start(now + y.at);
+        lfo.stop(now + y.at + y.dur + 0.03);
+      }
+    } catch {
+      /* визг не повод ронять игру */
+    }
   }
 
   /**

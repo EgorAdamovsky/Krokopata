@@ -4831,6 +4831,7 @@ export class Game {
     } else if (result.fled) {
       // Трусливый визг: крокодил сдаётся и удирает
       this.sound.play('grunt', { vol: 0.85, rate: rand(1.28, 1.42), minGap: 0, pos: impact });
+      this.sound.synthYelp({ vol: 0.62, pos: impact });
     } else if (result.hpLeft > 0) {
       // Злобное рычание: крокодил бесится от удара по морде
       this.sound.play('grunt', { vol: 0.72, rate: rand(0.72, 0.82), minGap: 0, pos: impact });
@@ -5008,6 +5009,7 @@ export class Game {
     if (isPoop) {
       if (res.fled) {
         this.sound.play('grunt', { vol: 0.85, rate: rand(1.28, 1.42), minGap: 0, pos: mouth });
+        this.sound.synthYelp({ vol: 0.62, pos: mouth });
       } else {
         // Говно в пасть: крокодил впадает в ярость — низкий рык, злое шипение и клац зубами
         this.sound.play('grunt', { vol: 1.0, rate: rand(0.6, 0.7), minGap: 0, pos: mouth });
@@ -5061,6 +5063,7 @@ export class Game {
       this.sound.play('sandHit', { vol: 0.9, rate: 0.78, minGap: 0, pos: face });
       if (res.fled) {
         this.sound.play('grunt', { vol: 0.85, rate: rand(1.28, 1.42), minGap: 0, pos: face });
+        this.sound.synthYelp({ vol: 0.62, pos: face });
       } else {
         // Говно по морде: та же ярость, что и в пасть
         this.sound.play('grunt', { vol: 1.0, rate: rand(0.6, 0.7), minGap: 0, pos: face });
@@ -5513,8 +5516,10 @@ export class Game {
     this.viewmodel.onDodge();
     this.sound.play('bonk', { vol: 1.0, rate: 0.68, minGap: 0, pos: impact });
     this.sound.synthCounterBoom({ vol: 1 });
-    if (result.fled) this.sound.play('grunt', { vol: 0.9, rate: rand(1.28, 1.4), minGap: 0, pos: impact });
-    else this.sound.play('hiss', { vol: 0.42, rate: rand(0.86, 0.96), minGap: 120, pos: impact });
+    if (result.fled) {
+      this.sound.play('grunt', { vol: 0.9, rate: rand(1.28, 1.4), minGap: 0, pos: impact });
+      this.sound.synthYelp({ vol: 0.62, pos: impact });
+    } else this.sound.play('hiss', { vol: 0.42, rate: rand(0.86, 0.96), minGap: 120, pos: impact });
     this.trauma = 1;
     this.fovPunch += 22;
     this.hitStop = Math.max(this.hitStop, SLOWMO.counterHitStop);
