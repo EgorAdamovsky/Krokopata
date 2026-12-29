@@ -164,6 +164,73 @@ export function knockAt(t) {
   };
 }
 
+// Рэгдолл героя: честный пинок от крокодила и тряпичный полёт. Точки-суставы живут в
+// мировых координатах, скорости хранятся в м/с, связи постоянной длины решаются
+// PBD-итерациями; есть гравитация, песок с трением и отскоком. Горизонтальный центр
+// масс каждый кадр подтягивается к игровой траектории героя (p.x/p.z, там уже учтены
+// борта бассейна и забор вольера), поэтому камера, крокодилы и таймеры игры не
+// разъезжаются с моделью, а вертикаль, кувырки и дрыганье конечностей считает физика.
+const RAG = {
+  g: 22,
+  rest: 0.26,       // упругость песка при ударе телом
+  bounceMin: 0.55,  // порог скорости удара, ниже которого тело просто ложится
+  fricK: 8.0,       // трение о песок (1/с): гасит скольжение и кувырки
+  iters: 8,         // итераций связей за подшаг
+  sub: 1 / 80,      // максимальный шаг подшага, с
+  flailHit: 9.5,    // рывки конечностей в полёте после укуса, м/с2
+  flailDeath: 14,   // то же при смертельном укусе: дрыгается сильнее
+  getUp: 0.44,      // плавный подъём из рэгдолла в стойку после несмертельного укуса, с
+  preRoll: 0.05,    // предролл в момент укуса: стоп-кадр уже показывает реакцию тела
+};
+// Стойка скелета в локальных координатах модели (лицо в -Z, рост 1.8 м):
+// [x, y, z, масса, радиус столкновения с песком]
+const RAG_REST = [
+  [0, 0.82, 0, 1.4, 0.155],      // 0 таз
+  [0, 1.29, 0, 1.7, 0.185],      // 1 грудь
+  [0, 1.58, 0, 0.9, 0.155],      // 2 голова
+  [-0.255, 1.32, 0, 0.5, 0.075], // 3 левое плечо
+  [-0.255, 1.06, 0, 0.4, 0.065], // 4 левый локоть
+  [-0.255, 0.82, 0, 0.35, 0.07], // 5 левая кисть
+  [0.255, 1.32, 0, 0.5, 0.075],  // 6 правое плечо
+  [0.255, 1.06, 0, 0.4, 0.065],  // 7 правый локоть
+  [0.255, 0.82, 0, 0.35, 0.07],  // 8 правая кисть
+  [-0.11, 0.82, 0, 0.9, 0.10],   // 9 левый тазобедренный
+  [-0.11, 0.44, 0, 0.55, 0.075], // 10 левое колено
+  [-0.11, 0.10, 0, 0.45, 0.10],  // 11 левая стопа
+  [0.11, 0.82, 0, 0.9, 0.10],    // 12 правый тазобедренный
+  [0.11, 0.44, 0, 0.55, 0.075],  // 13 правое колено
+  [0.11, 0.10, 0, 0.45, 0.10],   // 14 правая стопа
+];
+// Связи: [a, b, длина, жёсткость, мин?, макс?]. Последние четыре - ограничители
+// сгиба суставов (расстояние плечо-кисть и бедро-стопа), чтобы локти и колени не
+// выгибались в струну и не складывались пополам.
+const RAG_LINKS = [
+  [0, 1, 0.47, 1],
+  [0, 3, 0.5613, 1],
+  [0, 6, 0.5613, 1],
+  [0, 9, 0.11, 1],
+  [0, 12, 0.11, 1],
+  [1, 3, 0.2568, 1],
+  [1, 6, 0.2568, 1],
+  [3, 6, 0.51, 1],
+  [1, 2, 0.29, 1],
+  [3, 2, 0.3642, 0.85],
+  [6, 2, 0.3642, 0.85],
+  [9, 12, 0.22, 1],
+  [3, 4, 0.26, 1],
+  [4, 5, 0.24, 1],
+  [6, 7, 0.26, 1],
+  [7, 8, 0.24, 1],
+  [9, 10, 0.38, 1],
+  [10, 11, 0.34, 1],
+  [12, 13, 0.38, 1],
+  [13, 14, 0.34, 1],
+  [3, 5, 0, 1, 0.15, 0.492],
+  [6, 8, 0, 1, 0.15, 0.492],
+  [9, 11, 0, 1, 0.2, 0.712],
+  [12, 14, 0, 1, 0.2, 0.712],
+];
+
 const UP = new THREE.Vector3(0, 1, 0);
 const DOWN = new THREE.Vector3(0, -1, 0);
 const _ikDir = new THREE.Vector3();
@@ -2258,11 +2325,351 @@ export function createAvatar(scene) {
     }
   };
 
+  // ------------------------------------------------------------
+  //  РЭГДОЛЛ ГЕРОЯ (см. RAG/RAG_REST/RAG_LINKS выше)
+  // ------------------------------------------------------------
+  const RAG_N = RAG_REST.length;
+  const ragP = RAG_REST.map((r) => ({
+    x: 0, y: 0, z: 0, px: 0, py: 0, pz: 0, vx: 0, vy: 0, vz: 0,
+    im: 1 / r[3], m: r[3], r: r[4], lx: r[0], ly: r[1], lz: r[2], ph: 0,
+  }));
+  let ragActive = false;
+  let ragDeath = false;
+  let ragBlend = 0;
+  let ragPrevT = -1;
+  let ragTime = 0;
+  const _ragMat = new THREE.Matrix4();
+  const _ragRootQ = new THREE.Quaternion();
+  const _ragRootPos = new THREE.Vector3();
+  const _ragInvQ = new THREE.Quaternion();
+  const _ragIdQ = new THREE.Quaternion();
+  const _ragQA = new THREE.Quaternion();
+  const _ragQHead = new THREE.Quaternion();
+  const _ragQShL = new THREE.Quaternion();
+  const _ragQElL = new THREE.Quaternion();
+  const _ragQShR = new THREE.Quaternion();
+  const _ragQElR = new THREE.Quaternion();
+  const _ragQHipL = new THREE.Quaternion();
+  const _ragQKnL = new THREE.Quaternion();
+  const _ragQHipR = new THREE.Quaternion();
+  const _ragQKnR = new THREE.Quaternion();
+  const _ragV1 = new THREE.Vector3();
+  const _ragV2 = new THREE.Vector3();
+  const _ragV3 = new THREE.Vector3();
+  const _ragV4 = new THREE.Vector3();
+  const _ragV5 = new THREE.Vector3();
+
+  // Один подшаг: силы, интегрирование, связи PBD, песок. Скорости хранятся в м/с,
+  // поэтому размер подшага может меняться (слоу-мо, стоп-кадры, пропуски кадров),
+  // а тело не разгоняется от смены dt.
+  const ragSubStep = (hs, flail) => {
+    for (let i = 0; i < RAG_N; i++) {
+      const p = ragP[i];
+      // px/py/pz - позиция на начало подшага: по ней потом считается новая скорость
+      p.px = p.x;
+      p.py = p.y;
+      p.pz = p.z;
+      p.vy -= RAG.g * hs;
+      // В полёте конечности трепыхаются: по кистям и стопам бьёт знакопеременная сила,
+      // поэтому руки и ноги реально дрыгаются, а не летит колода. На песке сила гаснет.
+      if (flail > 0 && (i === 5 || i === 8 || i === 11 || i === 14)) {
+        const air = p.y > p.r + 0.04 ? 1 : 0.12;
+        const f = flail * air * hs;
+        p.vx += Math.sin(ragTime * 11.3 + p.ph) * f;
+        p.vy += Math.cos(ragTime * 8.7 + p.ph * 1.7) * f * 0.8;
+        p.vz += Math.sin(ragTime * 13.1 + p.ph * 0.6) * f;
+      }
+      p.x += p.vx * hs;
+      p.y += p.vy * hs;
+      p.z += p.vz * hs;
+    }
+    for (let it = 0; it < RAG.iters; it++) {
+      for (let k = 0; k < RAG_LINKS.length; k++) {
+        const L = RAG_LINKS[k];
+        const a = ragP[L[0]];
+        const b = ragP[L[1]];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const dz = b.z - a.z;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < 1e-10) continue;
+        const d = Math.sqrt(d2);
+        let target;
+        if (L[4] === undefined) {
+          target = L[2];
+        } else {
+          // ограничитель сгиба сустава: конец конечности не ближе min и не дальше max
+          if (d >= L[4] && d <= L[5]) continue;
+          target = d < L[4] ? L[4] : L[5];
+        }
+        const diff = ((d - target) / d) * L[3];
+        const wa = a.im;
+        const wb = b.im;
+        const ws = wa + wb;
+        const ka = diff * (wa / ws);
+        const kb = diff * (wb / ws);
+        a.x += dx * ka; a.y += dy * ka; a.z += dz * ka;
+        b.x -= dx * kb; b.y -= dy * kb; b.z -= dz * kb;
+      }
+      for (let i = 0; i < RAG_N; i++) {
+        const p = ragP[i];
+        if (p.y < p.r) p.y = p.r;
+      }
+    }
+    // Новые скорости - по фактическому смещению за подшаг (с учётом связей).
+    // Контакт с песком: отскок при жёстком ударе и трение по касательной.
+    const keep = Math.exp(-RAG.fricK * hs);
+    for (let i = 0; i < RAG_N; i++) {
+      const p = ragP[i];
+      const vx = (p.x - p.px) / hs;
+      const vy = (p.y - p.py) / hs;
+      const vz = (p.z - p.pz) / hs;
+      if (p.y <= p.r + 0.03) {
+        p.vy = vy < 0 ? (-vy > RAG.bounceMin ? -vy * RAG.rest : 0) : vy * keep;
+        p.vx = vx * keep;
+        p.vz = vz * keep;
+      } else {
+        p.vx = vx;
+        p.vy = vy;
+        p.vz = vz;
+      }
+    }
+    ragTime += hs;
+  };
+
+  // Шаг рэгдолла на h секунд игрового времени (мелкими подшагами) и привязка
+  // горизонтального центра масс к точке героя (st.x, st.z).
+  const ragStep = (h, st, isDeath) => {
+    if (!(h > 0)) return;
+    const dtSim = Math.min(h, 0.05);
+    const n = Math.max(1, Math.ceil(dtSim / RAG.sub));
+    const hs = dtSim / n;
+    for (let s = 0; s < n; s++) ragSubStep(hs, isDeath ? RAG.flailDeath : RAG.flailHit);
+    let cmx = 0;
+    let cmz = 0;
+    let mw = 0;
+    for (let i = 0; i < RAG_N; i++) {
+      const p = ragP[i];
+      cmx += p.x * p.m;
+      cmz += p.z * p.m;
+      mw += p.m;
+    }
+    const ox = st.x - cmx / mw;
+    const oz = st.z - cmz / mw;
+    for (let i = 0; i < RAG_N; i++) {
+      const p = ragP[i];
+      p.x += ox;
+      p.z += oz;
+    }
+  };
+
+  // Старт рэгдолла из стойки в точке удара: скорость центра масс, кувырок через спину
+  // вокруг оси поперёк удара, закрутка на бок и рысканье, отдельный толчок конечностям.
+  const ragInit = (st, isDeath) => {
+    const yaw = st.yaw || 0;
+    const cy = Math.cos(yaw);
+    const sy = Math.sin(yaw);
+    let dx = st.hitDirX || 0;
+    let dz = st.hitDirZ || 0;
+    const dl = Math.hypot(dx, dz);
+    if (dl > 0.001) {
+      dx /= dl;
+      dz /= dl;
+    } else {
+      // без направления удара по умолчанию отбрасывает спиной назад
+      dx = sy;
+      dz = cy;
+    }
+    const side = st.hitSide || (Math.random() < 0.5 ? -1 : 1);
+    const rollSide = isDeath ? st.deathSide || side : side;
+    for (let i = 0; i < RAG_N; i++) {
+      const p = ragP[i];
+      p.x = st.x + p.lx * cy + p.lz * sy;
+      p.y = p.ly;
+      p.z = st.z - p.lx * sy + p.lz * cy;
+      p.vx = 0; p.vy = 0; p.vz = 0;
+      p.ph = Math.random() * Math.PI * 2;
+    }
+    let cmx = 0;
+    let cmy = 0;
+    let cmz = 0;
+    let mw = 0;
+    for (let i = 0; i < RAG_N; i++) {
+      const p = ragP[i];
+      cmx += p.x * p.m;
+      cmy += p.y * p.m;
+      cmz += p.z * p.m;
+      mw += p.m;
+    }
+    cmx /= mw; cmy /= mw; cmz /= mw;
+    const spin = (isDeath ? 7.4 : 6.3) + Math.random() * 2.4;
+    const roll = rollSide * ((isDeath ? 1.5 : 1.1) + Math.random() * 1.8);
+    const yawW = (Math.random() - 0.5) * (isDeath ? 3.2 : 2.4);
+    // ось кувырка через спину: cross(UP, dir) = (dz, 0, -dx)
+    const wx = dz * spin + dx * roll;
+    const wy = yawW;
+    const wz = -dx * spin + dz * roll;
+    const v0x = dx * KNOCK.v0;
+    const v0y = KNOCK.vy0;
+    const v0z = dz * KNOCK.v0;
+    // удар в спину: толчок по направлению удара для торса и разброс конечностей
+    for (let i = 0; i < RAG_N; i++) {
+      const p = ragP[i];
+      const rx = p.x - cmx;
+      const ry = p.y - cmy;
+      const rz = p.z - cmz;
+      p.vx = v0x + (wy * rz - wz * ry);
+      p.vy = v0y + (wz * rx - wx * rz);
+      p.vz = v0z + (wx * ry - wy * rx);
+      const limb = i === 5 || i === 8 || i === 11 || i === 14;
+      const mid = i === 4 || i === 7 || i === 10 || i === 13;
+      if (limb || mid) {
+        const amp = (limb ? 1 : 0.6) * (isDeath ? 4.0 : 2.9) * (0.5 + Math.random());
+        p.vx += (Math.random() - 0.5) * 2 * amp + dx * amp * 0.4;
+        p.vy += Math.random() * amp * 0.9 + 0.8;
+        p.vz += (Math.random() - 0.5) * 2 * amp + dz * amp * 0.4;
+      }
+    }
+    ragTime = 0;
+    ragActive = true;
+    ragDeath = isDeath;
+    // Предролл в момент удара: к стоп-кадру тело уже дёрнулось и закрутилось,
+    // а не замерло статуюй на месте укуса.
+    const pre = RAG.preRoll;
+    const n = Math.max(1, Math.ceil(pre / RAG.sub));
+    const hs = pre / n;
+    for (let s = 0; s < n; s++) ragSubStep(hs, isDeath ? RAG.flailDeath : RAG.flailHit);
+  };
+
+  // Перевод кости (частица from -> to) в локальный кватернион сустава: ось -Y группы
+  // направляется вдоль кости; parentQ - локальный поворот родительского сустава.
+  const ragLimbQ = (from, to, outQ, parentQ) => {
+    const a = ragP[from];
+    const b = ragP[to];
+    _ragV4.set(b.x - a.x, b.y - a.y, b.z - a.z);
+    if (_ragV4.lengthSq() < 1e-10) _ragV4.set(0, -1, 0);
+    _ragV4.normalize().applyQuaternion(_ragInvQ);
+    _ragQA.setFromUnitVectors(DOWN, _ragV4);
+    outQ.copy(parentQ).invert().multiply(_ragQA);
+  };
+
+  // Наложение позы рэгдолла на скелет. w < 1 - плавный переход от процедурной позы
+  // (подъём после укуса); при смерти w = 1 и оторванные части не трогаем.
+  const ragApply = (w, dead) => {
+    const pel = ragP[0];
+    const ch = ragP[1];
+    const hd = ragP[2];
+    // корпус: вверх от таза к груди, право от левого плеча к правому
+    _ragV1.set(ragP[6].x - ragP[3].x, ragP[6].y - ragP[3].y, ragP[6].z - ragP[3].z);
+    _ragV2.set(ch.x - pel.x, ch.y - pel.y, ch.z - pel.z);
+    if (_ragV2.lengthSq() < 1e-10) _ragV2.set(0, 1, 0);
+    _ragV2.normalize();
+    _ragV1.addScaledVector(_ragV2, -_ragV1.dot(_ragV2));
+    if (_ragV1.lengthSq() < 1e-10) _ragV1.set(1, 0, 0);
+    _ragV1.normalize();
+    _ragV3.crossVectors(_ragV1, _ragV2).normalize();
+    _ragMat.makeBasis(_ragV1, _ragV2, _ragV3);
+    _ragRootQ.setFromRotationMatrix(_ragMat);
+    // начало координат root - на песке под тазом (в стойке таз на высоте 0.82)
+    _ragRootPos.set(pel.x, pel.y, pel.z).addScaledVector(_ragV2, -0.82);
+    _ragInvQ.copy(_ragRootQ).invert();
+
+    // голова: +Y от шеи к макушке
+    _ragV4.set(ch.x + _ragV2.x * 0.16, ch.y + _ragV2.y * 0.16, ch.z + _ragV2.z * 0.16);
+    _ragV5.set(hd.x - _ragV4.x, hd.y - _ragV4.y, hd.z - _ragV4.z);
+    if (_ragV5.lengthSq() < 1e-10) _ragV5.copy(_ragV2);
+    _ragV5.normalize().applyQuaternion(_ragInvQ);
+    _ragQHead.setFromUnitVectors(UP, _ragV5);
+
+    // руки и ноги: плечо->локоть->кисть, бедро->колено->стопа
+    ragLimbQ(3, 4, _ragQShL, _ragIdQ);
+    ragLimbQ(4, 5, _ragQElL, _ragQShL);
+    ragLimbQ(6, 7, _ragQShR, _ragIdQ);
+    ragLimbQ(7, 8, _ragQElR, _ragQShR);
+    ragLimbQ(9, 10, _ragQHipL, _ragIdQ);
+    ragLimbQ(10, 11, _ragQKnL, _ragQHipL);
+    ragLimbQ(12, 13, _ragQHipR, _ragIdQ);
+    ragLimbQ(13, 14, _ragQKnR, _ragQHipR);
+
+    if (dead) {
+      // торс оторван и летит в пасть - весь root уже чужой, не перезаписываем
+      if (deathChunks.has('torso')) return;
+      root.position.copy(_ragRootPos);
+      root.quaternion.copy(_ragRootQ);
+      upper.quaternion.copy(_ragIdQ);
+      if (!deathChunks.has('head')) head.quaternion.copy(_ragQHead);
+      if (!deathChunks.has('armL')) {
+        armL.shoulder.quaternion.copy(_ragQShL);
+        armL.elbow.quaternion.copy(_ragQElL);
+        armL.wrist.quaternion.copy(_ragIdQ);
+      }
+      if (!deathChunks.has('armR')) {
+        armR.shoulder.quaternion.copy(_ragQShR);
+        armR.elbow.quaternion.copy(_ragQElR);
+        armR.wrist.quaternion.copy(_ragIdQ);
+      }
+      if (!deathChunks.has('legL')) {
+        legL.hip.quaternion.copy(_ragQHipL);
+        legL.knee.quaternion.copy(_ragQKnL);
+        legL.foot.quaternion.copy(_ragIdQ);
+      }
+      if (!deathChunks.has('legR')) {
+        legR.hip.quaternion.copy(_ragQHipR);
+        legR.knee.quaternion.copy(_ragQKnR);
+        legR.foot.quaternion.copy(_ragIdQ);
+      }
+      return;
+    }
+    const k = clamp(w, 0, 1);
+    if (k >= 0.999) {
+      root.position.copy(_ragRootPos);
+      root.quaternion.copy(_ragRootQ);
+      upper.quaternion.copy(_ragIdQ);
+      head.quaternion.copy(_ragQHead);
+      armL.shoulder.quaternion.copy(_ragQShL);
+      armL.elbow.quaternion.copy(_ragQElL);
+      armL.wrist.quaternion.copy(_ragIdQ);
+      armR.shoulder.quaternion.copy(_ragQShR);
+      armR.elbow.quaternion.copy(_ragQElR);
+      armR.wrist.quaternion.copy(_ragIdQ);
+      legL.hip.quaternion.copy(_ragQHipL);
+      legL.knee.quaternion.copy(_ragQKnL);
+      legL.foot.quaternion.copy(_ragIdQ);
+      legR.hip.quaternion.copy(_ragQHipR);
+      legR.knee.quaternion.copy(_ragQKnR);
+      legR.foot.quaternion.copy(_ragIdQ);
+    } else {
+      // Подъём: плавно перетекаем из лежачей позы рэгдолла в процедурную стойку
+      root.position.lerp(_ragRootPos, k);
+      root.quaternion.slerp(_ragRootQ, k);
+      upper.quaternion.slerp(_ragIdQ, k);
+      head.quaternion.slerp(_ragQHead, k);
+      armL.shoulder.quaternion.slerp(_ragQShL, k);
+      armL.elbow.quaternion.slerp(_ragQElL, k);
+      armL.wrist.quaternion.slerp(_ragIdQ, k);
+      armR.shoulder.quaternion.slerp(_ragQShR, k);
+      armR.elbow.quaternion.slerp(_ragQElR, k);
+      armR.wrist.quaternion.slerp(_ragIdQ, k);
+      legL.hip.quaternion.slerp(_ragQHipL, k);
+      legL.knee.quaternion.slerp(_ragQKnL, k);
+      legL.foot.quaternion.slerp(_ragIdQ, k);
+      legR.hip.quaternion.slerp(_ragQHipR, k);
+      legR.knee.quaternion.slerp(_ragQKnR, k);
+      legR.foot.quaternion.slerp(_ragIdQ, k);
+    }
+  };
+
   const avatar = {
     group: root,
 
     reset() {
       restoreChunks();
+      // Сброс рэгдолла: новый забег или перелаз начинаются со стойки
+      ragActive = false;
+      ragDeath = false;
+      ragBlend = 0;
+      ragPrevT = -1;
+      ragTime = 0;
       root.visible = true;
       root.scale.setScalar(1);
       moveK = 0;
@@ -2312,6 +2719,46 @@ export function createAvatar(scene) {
       // На смертельном укусе лопата выпадает из рук (см. ветку st.dead ниже).
       // В селфи-режиме герой ходит и позирует без лопаты, даже пока не встал в позу
       shovel.visible = !st.dead && !st.selfieMode;
+      // Рэгдолл: на новом укусе или смерти стартует из стойки, дальше шагает по игровому
+      // (sim) времени, чтобы слоу-мо и стоп-кадр не ломали физику. После несмертельного
+      // укуса, когда p.hitT обнуляется, тело ещё RAG.getUp секунд плавно встаёт в стойку.
+      const inHit = !st.dead && st.hitT >= 0;
+      if (st.dead) {
+        const dT0 = st.deathT || 0;
+        if (!ragActive || !ragDeath || ragPrevT < 0 || dT0 < ragPrevT - 0.05) {
+          ragInit(st, true);
+          ragPrevT = dT0;
+        } else {
+          const dT = clamp(dT0 - ragPrevT, 0, 0.05);
+          ragPrevT = dT0;
+          if (dT > 0) ragStep(dT, st, true);
+        }
+        ragBlend = 1;
+      } else if (inHit) {
+        if (!ragActive || ragDeath || ragPrevT < 0 || st.hitT < ragPrevT - 0.05) {
+          ragInit(st, false);
+          ragPrevT = st.hitT;
+        } else {
+          const dT = clamp(st.hitT - ragPrevT, 0, 0.05);
+          ragPrevT = st.hitT;
+          if (dT > 0) ragStep(dT, st, false);
+        }
+        ragBlend = 1;
+      } else if (ragActive && !ragDeath) {
+        // Укус кончился: тело ещё досыпает на песке и встаёт в стойку
+        ragPrevT = -1;
+        ragBlend = Math.max(0, ragBlend - stepDt / RAG.getUp);
+        ragStep(clamp(dt, 0, 0.05), st, false);
+        if (ragBlend <= 0) ragActive = false;
+      } else {
+        ragPrevT = -1;
+        if (ragDeath) {
+          ragActive = false;
+          ragDeath = false;
+          ragBlend = 0;
+        }
+      }
+      if (!st.dead && ragBlend > 0.35) shovel.visible = false;
       const crT = clamp(st.crouch || 0, 0, 1);
       const climbRaw = typeof st.climb === 'number' ? st.climb : -1;
       const climbing = climbRaw >= 0;
@@ -2934,69 +3381,19 @@ export function createAvatar(scene) {
         }
       }
 
-      // Смерть: смертельный укус отбрасывает героя спиной назад кубарем. Координаты
-      // берём прямо у игрока (в dying его двигает updateDeathFlight по той же дуге
-      // отлёта, что и updatePlayer), поэтому модель летит от пасти и падает на песок,
-      // а не крутится на месте. Полёт 0.84 с, затем приземление на спину с коротким
-      // отскоком, лопата выпадает, руки и ноги раскидываются, голова запрокидывается.
+      // Смерть: смертельный укус отбрасывает героя кубарем, тело летит и падает на песок
+      // по рэгдоллу (см. ragStep/ragApply выше), а здесь остаётся лужа крови и оторванные
+      // крокодилами части. Полёт и приземление идут в темпе st.deathT (слоу-мо учтено).
       if (st.dead) {
         deathSide = st.deathSide || 1;
         const dt0 = st.deathT || 0;
-        const ka = knockAt(dt0);
         const airT = KNOCK_AIR;
-        const torsoGone = deathChunks.has('torso');
-        // Смертельный укус швыряет героя кубарем: полтора оборота через голову за серию
-        // затухающих подскоков, затем приземление на спину и обмякание
-        const flyT = clamp(dt0 / airT, 0, 1);
-        const spinEnd = Math.PI * 2.5;
-        const spin = spinEnd * (1 - Math.pow(1 - flyT, 1.8));
-        const riseK = easeInOut(flyT);
-        const after = dt0 > airT ? dt0 - airT : 0;
-        const layK = easeInOut(clamp(after / 0.32, 0, 1));
-        // Центр тяжести скачет вместе с отскоками (ka.y), после последнего касания
-        // опускается на песок; модель вращается вокруг него, голова не уходит в песок
-        const centerY = ka.air ? 0.9 + (0.42 - 0.9) * riseK + ka.y : 0.42 + (0.2 - 0.42) * layK;
-        const rollD = deathSide * (0.14 * Math.sin(flyT * Math.PI) + 0.09 * layK);
-        if (!torsoGone) {
-          root.rotation.set(spin, st.yaw, rollD);
-          _avDeathOff.set(0, 0.9, 0).applyEuler(_avEuler.set(spin, st.yaw, rollD, 'YXZ'));
-          root.position.set(st.x - _avDeathOff.x, centerY - _avDeathOff.y, st.z - _avDeathOff.z);
-        }
-        // После падения корпус обмякает: руки раскиданы, ноги расслаблены вразнобой
-        const limbK = easeInOut(clamp((dt0 - airT * 0.55) / (airT * 0.45 + 0.25), 0, 1));
-        if (limbK > 0.002) {
-          const lm = (a, b) => a + (b - a) * limbK;
-          _avEuler.set(-0.2, 0.12, -1.12 * limbK, 'XYZ');
-          _avProcS.setFromEuler(_avEuler);
-          _avEuler.set(0.38 * limbK, 0, 0, 'XYZ');
-          _avProcE.setFromEuler(_avEuler);
-          armL.shoulder.quaternion.slerp(_avProcS, limbK);
-          armL.elbow.quaternion.slerp(_avProcE, limbK);
-          armL.wrist.quaternion.slerp(_avIdQ, limbK);
-          _avEuler.set(-0.12, -0.12, 1.05 * limbK, 'XYZ');
-          _avProcS.setFromEuler(_avEuler);
-          _avEuler.set(0.25 * limbK, 0, 0, 'XYZ');
-          _avProcE.setFromEuler(_avEuler);
-          armR.shoulder.quaternion.slerp(_avProcS, limbK);
-          armR.elbow.quaternion.slerp(_avProcE, limbK);
-          armR.wrist.quaternion.slerp(_avIdQ, limbK);
-          legL.hip.rotation.x = lm(legL.hip.rotation.x, 0.1);
-          legR.hip.rotation.x = lm(legR.hip.rotation.x, 0.22);
-          legL.hip.rotation.z = lm(legL.hip.rotation.z, -0.2);
-          legR.hip.rotation.z = lm(legR.hip.rotation.z, 0.2);
-          legL.knee.rotation.x = lm(legL.knee.rotation.x, -0.1);
-          legR.knee.rotation.x = lm(legR.knee.rotation.x, -0.32);
-          head.rotation.x = lm(head.rotation.x, 0.2);
-          head.rotation.z = lm(head.rotation.z, deathSide * 0.25);
-        }
         // Лужа крови: растекается после падения и растёт по мере того, как героя рвут на части
         const tear = clamp(st.tearK || 0, 0, 1);
         const poolK = easeOut(clamp((dt0 - airT) / 0.5, 0, 1));
         bloodPool.visible = dt0 > airT - 0.06;
         bloodPool.position.set(st.x, 0.028, st.z);
         bloodPool.scale.setScalar(0.35 + 0.85 * poolK + 0.75 * tear);
-        // Оторванные крокодилами части тела: полёт в пасть, болтанка в челюстях, проглатывание
-        updateChunks(st.parts);
       } else {
         bloodPool.visible = false;
         armL.shoulder.position.copy(AV_BASE.armL);
@@ -3058,6 +3455,15 @@ export function createAvatar(scene) {
           root.rotation.set(hitSpin, yawR, rollR);
         }
       }
+      // Рэгдолл рисуется поверх процедурной позы: в полёте и на песке он главный,
+      // после несмертельного укуса плавно уступает место стойке за RAG.getUp секунд.
+      if (ragBlend > 0) {
+        if (st.dead) ragApply(1, true);
+        else ragApply(ragBlend, false);
+      }
+      // Оторванные крокодилами части тела: полёт в пасть, болтанка в челюстях,
+      // проглатывание. Идёт после рэгдолла: часть отрывается уже из его позы.
+      if (st.dead) updateChunks(st.parts);
     },
   };
 

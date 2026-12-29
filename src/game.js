@@ -544,6 +544,10 @@ export class Game {
       hitY: 0,
       hitFromX: 0,
       hitFromZ: 0,
+      // Направление пинка от крокодила к герою и его сторона: по ним стартует рэгдолл
+      hitDirX: 0,
+      hitDirZ: 0,
+      hitSide: 1,
       sandCooldown: 0,
       sandLoaded: false,
       digT: -1,
@@ -3763,6 +3767,9 @@ export class Game {
     p.bites = 0;
     p.hitT = -1;
     p.hitY = 0;
+    p.hitDirX = 0;
+    p.hitDirZ = 0;
+    p.hitSide = 1;
     this.throwT = -1;
     this.pendingThrow = null;
     this.viewmodel.setVisible(false);
@@ -4372,6 +4379,9 @@ export class Game {
         hitT: p.hitT >= 0 ? p.hitT : -1,
         hitFromX: p.hitFromX,
         hitFromZ: p.hitFromZ,
+        hitDirX: p.hitDirX || 0,
+        hitDirZ: p.hitDirZ || 0,
+        hitSide: p.hitSide || 1,
         lift: climb ? climb.lift : 0,
         climb: climb ? climb.climb : -1,
         dead: mode === 'dying' || mode === 'gameover' || mode === 'clip',
@@ -4406,6 +4416,9 @@ export class Game {
         av.dodgeT = 0;
         av.qteDodgeT = -1;
         av.hitT = -1;
+        av.hitDirX = 0;
+        av.hitDirZ = 0;
+        av.hitSide = 1;
         av.lift = 0;
         av.climb = -1;
         av.dead = false;
@@ -5712,6 +5725,10 @@ export class Game {
     this.hurtCamX = dx;
     this.hurtCamZ = dz;
     this.hurtCamSide = dx * rgtX + dz * rgtZ >= 0 ? -1 : 1;
+    // Рэгдолл: направление пинка и сторона закрутки для модели героя
+    p.hitDirX = dx;
+    p.hitDirZ = dz;
+    p.hitSide = this.hurtCamSide;
     p.vx = dx * KNOCK.v0;
     p.vz = dz * KNOCK.v0;
     p.leanT = 0;
