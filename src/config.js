@@ -14,15 +14,23 @@ export const ARENA = {
 // Тексты живут в src/texts.js, здесь только удобные ссылки для игрового кода
 export const SHIFT_NAMES = TEXTS.shifts;
 
-// Погода по режимам: в обычных режимах ночь больше не навязывается, днём чередуются закат,
-// полдень, пасмурность и рассвет. Ночь осталась у селфи со спящими и у ночных боссов.
-const DAY_WEATHERS = ['sunset', 'day', 'overcast', 'dawn'];
+// Погода смены: в каждом режиме может выпасть любое время суток и любая погода.
+// Исключение: селфи всегда идёт ночью, но погода может быть любой из ночных (ночь, гроза, туман).
+// У боссов остаётся своя погода: она часть их характера (Полуночница, Гроза и т.д.).
+export const ALL_WEATHERS = ['sunset', 'day', 'overcast', 'dawn', 'night', 'storm', 'fogNight'];
 export const NIGHT_WEATHERS = new Set(['night', 'storm', 'fogNight']);
 export const isNightWeather = (w) => NIGHT_WEATHERS.has(w);
-export const weatherForMode = (mode, n, bossWeather = '') => {
-  if (mode === 'selfie') return 'night';
-  if (mode === 'boss') return bossWeather || DAY_WEATHERS[(Math.max(1, n) - 1) % DAY_WEATHERS.length];
-  return DAY_WEATHERS[(Math.max(1, n) - 1) % DAY_WEATHERS.length];
+const pickWeather = (list, prev, rnd) => {
+  // Стараемся не повторять погоду прошлой смены, чтобы смены не сливались
+  const pool = list.length > 1 && prev ? list.filter((w) => w !== prev) : list;
+  return pool[Math.min(pool.length - 1, Math.floor(rnd() * pool.length))];
+};
+export const weatherForMode = (mode, n, bossWeather = '', prev = '', rnd = Math.random) => {
+  if (mode === 'selfie') {
+    return pickWeather(ALL_WEATHERS.filter((w) => NIGHT_WEATHERS.has(w)), prev, rnd);
+  }
+  if (bossWeather) return bossWeather;
+  return pickWeather(ALL_WEATHERS, prev, rnd);
 };
 
 export const CROC_NAMES = TEXTS.crocNames;

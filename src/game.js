@@ -2720,6 +2720,7 @@ export class Game {
     this.deathStreak = 0;
     this._bossCutsceneSeen = false;
     this._nightCutsceneSeen = false;
+    this._lastWeather = '';
     this.clearEggs();
     // Каждый забег начинается не со слайдов, а с живой сцены: герой лезет через забор
     this.startShift(1, { climb: true });
@@ -2738,9 +2739,9 @@ export class Game {
     this.resetTitleBoomFx();
     const gm = this.gameMode;
     const bossDef = this.bossForShift(n, gm);
-    // Ночь больше не включается по чётным сменам: она только в селфи со спящими и у ночных боссов.
-    // Остальные режимы идут днём с разной погодой: закат, полдень, пасмурность, рассвет.
-    this.weather = weatherForMode(gm, n, bossDef && bossDef.weather);
+    // Любое время суток и любая погода в каждом режиме; селфи всегда ночью, у боссов своя погода
+    this.weather = weatherForMode(gm, n, bossDef && bossDef.weather, this._lastWeather);
+    this._lastWeather = this.weather;
     this.night = isNightWeather(this.weather);
     this.poopsEnabled = gm !== 'selfie' && gm !== 'sand';
     if (this.world.setWeather) this.world.setWeather(this.weather);
