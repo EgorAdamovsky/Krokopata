@@ -83,22 +83,18 @@ export default {
       eggs: {
         label: '🥚 Egg heist',
         word: 'eggs left',
-        rule: 'Sneak up to the nest in the far corner (Shift - quiet step), aim and click an egg: keep it balanced with the mouse, bring it to the operator and throw it into his bag (LMB)',
       },
       selfie: {
         label: '🤳 Selfie with the starred croc ★',
         word: 'selfies left',
-        rule: 'Find the crocodile with a star ★ and sneak up to it from the front (Shift) past the patrolling guards with cones: pick the pose with the mouse and press "Take shot"',
       },
       sand: {
         label: '🏖️ Sand only',
         word: 'on land',
-        rule: 'The shovel does not hit: only sand in the mouth works',
       },
       poop: {
         label: '💩 Poop only',
         word: 'on land',
-        rule: 'Sand does not work: scoop piles and throw them into the mouth',
       },
       boss: {
         label: '👑 Boss',

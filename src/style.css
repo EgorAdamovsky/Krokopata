@@ -1578,7 +1578,7 @@ html[lang='be'] .logo {
   width: calc(var(--logo-size) * 0.83);
   height: calc(var(--logo-size) * 0.83);
   overflow: visible;
-  transform: rotate(-1.6deg) skewX(-3deg) translateY(calc(var(--logo-size) * -0.025));
+  transform: rotate(-1.6deg) translateY(calc(var(--logo-size) * -0.06));
   transform-origin: left center;
   filter: drop-shadow(0 calc(var(--logo-size) * 0.045) 0 #2a120a) drop-shadow(0 calc(var(--logo-size) * 0.1) calc(var(--logo-size) * 0.1) rgba(0, 0, 0, 0.45));
 }
