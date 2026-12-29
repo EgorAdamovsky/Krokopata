@@ -272,8 +272,8 @@ export class Crocodile {
     // Цвета разъяренного крокодила: красным наливаются только глаза, брови не перекрашиваем
     this._eyeBase = M.eye.color.clone();
     this._eyeBaseEm = M.eye.emissive.clone();
-    this._eyeAngry = new THREE.Color(0xff2412);
-    this._eyeAngryEm = new THREE.Color(0xff1808);
+    this._eyeAngry = new THREE.Color(0xe00000);
+    this._eyeAngryEm = new THREE.Color(0xff0000);
     // Общая кожа с вершинными цветами (п.17): туловище, брюхо, челюсть, пасть,
     // язык, зубы и тёмные шипы сливаются в один меш на каждую жёсткую часть.
     // Свечение при ударе идёт через emissiveIntensity этой кожи.
@@ -1630,7 +1630,9 @@ export class Crocodile {
     const aK = clamp(this.angerK, 0, 1);
     this.mats.eye.color.copy(this._eyeBase).lerp(this._eyeAngry, aK);
     this.mats.eye.emissive.copy(this._eyeBaseEm).lerp(this._eyeAngryEm, aK);
-    this.mats.eye.emissiveIntensity = 0.55 + this.eyeGlow * 1.15 + nightEye + aK * 0.95;
+    // При ярости приглушаем свечение: ACES иначе вымывает чистый красный в оранжевый
+    const eyeEm = 0.55 + this.eyeGlow * 1.15 + nightEye;
+    this.mats.eye.emissiveIntensity = eyeEm + (1.15 - eyeEm) * aK;
 
     // Пасть (селфи-режим может приоткрыть её для позы «голова в пасть»)
     if (typeof this.mouthOverride === 'number') this.mouthTarget = this.mouthOverride;
