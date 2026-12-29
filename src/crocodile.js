@@ -1627,6 +1627,7 @@ export class Crocodile {
     // Свечение материалов при ударе
     const emissive = this.flash * 0.9;
     this.mats.skin.emissiveIntensity = emissive;
+    this.mats.brow.emissiveIntensity = emissive;
     const targetGlow = sleeping ? 0 : state === 'windup' ? 1 : state === 'lunge' ? 0.85 : raging ? 0.6 : state === 'chase' ? 0.3 : state === 'recover' ? 0.2 : 0;
     this.eyeGlow += (targetGlow - this.eyeGlow) * (1 - Math.exp(-dt * 8));
     const nightEye = this.night ? (sleeping ? 0.05 : state === 'idle' ? 0.55 : 1.15) : 0;
