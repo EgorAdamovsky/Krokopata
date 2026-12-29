@@ -1231,7 +1231,7 @@ export class Game {
       if (c.stir()) woke = true;
     }
     if (woke) {
-      this.sound.play('hiss', { vol: 0.5, rate: rand(1.0, 1.15), minGap: 120 });
+      this.sound.play('hiss', { vol: 0.5, rate: rand(1.0, 1.15), minGap: 120, pos });
       if (!this._eggWakeShown) {
         this._eggWakeShown = true;
         const P = TEXTS.modes.popups;
@@ -1353,7 +1353,7 @@ export class Game {
     this.popup(pos, P.eggDropped, 'fear', P.eggDroppedSub);
     this.fx.sandBurst(pos, { count: 10, power: 2.6 });
     this.fx.ring(pos, 0xffe066, 1.1, 0.28);
-    this.sound.play('bonk', { vol: 0.5, rate: 1.55, minGap: 0 });
+    this.sound.play('bonk', { vol: 0.5, rate: 1.55, minGap: 0, pos });
     this.sound.synthSquelch({ vol: 0.72, rate: 1.2 });
     this.trauma = Math.min(1, this.trauma + 0.24);
     this.clipPulse(0.5, '#ff5d47', 'hurt');
@@ -1418,7 +1418,7 @@ export class Game {
     p.invuln = 0;
     const P = TEXTS.modes.popups;
     this.pushChat(P.selfieEaten, false);
-    this.sound.play('hiss', { vol: 0.5, rate: 0.8, minGap: 0 });
+    this.sound.play('hiss', { vol: 0.5, rate: 0.8, minGap: 0, pos: croc });
     this.handleBite(croc, 999);
     return this.mode === 'dying';
   }
@@ -1728,8 +1728,8 @@ export class Game {
     this.popup(new THREE.Vector3(c.x, 2.25 * c.worldScale + 0.5, c.z), P.selfie, 'crit', `${poseName} +${pts}`);
     this.fx.ring(face, 0xffffff, 1.25, 0.26);
     this.fx.critBurst(face, this.camera.position);
-    this.sound.play('snap', { vol: 0.85, rate: 1.25, minGap: 0 });
-    this.sound.play('dodge', { vol: 0.7, rate: 1.75, minGap: 0 });
+    this.sound.play('snap', { vol: 0.85, rate: 1.25, minGap: 0, pos: face });
+    this.sound.play('dodge', { vol: 0.7, rate: 1.75, minGap: 0, pos: face });
     this.trauma = Math.min(1, this.trauma + 0.08);
     // Вспышка бьёт от объектива в сторону героя и крокодила: на миг светлеет вся сцена
     this.camera.getWorldDirection(_selfieMouth);
@@ -1992,13 +1992,13 @@ export class Game {
       onBite: (c, dmg) => this.handleBite(c, dmg),
       onDive: (c) => this.handleDive(c),
       onAggro: (c) => {
-        if (this.mode === 'playing') this.sound.play('hiss', { vol: 0.4, rate: rand(1.04, 1.18), minGap: 180 });
+        if (this.mode === 'playing') this.sound.play('hiss', { vol: 0.4, rate: rand(1.04, 1.18), minGap: 180, pos: c });
       },
       onWindup: (c) => {
-        if (this.mode === 'playing') this.sound.play('hiss', { vol: 0.92, rate: rand(0.9, 1.02), minGap: 0 });
+        if (this.mode === 'playing') this.sound.play('hiss', { vol: 0.92, rate: rand(0.9, 1.02), minGap: 0, pos: c });
       },
       onSnap: (c) => {
-        if (this.mode === 'playing') this.sound.play('snap', { vol: 0.95, minGap: 0 });
+        if (this.mode === 'playing') this.sound.play('snap', { vol: 0.95, minGap: 0, pos: c });
       },
       onRecover: (c) => {
         if (this.mode !== 'playing') return;
@@ -2018,7 +2018,7 @@ export class Game {
         this.popup(face, P.bossRage, 'fear', P.bossRageSub);
         this.pushChat(P.bossRageToast, true);
         this.fx.ring(face, 0xff5d47, 2.4, 0.4);
-        this.sound.play('hiss', { vol: 0.8, rate: 0.78, minGap: 0 });
+        this.sound.play('hiss', { vol: 0.8, rate: 0.78, minGap: 0, pos: face });
         this.trauma = Math.min(1, this.trauma + 0.45);
         this.clipPulse(0.7, '#ff5d47', 'crit');
       },
@@ -3204,7 +3204,7 @@ export class Game {
     this.commitShiftStats(false);
     this.runBest = this.recordBest();
     this.sound.setDuck(0.4);
-    this.sound.play('hurt', { vol: 1, rate: 0.82, minGap: 0 });
+    this.sound.play('hurt', { vol: 1, rate: 0.82, minGap: 0, pos: { x: this.player.x, y: 1.2, z: this.player.z } });
 
     // Гибель пишется в ролик до конца: друг ругается, убегает, а если за ним
     // гонится крокодил, может и сам попасть в пасть.
@@ -3388,7 +3388,7 @@ export class Game {
     this.fx.bloodBurst(mouth, new THREE.Vector3(dx / dl, 0.8, dz / dl), torso ? 26 : 17);
     this.fx.sandPuff(new THREE.Vector3(p.x, 0.07, p.z), torso ? 12 : 7);
     this.fx.ring(mouth, 0xff3b30, torso ? 1.5 : 1.05, 0.26);
-    this.sound.play('snap', { vol: 0.95, rate: rand(0.8, 1.02), minGap: 90 });
+    this.sound.play('snap', { vol: 0.95, rate: rand(0.8, 1.02), minGap: 90, pos: mouth });
     this.sound.synthSquelch({ vol: torso ? 1 : 0.7, rate: rand(0.85, 1.05) });
     this.trauma = Math.min(1, this.trauma + (torso ? 0.55 : 0.34));
   }
@@ -3454,15 +3454,15 @@ export class Game {
     if (!chasing || !f) return;
     const was = this._eaterPrevState;
     if (e.state === 'windup' && was !== 'windup') {
-      this.sound.play('hiss', { vol: 0.9, rate: 0.7, minGap: 0 });
+      this.sound.play('hiss', { vol: 0.9, rate: 0.7, minGap: 0, pos: e });
     }
     // Укус засчитывается в середине выпада: biteResolved встаёт не на первом кадре
     const bitNow = e.state === 'lunge' && e.biteResolved;
     if (bitNow && !this._eaterBit) {
       // Крокодил добрался до оператора
       this.deathBiteT = this.deathT;
-      this.sound.play('snap', { vol: 1, rate: 0.78, minGap: 0 });
-      this.sound.play('hurt', { vol: 0.8, rate: 1.25, minGap: 0 });
+      this.sound.play('snap', { vol: 1, rate: 0.78, minGap: 0, pos: e });
+      this.sound.play('hurt', { vol: 0.8, rate: 1.25, minGap: 0, pos: f });
       this.pushChat(TEXTS.death.operatorEaten, true);
     }
     this._eaterBit = bitNow;
@@ -3807,7 +3807,7 @@ export class Game {
       if (!c.landed && u >= 0.88) {
         c.landed = true;
         this.sound.synthClimb({ vol: 0.9, land: true });
-        this.sound.synthStep({ vol: 0.75, rate: 0.9 });
+        this.sound.synthStep({ vol: 0.75, rate: 0.9, pos: { x, z } });
       }
       p.speedFactor = lerp(p.speedFactor, 0, 1 - Math.exp(-stepDt * 16));
     } else {
@@ -3831,7 +3831,7 @@ export class Game {
     c.footAcc += moved;
     if (c.footAcc > 0.95) {
       c.footAcc = 0;
-      this.sound.synthStep({ vol: 0.55, rate: rand(0.92, 1.08) });
+      this.sound.synthStep({ vol: 0.55, rate: rand(0.92, 1.08), pos: p });
     }
     c.lift = lift;
     c.climb = climb;
@@ -3880,7 +3880,7 @@ export class Game {
         }
         if (!c.opLanded && u >= 0.9) {
           c.opLanded = 1;
-          this.sound.synthStep({ vol: 0.6, rate: 0.95 });
+          this.sound.synthStep({ vol: 0.6, rate: 0.95, pos: { x: oX, z: oZ } });
         }
       } else {
         const u = clamp((oT - oA - oC) / Math.max(0.2, tC - 0.34 - oA - oC), 0, 1);
@@ -4681,7 +4681,7 @@ export class Game {
       if (Math.hypot(c.x - x, c.z - z) > radius) continue;
       if (chance < 1 && Math.random() > chance) continue;
       if (this.night) {
-        if (c.stir()) this.sound.play('hiss', { vol: 0.22, rate: rand(1.25, 1.4), minGap: 220 });
+        if (c.stir()) this.sound.play('hiss', { vol: 0.22, rate: rand(1.25, 1.4), minGap: 220, pos: c });
       } else {
         c.alert();
       }
@@ -4744,7 +4744,7 @@ export class Game {
       this.popup(impact, PB.armorBlock, 'bonk', PB.armorBlockSub);
       this.clipPulse(0.35, '#bfd4ff', 'bonk');
       this.viewmodel.onHit(false);
-      this.sound.play('bonk', { vol: 0.75, rate: 1.25, minGap: 0 });
+      this.sound.play('bonk', { vol: 0.75, rate: 1.25, minGap: 0, pos: impact });
       this.trauma = Math.min(1, this.trauma + 0.35);
       this.pushChat(PB.armorBlockToast, false);
       return;
@@ -4814,7 +4814,7 @@ export class Game {
     const heavy = isCrit || stink || result.chased;
     this.viewmodel.onHit(heavy);
     // Один жирный сэмпл, без слоёв и синтеза: так удар звучит чище и смешнее
-    this.sound.play('bonk', { vol: heavy ? 1.0 : 0.95, rate: heavy ? 0.78 : undefined, minGap: 0 });
+    this.sound.play('bonk', { vol: heavy ? 1.0 : 0.95, rate: heavy ? 0.78 : undefined, minGap: 0, pos: impact });
     this.trauma = Math.min(1, this.trauma + (heavy ? 0.92 : 0.7));
     this.fovPunch += heavy ? 14 : 10;
     this.hitStop = Math.max(this.hitStop, heavy ? 0.115 : 0.085);
@@ -4823,18 +4823,18 @@ export class Game {
     else this.operatorSay(sneak ? 'sneak' : stink ? 'poop' : isCrit || result.chased ? 'crit' : 'bonk');
 
     if (sneak) {
-      this.sound.play('grunt', { vol: 0.5, rate: rand(0.8, 0.9), minGap: 0 });
+      this.sound.play('grunt', { vol: 0.5, rate: rand(0.8, 0.9), minGap: 0, pos: impact });
     } else if (isCrit || stink) {
-      this.sound.play('grunt', { vol: 1.0, rate: rand(1.08, 1.22), minGap: 0 });
+      this.sound.play('grunt', { vol: 1.0, rate: rand(1.08, 1.22), minGap: 0, pos: impact });
     } else if (result.chased) {
-      this.sound.play('grunt', { vol: 0.95, rate: rand(1.0, 1.12), minGap: 0 });
+      this.sound.play('grunt', { vol: 0.95, rate: rand(1.0, 1.12), minGap: 0, pos: impact });
     } else if (result.fled) {
       // Трусливый визг: крокодил сдаётся и удирает
-      this.sound.play('grunt', { vol: 0.85, rate: rand(1.28, 1.42), minGap: 0 });
+      this.sound.play('grunt', { vol: 0.85, rate: rand(1.28, 1.42), minGap: 0, pos: impact });
     } else if (result.hpLeft > 0) {
       // Злобное рычание: крокодил бесится от удара по морде
-      this.sound.play('grunt', { vol: 0.72, rate: rand(0.72, 0.82), minGap: 0 });
-      this.sound.play('hiss', { vol: 0.45, rate: rand(0.86, 0.96), minGap: 120 });
+      this.sound.play('grunt', { vol: 0.72, rate: rand(0.72, 0.82), minGap: 0, pos: impact });
+      this.sound.play('hiss', { vol: 0.45, rate: rand(0.86, 0.96), minGap: 120, pos: impact });
     }
 
     if (this.night) {
@@ -4891,7 +4891,7 @@ export class Game {
     }
     this.viewmodel.startSand();
     this.throwT = 0;
-    this.sound.play('sandThrow', { vol: isPoop ? 0.9 : 0.85, minGap: 0, rate: isPoop ? 0.62 : 1 });
+    this.sound.play('sandThrow', { vol: isPoop ? 0.9 : 0.85, minGap: 0, rate: isPoop ? 0.62 : 1, pos: p });
     if (this.night) this.emitNoise(p.x, p.z, isPoop ? POOP.throwNoise : SAND.throwNoise);
 
     const cp = Math.cos(p.pitch);
@@ -5004,20 +5004,20 @@ export class Game {
     this.popup(mouth, isPoop ? pick(POOP_WORDS) : pick(SAND_WORDS), isPoop ? 'poop' : 'sand', sub);
     this.clipPulse(isPoop ? 0.9 : 0.72, isPoop ? '#d9a25c' : '#00f2ea', isPoop ? 'poop' : 'sand');
 
-    this.sound.play('sandHit', { vol: 1.0, minGap: 0, rate: isPoop ? 0.7 : 1 });
+    this.sound.play('sandHit', { vol: 1.0, minGap: 0, rate: isPoop ? 0.7 : 1, pos: mouth });
     if (isPoop) {
       if (res.fled) {
-        this.sound.play('grunt', { vol: 0.85, rate: rand(1.28, 1.42), minGap: 0 });
+        this.sound.play('grunt', { vol: 0.85, rate: rand(1.28, 1.42), minGap: 0, pos: mouth });
       } else {
         // Говно в пасть: крокодил впадает в ярость — низкий рык, злое шипение и клац зубами
-        this.sound.play('grunt', { vol: 1.0, rate: rand(0.6, 0.7), minGap: 0 });
-        this.sound.play('hiss', { vol: 0.85, rate: rand(0.78, 0.9), minGap: 0 });
-        this.sound.play('snap', { vol: 0.7, rate: rand(0.82, 0.92), minGap: 0 });
+        this.sound.play('grunt', { vol: 1.0, rate: rand(0.6, 0.7), minGap: 0, pos: mouth });
+        this.sound.play('hiss', { vol: 0.85, rate: rand(0.78, 0.9), minGap: 0, pos: mouth });
+        this.sound.play('snap', { vol: 0.7, rate: rand(0.82, 0.92), minGap: 0, pos: mouth });
       }
     } else {
       // Песок в пасть: просто раздражённо рычит и шипит, без истерики
-      this.sound.play('grunt', { vol: 0.42, rate: rand(0.86, 0.98), minGap: 60 });
-      this.sound.play('hiss', { vol: 0.28, rate: rand(0.95, 1.08), minGap: 60 });
+      this.sound.play('grunt', { vol: 0.42, rate: rand(0.86, 0.98), minGap: 60, pos: mouth });
+      this.sound.play('hiss', { vol: 0.28, rate: rand(0.95, 1.08), minGap: 60, pos: mouth });
     }
     this.trauma = Math.min(1, this.trauma + (isPoop ? 0.42 : 0.3));
     this.fovPunch += isPoop ? 4.4 : 3.2;
@@ -5058,14 +5058,14 @@ export class Game {
       this.trauma = Math.min(1, this.trauma + 0.26);
       this.fovPunch += 3.2;
       this.hitStop = Math.max(this.hitStop, 0.055);
-      this.sound.play('sandHit', { vol: 0.9, rate: 0.78, minGap: 0 });
+      this.sound.play('sandHit', { vol: 0.9, rate: 0.78, minGap: 0, pos: face });
       if (res.fled) {
-        this.sound.play('grunt', { vol: 0.85, rate: rand(1.28, 1.42), minGap: 0 });
+        this.sound.play('grunt', { vol: 0.85, rate: rand(1.28, 1.42), minGap: 0, pos: face });
       } else {
         // Говно по морде: та же ярость, что и в пасть
-        this.sound.play('grunt', { vol: 1.0, rate: rand(0.6, 0.7), minGap: 0 });
-        this.sound.play('hiss', { vol: 0.85, rate: rand(0.78, 0.9), minGap: 0 });
-        this.sound.play('snap', { vol: 0.7, rate: rand(0.82, 0.92), minGap: 0 });
+        this.sound.play('grunt', { vol: 1.0, rate: rand(0.6, 0.7), minGap: 0, pos: face });
+        this.sound.play('hiss', { vol: 0.85, rate: rand(0.78, 0.9), minGap: 0, pos: face });
+        this.sound.play('snap', { vol: 0.7, rate: rand(0.82, 0.92), minGap: 0, pos: face });
       }
       this.pushChat(res.fled ? pt.stinkToast : c.isBoss ? pt.bossResistToast : pt.poopFaceToast2, true);
       this.operatorSay(mult >= 4 ? 'combo' : 'poop');
@@ -5082,9 +5082,9 @@ export class Game {
     this.fx.ring(face, 0xffffff, 0.75, 0.18);
     this.popup(face, pick(MISS_WORDS), 'miss', stunned && stunned.hit ? TEXTS.popups.needOpenMouth : '');
     this.trauma = Math.min(1, this.trauma + 0.07);
-    this.sound.play('sandThrow', { vol: 0.55, rate: 1.25, minGap: 0 });
+    this.sound.play('sandThrow', { vol: 0.55, rate: 1.25, minGap: 0, pos: face });
     // Песок попал по морде мимо пасти: короткое недовольное рычание
-    this.sound.play('grunt', { vol: 0.32, rate: rand(0.88, 1.0), minGap: 80 });
+    this.sound.play('grunt', { vol: 0.32, rate: rand(0.88, 1.0), minGap: 80, pos: face });
     if (this.night) this.emitNoise(c.x, c.z, 2.4, c);
   }
 
@@ -5095,7 +5095,7 @@ export class Game {
     this.fx.splash(landing, 36);
     const ringPos = new THREE.Vector3(croc.x, 0.4, croc.z);
     this.fx.ring(ringPos, 0xbffcf4, 2.2, 0.42);
-    this.sound.play('splash', { vol: 0.9, minGap: 60 });
+    this.sound.play('splash', { vol: 0.9, minGap: 60, pos: landing });
     this.trauma = Math.min(1, this.trauma + 0.26);
 
     const pts = 250;
@@ -5118,12 +5118,12 @@ export class Game {
   handleLungeMiss(croc) {
     if (this.mode !== 'playing') return;
     this.popup(this.frontPopupPos(2.2), pick(DODGE_WORDS), 'dodge', TEXTS.popups.missWindow);
-    this.sound.play('dodge', { vol: 0.35, rate: 1.08, minGap: 120 });
+    this.sound.play('dodge', { vol: 0.35, rate: 1.08, minGap: 120, pos: croc });
   }
 
   handleStir(croc) {
     if (this.mode !== 'playing') return;
-    this.sound.play('grunt', { vol: 0.3, rate: rand(0.72, 0.86), minGap: 160 });
+    this.sound.play('grunt', { vol: 0.3, rate: rand(0.72, 0.86), minGap: 160, pos: croc });
   }
 
   /** Бросок крокодила вблизи: время почти встаёт, камера наезжает, чтобы игрок успел среагировать. */
@@ -5148,8 +5148,8 @@ export class Game {
     const face = croc.getFaceWorld(new THREE.Vector3());
     this.fx.ring(face, 0xfff3b0, 2.1, 0.5);
     this.fx.sandBurst(face, { count: 8, power: 1.8 });
-    this.sound.play('hiss', { vol: 0.78, rate: 0.58, minGap: 0 });
-    this.sound.play('swing', { vol: 0.4, rate: 0.5, minGap: 0 });
+    this.sound.play('hiss', { vol: 0.78, rate: 0.58, minGap: 0, pos: face });
+    this.sound.play('swing', { vol: 0.4, rate: 0.5, minGap: 0, pos: face });
     this.startQte(croc);
   }
 
@@ -5238,7 +5238,7 @@ export class Game {
     d.qteOverlay.classList.remove('hidden');
     if (this.app) this.app.classList.add('is-qte');
     this.qteShowPhase();
-    this.sound.play('swing', { vol: 0.5, rate: 0.42, minGap: 0 });
+    this.sound.play('swing', { vol: 0.5, rate: 0.42, minGap: 0, pos: p });
     this.sound.synthSlowIn({ vol: 0.8 });
     this.clipPulse(0.8, '#00f2ea', 'qte');
   }
@@ -5511,10 +5511,10 @@ export class Game {
 
     this.viewmodel.onHit(true);
     this.viewmodel.onDodge();
-    this.sound.play('bonk', { vol: 1.0, rate: 0.68, minGap: 0 });
+    this.sound.play('bonk', { vol: 1.0, rate: 0.68, minGap: 0, pos: impact });
     this.sound.synthCounterBoom({ vol: 1 });
-    if (result.fled) this.sound.play('grunt', { vol: 0.9, rate: rand(1.28, 1.4), minGap: 0 });
-    else this.sound.play('hiss', { vol: 0.42, rate: rand(0.86, 0.96), minGap: 120 });
+    if (result.fled) this.sound.play('grunt', { vol: 0.9, rate: rand(1.28, 1.4), minGap: 0, pos: impact });
+    else this.sound.play('hiss', { vol: 0.42, rate: rand(0.86, 0.96), minGap: 120, pos: impact });
     this.trauma = 1;
     this.fovPunch += 22;
     this.hitStop = Math.max(this.hitStop, SLOWMO.counterHitStop);
@@ -5590,7 +5590,7 @@ export class Game {
     this.fx.sandBurst(mouth, { count: 10, power: 3.4 });
     this.fx.bloodBurst(mouth, new THREE.Vector3(dx, 0.65, dz), p.bites >= 3 ? 16 : 13);
     this.popup(this.frontPopupPos(2.2), TEXTS.popups.bite, 'hurt', TEXTS.popups.damage(damage));
-    this.sound.play('hurt', { vol: 1, minGap: 0 });
+    this.sound.play('hurt', { vol: 1, minGap: 0, pos: mouth });
     // Отлёт: герой не переставляется рывком, а летит спиной назад с затухающей скоростью.
     // Модель со стороны стартует с места укуса и приземляется туда, куда отбросило игрока,
     // а камера от первого лица едет вместе с игроком — без телепорта в момент удара.
@@ -5748,7 +5748,7 @@ export class Game {
       const stepIdx = Math.floor((p.bobPhase - Math.PI / 2) / Math.PI);
       if (stepIdx !== p.stepIdx) {
         p.stepIdx = stepIdx;
-        this.sound.synthStep({ vol: sneaking ? 0.46 : 0.78, soft: sneaking, rate: rand(0.96, 1.06) });
+        this.sound.synthStep({ vol: sneaking ? 0.46 : 0.78, soft: sneaking, rate: rand(0.96, 1.06), pos: p });
       }
       p.stepAcc += moved;
       if (p.stepAcc > 0.58) {

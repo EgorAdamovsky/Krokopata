@@ -69,6 +69,11 @@ async function boot() {
   const avatar = createAvatar(scene);
   const recorder = new ClipRecorder({ renderer, scene, camera, friend, avatar, viewmodel, sound, fx });
   const game = new Game({ scene, camera, renderer, world, fx, viewmodel, sound, friend, avatar, recorder });
+  // Пространственный звук: в обычной игре слушатель — камера игрока,
+  // в записи с оператора — камера друга-оператора (та, что пишется в клип)
+  sound.setListenerSource(() => (
+    recorder.recording && recorder.clipCam !== 'head' ? friend.camera : camera
+  ));
 
   // Размер берём у самой сцены (#app прибит к видимому окну через 100dvh),
   // чтобы на телефоне кадр не уезжал под адресную строку и не обрезался

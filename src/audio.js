@@ -78,6 +78,8 @@ export class AudioManager {
     this.loops = {};
     this.lastPlayed = {};
     this.capture = null;
+    // Активная камера для позиционного звука (в записи с оператора — его камера)
+    this._listenerSource = null;
     this.voiceSrc = null;
     this.voiceGain = null;
     this._voicePreload = null;
@@ -350,6 +352,75 @@ export class AudioManager {
     }
   }
 
+  /** Привязать источник камеры-слушателя: функция возвращает активную камеру рендера. */
+  setListenerSource(fn) {
+    this._listenerSource = typeof fn === 'function' ? fn : null;
+  }
+
+  /**
+   * Позиционный звук: затухание по расстоянию до активной камеры и панорама
+   * по её повороту (влево/вправо). Без pos или камеры возвращает null — звук как раньше.
+   */
+  _spatial(pos) {
+    if (!pos || !this._listenerSource) return null;
+    let cam = null;
+    try {
+      cam = this._listenerSource();
+    } catch {
+      cam = null;
+    }
+    if (!cam || !cam.matrixWorld) return null;
+    const px = Number(pos.x);
+    const pz = Number(pos.z);
+    if (!Number.isFinite(px) || !Number.isFinite(pz)) return null;
+    const py = Number.isFinite(Number(pos.y)) ? Number(pos.y) : 0;
+    try {
+      if (typeof cam.updateWorldMatrix === 'function') cam.updateWorldMatrix(true, false);
+      else cam.updateMatrixWorld();
+    } catch {
+      return null;
+    }
+    const e = cam.matrixWorld.elements;
+    const dx = px - e[12];
+    const dy = py - e[13];
+    const dz = pz - e[14];
+    const dist = Math.hypot(dx, dy, dz);
+    // Горизонтальные оси камеры: right — первый столбец, forward — минус третий
+    let rx = e[0];
+    let rz = e[2];
+    let fx = -e[8];
+    let fz = -e[10];
+    const rl = Math.hypot(rx, rz);
+    if (rl > 1e-4) {
+      rx /= rl;
+      rz /= rl;
+    } else {
+      rx = 1;
+      rz = 0;
+    }
+    const fl = Math.hypot(fx, fz);
+    if (fl > 1e-4) {
+      fx /= fl;
+      fz /= fl;
+    } else {
+      fx = 0;
+      fz = -1;
+    }
+    const hd = Math.hypot(dx, dz);
+    const nx = hd > 1e-4 ? dx / hd : 0;
+    const nz = hd > 1e-4 ? dz / hd : 0;
+    const rightK = nx * rx + nz * rz;
+    const fwdK = nx * fx + nz * fz;
+    // Затухание: вплотную 1.0, дальше плавно вниз; сзади чуть глуше
+    let gain = 1 / (1 + Math.max(0, dist - 2.4) / 11);
+    if (fwdK < 0) gain *= 1 - 0.32 * Math.min(1, -fwdK);
+    gain = Math.max(0.12, Math.min(1, gain));
+    // Панорама: справа +, слева -, вплотную почти без сдвига
+    const nearPan = Math.min(1, hd / 2.5);
+    const pan = Math.max(-1, Math.min(1, rightK * 0.82 * nearPan));
+    return { gain, pan };
+  }
+
   play(name, opts = {}) {
     // Возвращает true, если сэмпл реально запущен (нужно шагам: иначе звучит синтез)
     if (this.muted || !this.unlocked) return false;
@@ -370,14 +441,25 @@ export class AudioManager {
     if (!ctx || !this.sfxBus) return false;
     if (ctx.state === 'suspended') ctx.resume().catch(() => {});
     const rate = opts.rate ?? def.rate[0] + Math.random() * (def.rate[1] - def.rate[0]);
-    const vol = Math.max(0, Math.min(1, (opts.vol ?? 1) * def.vol));
+    let vol = Math.max(0, Math.min(1, (opts.vol ?? 1) * def.vol));
     if (vol <= 0) return false;
+    // Позиционные звуки тише по дистанции и панорамируются по камере (в записи — по оператору)
+    const spatial = this._spatial(opts.pos);
+    if (spatial) vol *= spatial.gain;
+    if (vol <= 0.0005) return false;
     try {
       const src = ctx.createBufferSource();
       src.buffer = buffer;
       src.playbackRate.value = rate;
       const gain = ctx.createGain();
       gain.gain.value = vol;
+      let out = this.sfxBus;
+      if (spatial && Math.abs(spatial.pan) > 0.02 && typeof ctx.createStereoPanner === 'function') {
+        const panner = ctx.createStereoPanner();
+        panner.pan.value = spatial.pan;
+        panner.connect(this.sfxBus);
+        out = panner;
+      }
       if (name === 'bonk') {
         // Жирный мемный бонк: подъём низа, мягкий клип и лёгкий запас громкости
         const shelf = ctx.createBiquadFilter();
@@ -393,16 +475,16 @@ export class AudioManager {
         shaper.curve = curve;
         const post = ctx.createGain();
         post.gain.value = 1.35;
-        src.connect(shelf).connect(shaper).connect(post).connect(gain).connect(this.sfxBus);
+        src.connect(shelf).connect(shaper).connect(post).connect(gain).connect(out);
       } else if (opts.lowpass > 0) {
         // Присед и тихий шаг: срезаем верх, шаг звучит глуше
         const lp = ctx.createBiquadFilter();
         lp.type = 'lowpass';
         lp.frequency.value = Math.max(120, Math.min(16000, opts.lowpass));
         lp.Q.value = 0.7;
-        src.connect(lp).connect(gain).connect(this.sfxBus);
+        src.connect(lp).connect(gain).connect(out);
       } else {
-        src.connect(gain).connect(this.sfxBus);
+        src.connect(gain).connect(out);
       }
       src.start(0);
       return true;
@@ -770,6 +852,7 @@ export class AudioManager {
       // Мягкий срез верха, чтобы песок шуршал, а не резал уши; в приседе ещё глуше
       lowpass: soft ? 1400 : 4200,
       minGap: 0,
+      pos: opts.pos,
     });
   }
 

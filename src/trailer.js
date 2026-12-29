@@ -1062,7 +1062,7 @@ export class Trailer {
     }
     if (idx === this._footIdx) return;
     this._footIdx = idx;
-    if (active) this.game.sound.synthStep({ vol: 0.72, rate: 0.96 + Math.random() * 0.06 });
+    if (active) this.game.sound.synthStep({ vol: 0.72, rate: 0.96 + Math.random() * 0.06, pos: this.avatarState });
   }
 
   _updateCardAndWalk(dt, t) {
@@ -1202,7 +1202,7 @@ export class Trailer {
       const from = this._shovelTip();
       const to = c.getMouthWorld(_v);
       g.fx.sandStream(from, to, SAND_TRAVEL, 30);
-      g.sound.play('sandThrow', { vol: 0.9, rate: 1, minGap: 0 });
+      g.sound.play('sandThrow', { vol: 0.9, rate: 1, minGap: 0, pos: from });
     }
     if (local >= hitAt && !this.sandCrocHit) {
       this.sandCrocHit = true;
@@ -1210,8 +1210,8 @@ export class Trailer {
       const mouth = c.getMouthWorld(_v);
       g.fx.sandBurst(mouth, { count: 26, power: 3.2 });
       g.fx.ring(mouth, 0xffe066, 1.5, 0.32);
-      g.sound.play('sandHit', { vol: 1, rate: 1, minGap: 0 });
-      g.sound.play('grunt', { vol: 0.7, rate: 1.15, minGap: 0 });
+      g.sound.play('sandHit', { vol: 1, rate: 1, minGap: 0, pos: mouth });
+      g.sound.play('grunt', { vol: 0.7, rate: 1.15, minGap: 0, pos: mouth });
       c.sandInMouth();
     }
 
@@ -1221,7 +1221,7 @@ export class Trailer {
       const pos = new THREE.Vector3(c.x, 0.06, c.z);
       g.fx.splash(pos, 46);
       g.fx.ring(new THREE.Vector3(c.x, 0.35, c.z), 0xbffcf4, 2.0, 0.4);
-      g.sound.play('splash', { vol: 0.75, rate: 1.05, minGap: 0 });
+      g.sound.play('splash', { vol: 0.75, rate: 1.05, minGap: 0, pos });
       this._kick(0.35);
     }
   }
@@ -1263,7 +1263,7 @@ export class Trailer {
       c.attackCooldown = 0;
       c.yaw = crocYaw(DUB_CROC.x, DUB_CROC.z, DUB_HERO.x, DUB_HERO.z);
       c.setState('windup');
-      g.sound.play('hiss', { vol: 0.7, rate: 0.7, minGap: 0 });
+      g.sound.play('hiss', { vol: 0.7, rate: 0.7, minGap: 0, pos: c });
     }
 
     // Слоу-мо только пока длится сам рывок: замах и промах идут в обычном темпе
@@ -1278,8 +1278,8 @@ export class Trailer {
     if (this.dubBonked) c.flash = Math.max(0, c.flash - dt * 5.9);
     if (c.state === 'lunge' && !this._cued.has('lunge')) {
       this._cued.add('lunge');
-      g.sound.play('snap', { vol: 0.8, rate: 0.62, minGap: 0 });
-      g.sound.play('swing', { vol: 0.4, rate: 0.5, minGap: 0 });
+      g.sound.play('snap', { vol: 0.8, rate: 0.62, minGap: 0, pos: c });
+      g.sound.play('swing', { vol: 0.4, rate: 0.5, minGap: 0, pos: c });
     }
 
     // Шаг в сторону: герой уходит с линии рывка, челюсти щёлкают впустую
@@ -1287,7 +1287,7 @@ export class Trailer {
     const dodgeK = smooth(local, dodgeAt, dodgeAt + 0.35);
     if (local >= dodgeAt && !this.dubDodged) {
       this.dubDodged = true;
-      g.sound.play('dodge', { vol: 0.5, rate: 0.62, minGap: 0 });
+      g.sound.play('dodge', { vol: 0.5, rate: 0.62, minGap: 0, pos: st });
     }
     const rx = Math.cos(heroYaw);
     const rz = -Math.sin(heroYaw);
@@ -1304,7 +1304,7 @@ export class Trailer {
     // Хлопок лопатой: замах на 3.2 с, контакт на 3.44 с
     if (local >= DUB.swingAt && !this.dubSwung) {
       this.dubSwung = true;
-      g.sound.play('swing', { vol: 0.6, rate: 0.6, minGap: 0 });
+      g.sound.play('swing', { vol: 0.6, rate: 0.6, minGap: 0, pos: st });
     }
     const sw = local - DUB.swingAt;
     st.swingT = this.dubSwung && sw >= 0 && sw < SHOVEL.duration ? sw : -1;
@@ -1319,7 +1319,7 @@ export class Trailer {
       g.fx.bonkBurst(core, g.camera.position);
       g.fx.ring(core, 0xffe066, 2.3, 0.34);
       g.fx.ring(core, 0xfff3b0, 1.4, 0.26);
-      g.sound.play('bonk', { vol: 1, rate: 0.76, minGap: 0 });
+      g.sound.play('bonk', { vol: 1, rate: 0.76, minGap: 0, pos: core });
       this._kick(0.9);
       this.flash = 0.36;
     }
@@ -1378,8 +1378,8 @@ export class Trailer {
       g.fx.splash(pos, 70);
       g.fx.ring(new THREE.Vector3(c.x, 0.35, c.z), 0xbffcf4, 2.6, 0.5);
       g.fx.ring(new THREE.Vector3(c.x, 0.35, c.z), 0xffffff, 1.6, 0.38);
-      g.sound.play('splash', { vol: 0.95, rate: 0.95, minGap: 0 });
-      g.sound.play('grunt', { vol: 0.55, rate: 1.25, minGap: 0 });
+      g.sound.play('splash', { vol: 0.95, rate: 0.95, minGap: 0, pos });
+      g.sound.play('grunt', { vol: 0.55, rate: 1.25, minGap: 0, pos });
       this._kick(0.5);
     }
   }
