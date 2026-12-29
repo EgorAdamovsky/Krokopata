@@ -2076,9 +2076,10 @@ export function createAvatar(scene) {
   const AV = {
     // Покой: лопата перед собой справа, штык торчит вверх перед правым плечом
     rest: avPoseG(0.11, 0.11, -0.32, -0.06, 0.95, -0.22, 0.15, 0.3, -0.94),
-    // Груз на штыке: лопата на весу перед собой, штык почти вертикально лицом к оператору,
-    // чтобы песок и говно на штыке были видны в кадре записи
-    carry: avPoseG(0.09, 0.14, -0.29, 0.04, 0.90, -0.36, 0.50, 0.78, 0.25),
+    // Груз на штыке: тяжёлая лопата наискось — черенок уходит вверх-влево-вперёд, штык с песком
+    // или говном висит перед героем лицом к оператору, а не стоит палкой вертикально.
+    // Корпус и ноги при этом проседают и отводят вес назад (см. carryK ниже)
+    carry: avPoseG(0.06, 0.10, -0.27, -0.42, 0.64, -0.64, 0.55, 0.60, 0.57),
     // Замах: черенок через правое плечо вверх-назад, штык над плечом
     windup: avPoseG(0.15, 0.18, -0.33, 0.34, 0.86, 0.38, 1, 0.2, -0.2),
     // Верх дуги: штык поднят над головой и наклонён вперёд, плоскость развёрнута к обеим камерам
@@ -2097,7 +2098,7 @@ export function createAvatar(scene) {
     // Бросок груза: дуга целиком в кадре оператора. Замах: штык с грузом поднят над правым
     // плечом лицом к камере. Хлёст: штык проносится вперёд перед героем, лицо остаётся
     // видно. Проводка: штык опускается вниз-вперёд перед героем, без разворота спиной
-    throwWind: avPoseG(0.14, 0.12, -0.30, 0.12, 0.92, 0.34, 0.85, 0.15, -0.50),
+    throwWind: avPoseG(0.12, 0.12, -0.29, 0.05, 0.96, 0.12, 0.85, 0.15, -0.50),
     throwFling: avPoseG(0.08, 0.28, -0.30, -0.45, 0.25, -0.85, 0.55, 0.40, -0.70),
     throwSnap: avPoseG(0.12, 0.22, -0.30, -0.20, -0.45, -0.87, 0.85, 0.25, -0.32),
     throwFollow: avPoseG(0.08, 0.14, -0.28, -0.25, -0.68, -0.68, 0.80, 0.10, -0.40),
@@ -2364,6 +2365,12 @@ export function createAvatar(scene) {
       if (Math.abs(climbCur - climbT) < 0.002) climbCur = climbT;
       const ck = climbCur;
       const crEff = climbing ? 0 : clamp(crT + 0.68 * dodgeK, 0, 1);
+      // Несущая поза: пока на штыке груз (песок, говно, яйцо) или идёт замах перед броском,
+      // герой ощутимо держит вес — проседает на ногах, отводит корпус назад-вправо и дрожит
+      const holdingThrow = typeof st.throwT === 'number' && st.throwT >= 0 && st.throwT < SAND.release;
+      const carryT = st.sandLoaded || st.sandLoad > 0.05 || st.poopLoaded || st.carriedEgg || holdingThrow ? 1 : 0;
+      carryCurA += (carryT - carryCurA) * (1 - Math.exp(-stepDt * 10));
+      const carryK = carryCurA;
 
       const moveTarget = climbing ? 0 : clamp(st.speedFactor || 0, 0, 1);
       moveK += (moveTarget - moveK) * (1 - Math.exp(-stepDt * 10));
@@ -2431,9 +2438,10 @@ export function createAvatar(scene) {
         swingLean *= swingAmp;
         swingTwist *= swingAmp;
       }
-      // Присед: бёдра вперёд, колени назад, корпус ниже.
-      const hipBase = 0.95 * crEff;
-      const kneeBase = -1.75 * crEff;
+      // Присед: бёдра вперёд, колени назад, корпус ниже. Под грузом на штыке колени пружинят.
+      const carrySag = crEff + 0.28 * carryK;
+      const hipBase = 0.95 * carrySag;
+      const kneeBase = -1.75 * carrySag;
       const hipRSwing = st.swingT >= 0 && st.swingT < SHOVEL.hitTime ? 0.25 : stride;
       // Перелаз: ноги поджимаются к груди над жердью (левая чуть выше), выпрямляются на соскок
       // и пружинят на песке. Руки при этом на жерди и на лопате, никаких махов в пустоту.
@@ -2592,19 +2600,22 @@ export function createAvatar(scene) {
         0.11 * vk +
         0.045 * Math.sin(time * 5.4) * vk +
         0.035 * Math.sin(time * 1.05) * idle +
-        0.022 * Math.sin(phase * 2) * moveK;
+        0.022 * Math.sin(phase * 2) * moveK +
+        0.11 * carryK + 0.02 * Math.sin(time * 2.3 + 0.3) * carryK;
       upper.rotation.y =
         swingTwist + throwTwist + climbYawU + dodgeDir * 0.3 * dodgeK +
         0.34 * rk +
         0.09 * Math.sin(time * 2.7) * vk +
         0.075 * Math.sin(time * 0.48) * idle -
-        0.11 * Math.sin(phase) * moveK;
+        0.11 * Math.sin(phase) * moveK +
+        0.05 * carryK;
       upper.rotation.z =
         Math.sin(phase) * 0.04 * moveK +
         climbRollU +
         Math.sin(time * 0.9) * 0.045 * idle + Math.sin(time * 1.7) * 0.014 * fidget -
         dodgeDir * 0.4 * dodgeK +
-        hitShake * 0.3;
+        hitShake * 0.3 -
+        0.085 * carryK + 0.024 * Math.sin(time * 1.9 + 0.6) * carryK;
       head.rotation.x =
         0.06 * crEff - 0.04 * moveK + 0.3 * cTuck + 0.2 * cOver + 0.12 * cLand - 0.6 * swingLean +
         0.1 * dodgeK + 0.4 * dodgeTuck + 0.38 * painK - 0.5 * tuckK - 0.12 * landK - 0.25 * hitK + 0.07 * rk - 0.28 * vk +
@@ -2625,9 +2636,6 @@ export function createAvatar(scene) {
 
       // Лопата: покой, груз на штыке, замах, рубящий удар сверху вниз, копание и перелаз
       // Яйцо на штыке держим той же позой «груз на штыке»: лопата наклонена вперёд, штык с яйцом виден
-      const holdingThrow = typeof st.throwT === 'number' && st.throwT >= 0 && st.throwT < SAND.release;
-      const carryT = st.sandLoaded || st.sandLoad > 0.05 || st.poopLoaded || st.carriedEgg || holdingThrow ? 1 : 0;
-      carryCurA += (carryT - carryCurA) * (1 - Math.exp(-stepDt * 10));
       let poseA = AV.rest;
       let poseB = AV.rest;
       let blend = 0;
@@ -2685,7 +2693,7 @@ export function createAvatar(scene) {
         const tFol = SAND.throwFollow;
         const tEnd = SAND.throwDur;
         if (tt < tW) {
-          poseA = AV.rest;
+          poseA = AV.carry;
           poseB = AV.throwWind;
           blend = easeOut(clamp(tt / tW, 0, 1));
         } else if (tt < tF) {
@@ -2736,6 +2744,9 @@ export function createAvatar(scene) {
         _avPos.lerp(AV.cheer.pos, vk);
         _avQuat.slerp(AV.cheer.quat, vk);
       }
+      // Под грузом лопата проседает и подрагивает, как будто тяжело удерживать равновесие
+      _avPos.y += -0.03 * carryK * (0.7 + 0.3 * Math.sin(time * 2.3));
+      _avPos.x += -0.015 * carryK;
       // В покое и на бегу лопата чуть покачивается в такт дыханию и шагам
       _avPos.y += -0.05 * hitK + Math.sin(time * 2.1) * 0.018 * idle + 0.03 * Math.sin(time * 1.25) * fidget;
       // Победная лопата подпрыгивает в такт ликованию
@@ -2754,6 +2765,10 @@ export function createAvatar(scene) {
           0.3 * tuckK,
         'XYZ'
       );
+      // Вес тянет штык вперёд-вниз, руки мелко дрожат от натуги
+      _avEuler.x +=
+        -0.055 * carryK * (0.75 + 0.25 * Math.sin(time * 2.5)) -
+        0.007 * Math.sin(time * 12.5) * carryK;
       _avProcS.setFromEuler(_avEuler);
       shovel.quaternion.copy(_avQuat).multiply(_avProcS);
 
@@ -3013,7 +3028,7 @@ export function createAvatar(scene) {
         // В боковом выпаде корпус заваливается, поэтому приподнимаем модель, чтобы нога не ушла в песок
         const rollLift = 0.11 * Math.abs(Math.sin(tiltZ));
         const crouchHit =
-          0.34 * crEff + 0.24 * hitK * (1 - 0.5 * flyK) + 0.34 * landK + rollLift +
+          0.34 * crEff + 0.34 * 0.28 * carryK + 0.24 * hitK * (1 - 0.5 * flyK) + 0.34 * landK + rollLift +
           swingDip * lungeAmp +
           0.05 * Math.max(0, Math.sin(time * 1.15 + 0.4)) * idle;
         const pyBase = -crouchHit + bob + lift + hop + climbDropY;
