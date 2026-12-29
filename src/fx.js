@@ -40,9 +40,9 @@ function makeGlowTexture() {
   return tex;
 }
 
-// Клуб пламени: рваные языки с плотной серединой и дырявыми краями.
-// Текстура серая (белая с альфой), цвет ей задаёт материал спрайта: так один
-// рисунок годится и для белой вспышки, и для жёлто-багровых клубов.
+// Огненный клуб-вспышка: плотное ядро и острые языки наружу. Края не размытые,
+// как у дыма, а рваные, с чёткими выступами: спрайт читается как огонь, а не как пыль.
+// Текстура белая с альфой, цвет ей задаёт материал спрайта.
 function makeFlameTexture() {
   if (typeof document === 'undefined') return null;
   const c = document.createElement('canvas');
@@ -50,49 +50,54 @@ function makeFlameTexture() {
   c.height = 128;
   const g = c.getContext && c.getContext('2d');
   if (!g) return null;
-  const lobes = [
-    [64, 70, 46, 0.95],
-    [44, 58, 30, 0.85],
-    [84, 56, 32, 0.85],
-    [56, 40, 26, 0.8],
-    [78, 40, 22, 0.75],
-    [66, 88, 30, 0.8],
-    [36, 78, 20, 0.7],
-    [92, 76, 20, 0.7],
+  // Общий радиальный градиент: плотный белый в середине, сходит на нет только у самых кончиков
+  const grad = g.createRadialGradient(64, 64, 4, 64, 64, 63);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.52, 'rgba(255,255,255,0.98)');
+  grad.addColorStop(0.74, 'rgba(255,255,255,0.9)');
+  grad.addColorStop(0.9, 'rgba(255,255,255,0.5)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad;
+  // Языки пламени: треугольные выступы разной длины, чуть загнутые в сторону
+  const spikes = [
+    [0.0, 30, 62, 0.24, 0.1],
+    [0.62, 32, 57, 0.22, -0.12],
+    [1.25, 28, 60, 0.25, 0.14],
+    [1.92, 31, 56, 0.2, -0.08],
+    [2.55, 29, 61, 0.24, 0.1],
+    [3.2, 32, 55, 0.21, -0.14],
+    [3.86, 28, 60, 0.25, 0.08],
+    [4.5, 30, 57, 0.22, -0.1],
+    [5.1, 29, 62, 0.23, 0.12],
+    [5.72, 31, 56, 0.21, -0.08],
   ];
-  for (const [x, y, r, a] of lobes) {
-    const grad = g.createRadialGradient(x, y, 0, x, y, r);
-    grad.addColorStop(0, `rgba(255,255,255,${a})`);
-    grad.addColorStop(0.5, `rgba(255,255,255,${a * 0.72})`);
-    grad.addColorStop(0.82, `rgba(255,255,255,${a * 0.22})`);
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = grad;
+  for (const [ang, base, tip, half, bend] of spikes) {
+    const a = ang + bend * 0.5;
+    const px = 64 + Math.cos(a) * base;
+    const py = 64 + Math.sin(a) * base;
+    const tx = 64 + Math.cos(ang + bend) * tip;
+    const ty = 64 + Math.sin(ang + bend) * tip;
+    const lx = 64 + Math.cos(ang - half) * base;
+    const ly = 64 + Math.sin(ang - half) * base;
+    const rx = 64 + Math.cos(ang + half) * base;
+    const ry = 64 + Math.sin(ang + half) * base;
     g.beginPath();
-    g.arc(x, y, r, 0, Math.PI * 2);
+    g.moveTo(lx, ly);
+    g.quadraticCurveTo(px, py, tx, ty);
+    g.quadraticCurveTo(px, py, rx, ry);
+    g.closePath();
     g.fill();
   }
-  // Прорехи по краям: языки пламени распадаются на отдельные клочья
-  g.globalCompositeOperation = 'destination-out';
-  const holes = [
-    [24, 44, 15, 0.95],
-    [104, 46, 16, 0.95],
-    [50, 20, 13, 0.9],
-    [86, 18, 12, 0.9],
-    [20, 92, 16, 0.95],
-    [108, 96, 15, 0.95],
-    [64, 112, 14, 0.9],
-  ];
-  for (const [x, y, r, a] of holes) {
-    const grad = g.createRadialGradient(x, y, 0, x, y, r);
-    grad.addColorStop(0, `rgba(0,0,0,${a})`);
-    grad.addColorStop(0.6, `rgba(0,0,0,${a * 0.6})`);
-    grad.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = grad;
+  // Плотная середина
+  g.beginPath();
+  g.arc(64, 64, 33, 0, Math.PI * 2);
+  g.fill();
+  // Отдельные оторвавшиеся искорки-огоньки вокруг
+  for (const [x, y, rr] of [[16, 30, 4], [112, 34, 3.5], [22, 102, 3.5], [108, 100, 4], [64, 8, 3.5], [64, 121, 4], [8, 66, 3], [121, 64, 3.5]]) {
     g.beginPath();
-    g.arc(x, y, r, 0, Math.PI * 2);
+    g.arc(x, y, rr, 0, Math.PI * 2);
     g.fill();
   }
-  g.globalCompositeOperation = 'source-over';
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -129,8 +134,8 @@ function makeSmokeTexture() {
 }
 
 // Пламя: от жёлто-оранжевого к тёмно-багровому и бурому, без белого пересвета
-const FLAME_COLORS_START = [0xffd24a, 0xffb238, 0xff8c1e, 0xffa53a, 0xffc95a];
-const FLAME_COLORS_END = [0x9a2a0e, 0x6e1c0a, 0x3d1209, 0x2a120c];
+const FLAME_COLORS_START = [0xffe066, 0xffc233, 0xff9a2a, 0xffb040, 0xffd24a];
+const FLAME_COLORS_END = [0xd8320f, 0xb0220c, 0x7e1808, 0x4a120a];
 const SMOKE_COLORS_START = [0x1e1512, 0x2a1d17, 0x241a16, 0x33241c];
 const SMOKE_COLORS = [0x241f1e, 0x2f2927, 0x3b3432, 0x463e3b];
 const DUST_COLORS = [0xd9a45c, 0xc48f4c, 0xe8b567, 0xa87a45];
@@ -212,6 +217,9 @@ export class FX {
     for (let i = 0; i < 104; i++) this.flameSprites.push(this._makeSprite(this._flameTex, THREE.NormalBlending, 31));
     this.smokeSprites = [];
     for (let i = 0; i < 72; i++) this.smokeSprites.push(this._makeSprite(this._smokeTex, THREE.NormalBlending, 29));
+    // Светящееся ядро вспышки: аддитивные спрайты поверх пламени, дают яркий белый центр
+    this.glowSprites = [];
+    for (let i = 0; i < 32; i++) this.glowSprites.push(this._makeSprite(this._glowTex, THREE.AdditiveBlending, 33));
 
     this.debris = [];
     const debGeo = new THREE.DodecahedronGeometry(1, 0);
@@ -291,6 +299,10 @@ export class FX {
       s.sprite.visible = false;
     }
     for (const s of this.smokeSprites) {
+      s.active = false;
+      s.sprite.visible = false;
+    }
+    for (const s of this.glowSprites) {
       s.active = false;
       s.sprite.visible = false;
     }
@@ -681,134 +693,152 @@ export class FX {
     const l = this.boomLights.find((it) => !it.active) || this.boomLights[0];
     l.active = true;
     l.t = 0;
-    l.dur = 0.44;
-    l.peak = 44 * sc;
-    l.light.color.setHex(0xff9c3c);
+    l.dur = 0.36;
+    l.peak = 70 * sc;
+    l.light.color.setHex(0xffb050);
     l.light.position.set(px, py + 1.3 * sc, pz);
-    l.light.distance = 22 * sc;
+    l.light.distance = 26 * sc;
     l.light.intensity = 0;
 
-    // Белая вспышка в первые кадры: короткий пересвет, который сразу теплеет
-    for (let i = 0; i < 2; i++) {
+    // Мгновенная вспышка: аддитивное бело-жёлтое ядро, живёт меньше двух десятых секунды
+    this._spawnSprite(this.glowSprites, {
+      x: px, y: py + 0.3 * sc, z: pz,
+      s0: 0.7 * sc, s1: 6.6 * sc, dur: 0.15, delay: 0,
+      a: 1, inT: 0.004, alphaPow: 1.9, ease: 2.8,
+      c0: 0xfffbe8, c1: 0xffa53a, rot: 0, spin: 0.8,
+    });
+    this._spawnSprite(this.glowSprites, {
+      x: px, y: py + 0.35 * sc, z: pz,
+      s0: 1.1 * sc, s1: 9.5 * sc, dur: 0.3, delay: 0.015,
+      a: 0.8, inT: 0.008, alphaPow: 2.1, ease: 2.4,
+      c0: 0xffd45a, c1: 0xff4a12, rot: 0.4, spin: -0.6,
+    });
+
+    // Раскалённое ядро огня: плотные жёлто-белые клубы, которые быстро краснеют
+    for (let i = 0; i < 4; i++) {
+      const ang = (i / 4) * Math.PI * 2 + rand(-0.4, 0.4);
       this._spawnSprite(this.flameSprites, {
-        x: px + rand(-0.2, 0.2) * sc, y: py + 0.25 * sc, z: pz + rand(-0.2, 0.2) * sc,
-        s0: 0.6 * sc, s1: rand(3.2, 4.4) * sc, dur: rand(0.06, 0.1), delay: i * 0.01,
-        a: 0.92, inT: 0.006, alphaPow: 1.3, ease: 2.4,
-        c0: 0xfff3d6, c1: 0xffa53a, rot: rand(-0.4, 0.4), spin: rand(-1.4, 1.4),
-      });
-    }
-    // Языки пламени наружу: плотные, медленнее вспышки, остывают до багрового
-    for (let i = 0; i < 5; i++) {
-      const ang = (i / 5) * Math.PI * 2 + rand(-0.3, 0.3);
-      const sp = rand(2.4, 4.2) * sc;
-      this._spawnSprite(this.flameSprites, {
-        x: px + Math.cos(ang) * 0.3 * sc, y: py + 0.2 * sc + rand(0, 0.3) * sc, z: pz + Math.sin(ang) * 0.3 * sc,
-        vx: Math.cos(ang) * sp, vy: rand(1.6, 3.4) * sc, vz: Math.sin(ang) * sp * 0.8,
-        s0: 1.1 * sc, s1: rand(3.4, 4.8) * sc, dur: rand(0.34, 0.52), delay: rand(0.01, 0.05),
-        a: rand(0.82, 0.95), inT: 0.025, alphaPow: 1.7, ease: 2.5, drag: 3.4, grav: -1.8,
-        c0: pick([0xffc24a, 0xffa838, 0xff8f22]), c1: pick([0x8a240c, 0x5e1a09, 0x43120a]), spin: rand(-1.8, 1.8),
+        x: px + Math.cos(ang) * 0.22 * sc, y: py + rand(0.15, 0.55) * sc, z: pz + Math.sin(ang) * 0.22 * sc,
+        s0: rand(0.7, 1.0) * sc, s1: rand(2.4, 3.3) * sc, dur: rand(0.2, 0.3), delay: rand(0.004, 0.02),
+        a: 0.98, inT: 0.008, alphaPow: 1.35, ease: 2.8,
+        c0: pick([0xfff6c8, 0xffe066, 0xffd24a]), c1: pick([0xff7a1e, 0xff5a14, 0xf04a10]),
+        rot: rand(-0.5, 0.5), spin: rand(-1.6, 1.6),
       });
     }
 
-    // Клубы пламени: рваные облака разлетаются в стороны, поднимаются и буреют
-    const nFlame = Math.round(16 * sc) + 6;
+    // Языки пламени наружу: острые огненные всплески веером, остывают до красного
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2 + rand(-0.25, 0.25);
+      const sp = rand(3.2, 5.6) * sc;
+      this._spawnSprite(this.flameSprites, {
+        x: px + Math.cos(ang) * 0.25 * sc, y: py + 0.22 * sc + rand(0, 0.35) * sc, z: pz + Math.sin(ang) * 0.25 * sc,
+        vx: Math.cos(ang) * sp, vy: rand(2.2, 4.4) * sc, vz: Math.sin(ang) * sp * 0.8,
+        s0: rand(0.8, 1.25) * sc, s1: rand(2.1, 3.2) * sc, dur: rand(0.32, 0.5), delay: rand(0.01, 0.04),
+        a: rand(0.9, 1), inT: 0.018, alphaPow: 1.6, ease: 2.5, drag: 3.6, grav: -2.2,
+        c0: pick([0xffe066, 0xffc233, 0xffa53a, 0xff8a1e]), c1: pick([0xc42a0f, 0x9c1f0a, 0x7a1708]),
+        rot: ang, spin: rand(-1.6, 1.6),
+      });
+    }
+
+    // Огненный шар: компактнее прежнего, но плотнее и ярче; дым приходит уже после него
+    const nFlame = Math.round(9 * sc) + 4;
     for (let i = 0; i < nFlame; i++) {
       const ang = (i / nFlame) * Math.PI * 2 + rand(-0.4, 0.4);
-      const r = rand(0.2, 0.8) * sc;
-      const out = rand(1.8, 6.4) * sc;
+      const r = rand(0.15, 0.6) * sc;
+      const out = rand(1.6, 4.6) * sc;
       this._spawnSprite(this.flameSprites, {
         x: px + Math.cos(ang) * r,
-        y: py + rand(0.1, 0.8) * sc,
+        y: py + rand(0.1, 0.7) * sc,
         z: pz + Math.sin(ang) * r * 0.7,
         vx: Math.cos(ang) * out,
-        vy: rand(1.2, 5.8) * sc,
+        vy: rand(1.4, 4.8) * sc,
         vz: Math.sin(ang) * out * 0.8,
-        s0: rand(1.0, 1.7) * sc,
-        s1: rand(3.4, 5.6) * sc,
-        dur: rand(0.55, 1.05),
-        delay: rand(0.01, 0.1),
-        a: rand(0.78, 0.96),
-        inT: 0.04, alphaPow: 1.6, ease: 2.6, drag: 2.7, grav: -2.0,
-        c0: pick(FLAME_COLORS_START), c1: pick(FLAME_COLORS_END), spin: rand(-2.2, 2.2),
+        s0: rand(0.8, 1.25) * sc,
+        s1: rand(2.2, 3.6) * sc,
+        dur: rand(0.5, 0.9),
+        delay: rand(0.015, 0.07),
+        a: rand(0.88, 1),
+        inT: 0.03, alphaPow: 1.25, ease: 2.5, drag: 3.0, grav: -2.4,
+        c0: pick(FLAME_COLORS_START), c1: pick(FLAME_COLORS_END), spin: rand(-2.0, 2.0),
       });
     }
 
-    // Тёмный дым, пробивающийся сквозь пламя уже в первые десятые доли секунды
-    const nEarly = Math.round(4 * sc) + 2;
+    // Тёмный дым появляется с запозданием, когда огонь уже разгорелся, и не закрывает его
+    const nEarly = Math.round(2 * sc) + 1;
     for (let i = 0; i < nEarly; i++) {
       const ang = rand(0, Math.PI * 2);
       this._spawnSprite(this.smokeSprites, {
         x: px + Math.cos(ang) * rand(0.2, 0.7) * sc,
-        y: py + rand(0.5, 1.2) * sc,
+        y: py + rand(0.6, 1.3) * sc,
         z: pz + Math.sin(ang) * rand(0.2, 0.7) * sc,
         vx: Math.cos(ang) * rand(0.5, 1.8) * sc,
-        vy: rand(1.8, 3.6) * sc,
+        vy: rand(2.0, 3.8) * sc,
         vz: Math.sin(ang) * rand(0.5, 1.8) * sc,
-        s0: rand(1.0, 1.6) * sc,
-        s1: rand(3.8, 5.8) * sc,
-        dur: rand(1.2, 2.0),
-        delay: rand(0.06, 0.2),
-        a: rand(0.5, 0.72),
-        inT: 0.12, alphaPow: 1.5, ease: 2.5, drag: 1.6, grav: -0.9,
+        s0: rand(0.9, 1.4) * sc,
+        s1: rand(3.2, 4.8) * sc,
+        dur: rand(1.1, 1.8),
+        delay: rand(0.18, 0.3),
+        a: rand(0.4, 0.58),
+        inT: 0.14, alphaPow: 1.5, ease: 2.5, drag: 1.6, grav: -0.9,
         c0: pick(SMOKE_COLORS_START), c1: pick(SMOKE_COLORS), spin: rand(-0.7, 0.7),
       });
     }
 
-    // Дым: поднимается долгим плотным тёмным облаком и оседает бурым
-    const nSmoke = Math.round(14 * sc) + 5;
+    // Дым: поднимается плотным тёмным облаком следом за огнём и оседает бурым
+    const nSmoke = Math.round(7 * sc) + 3;
     for (let i = 0; i < nSmoke; i++) {
       const ang = rand(0, Math.PI * 2);
-      const out = rand(0.6, 3.2) * sc;
-      const r = rand(0.2, 1.0) * sc;
+      const out = rand(0.5, 2.6) * sc;
+      const r = rand(0.2, 0.9) * sc;
       this._spawnSprite(this.smokeSprites, {
         x: px + Math.cos(ang) * r,
-        y: py + rand(0.3, 1.4) * sc,
+        y: py + rand(0.4, 1.4) * sc,
         z: pz + Math.sin(ang) * r,
         vx: Math.cos(ang) * out + rand(-0.6, 0.6),
-        vy: rand(1.0, 3.2) * sc,
+        vy: rand(1.2, 3.4) * sc,
         vz: Math.sin(ang) * out * 0.8 + rand(-0.6, 0.6),
-        s0: rand(1.4, 2.3) * sc,
-        s1: rand(4.8, 7.8) * sc,
-        dur: rand(1.4, 2.6),
-        delay: rand(0.14, 0.46),
-        a: rand(0.72, 0.95),
-        inT: 0.16, alphaPow: 1.35, ease: 2.7, drag: 1.3, grav: -0.8,
+        s0: rand(1.2, 1.9) * sc,
+        s1: rand(4.0, 6.4) * sc,
+        dur: rand(1.3, 2.4),
+        delay: rand(0.3, 0.65),
+        a: rand(0.52, 0.78),
+        inT: 0.18, alphaPow: 1.35, ease: 2.7, drag: 1.3, grav: -0.8,
         c0: pick(SMOKE_COLORS_START), c1: pick(SMOKE_COLORS), spin: rand(-0.8, 0.8),
       });
     }
 
-    // Обломки: мелкие тёмные куски шкуры и земли летят по дуге, скачут и замирают
-    const nDeb = Math.round(14 * sc) + 4;
+    // Обломки: куски шкуры и земли летят высоко по дуге, скачут и замирают
+    const nDeb = Math.round(16 * sc) + 5;
     for (let i = 0; i < nDeb; i++) {
       const ang = rand(0, Math.PI * 2);
-      const out = rand(2.2, 10.5) * sc;
-      const size = rand(0.04, 0.12) * sc;
+      const out = rand(2.4, 11.5) * sc;
+      const size = rand(0.045, 0.13) * sc;
       this._spawnDebris(
         px + Math.cos(ang) * rand(0.1, 0.6),
         py + rand(0.1, 0.9),
         pz + Math.sin(ang) * rand(0.1, 0.6),
         Math.cos(ang) * out,
-        rand(4.2, 12.5) * sc,
+        rand(5, 14) * sc,
         Math.sin(ang) * out * 0.85,
         size,
         rand(1.5, 2.7),
       );
     }
 
-    // Ударные кольца по земле: теплее и незаметнее, чем раньше
-    this.groundRing(pos, { y: gy, r0: 0.5 * sc, r1: 7.6 * sc, dur: 0.42, alpha: 0.62, color: 0xffdca0 });
-    this.groundRing(pos, { y: gy + 0.01, r0: 0.7 * sc, r1: 10.8 * sc, dur: 0.72, alpha: 0.38, color: 0xf0a050, delay: 0.035 });
-    this.groundRing(pos, { y: gy + 0.02, r0: 0.9 * sc, r1: 14.5 * sc, dur: 1.05, alpha: 0.2, color: 0xc97a3c, delay: 0.08 });
+    // Ударные кольца по земле: первое яркое и быстрое, дальше расходятся пыльные волны
+    this.groundRing(pos, { y: gy, r0: 0.4 * sc, r1: 7.2 * sc, dur: 0.3, alpha: 0.95, color: 0xfff6d8 });
+    this.groundRing(pos, { y: gy + 0.01, r0: 0.6 * sc, r1: 11.5 * sc, dur: 0.56, alpha: 0.6, color: 0xffb050, delay: 0.03 });
+    this.groundRing(pos, { y: gy + 0.02, r0: 0.8 * sc, r1: 15.5 * sc, dur: 0.95, alpha: 0.24, color: 0xc97a3c, delay: 0.07 });
 
     // Искры и грязь из общего пула частиц
-    this.burst([0xffe066, 0xffb040, 0xff8a2a, 0xe8661e], pos, {
-      count: Math.round(22 * sc) + 6,
-      speed: 17 * sc, speedMin: 5 * sc, up: 7.5 * sc, upVar: 4.5 * sc,
-      size: [0.04, 0.11], life: [0.35, 0.85], gravity: 8.5, drag: 0.9, bounce: false, spread: 1.4,
+    this.burst([0xffffff, 0xfff3b0, 0xffe066, 0xffb040, 0xff8a2a, 0xe8661e], pos, {
+      count: Math.round(34 * sc) + 10,
+      speed: 22 * sc, speedMin: 7 * sc, up: 10 * sc, upVar: 6 * sc,
+      size: [0.045, 0.12], life: [0.4, 0.95], gravity: 9, drag: 0.8, bounce: false, spread: 1.3,
     });
     this.burst([0xd9a45c, 0xc48f4c, 0xa87a45, 0x6d5236, 0x3f622c, 0x2f4a24], pos, {
-      count: Math.round(18 * sc) + 4,
-      speed: 10.5 * sc, speedMin: 2.5 * sc, up: 9.5 * sc, upVar: 4.5 * sc,
+      count: Math.round(20 * sc) + 5,
+      speed: 12 * sc, speedMin: 3 * sc, up: 10.5 * sc, upVar: 5 * sc,
       size: [0.05, 0.14], life: [0.85, 1.7], gravity: 18, drag: 0.4, bounce: true, spread: 1.6,
     });
   }
@@ -816,6 +846,7 @@ export class FX {
   _updateBoom(dt) {
     for (const s of this.flameSprites) if (s.active) this._stepSprite(s, dt);
     for (const s of this.smokeSprites) if (s.active) this._stepSprite(s, dt);
+    for (const s of this.glowSprites) if (s.active) this._stepSprite(s, dt);
 
     for (const d of this.debris) {
       if (!d.active) continue;

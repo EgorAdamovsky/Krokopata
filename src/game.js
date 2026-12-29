@@ -657,19 +657,17 @@ export class Game {
     }
     const desc = this.dom.modeDesc;
     const info = list[this.gameMode] || list.normal;
-    if (desc && info) {
-      desc.replaceChildren();
-      const b = document.createElement('b');
-      b.textContent = `${info.name}. `;
-      desc.append(b, document.createTextNode(info.desc));
-    }
+    if (desc && info) desc.textContent = info.desc;
     const startLabel = document.getElementById('btnStartLabel');
     if (startLabel) startLabel.textContent = TEXTS.modes.button || TEXTS.title.start;
-    // В селфи-режиме ролик не записывается, поэтому выбор камеры ролика не нужен
-    const camRow = this.dom.clipCamPicker && typeof this.dom.clipCamPicker.closest === 'function'
-      ? this.dom.clipCamPicker.closest('.clip-cam-row')
-      : null;
-    if (camRow) camRow.classList.toggle('hidden', this.gameMode === 'selfie');
+    // Камеру ролика не прячем: в селфи налобный вариант просто становится недоступным
+    this.updateClipCamBtn();
+  }
+
+  /** Доступен ли вариант камеры ролика в текущем режиме: в селфи ролик не пишется с налобной камеры. */
+  isClipCamAvailable(id) {
+    if (this.gameMode === 'selfie' && id === 'head') return false;
+    return true;
   }
 
   modeInfo() {
@@ -6789,6 +6787,7 @@ export class Game {
         btn.setAttribute('role', 'radio');
         btn.textContent = o.label;
         btn.addEventListener('click', () => {
+          if (!this.isClipCamAvailable(o.id)) return;
           this.sound.unlock();
           this.setClipCam(o.id);
         });
@@ -6802,8 +6801,13 @@ export class Game {
     const box = this.dom && this.dom.clipCamPicker;
     if (!box) return;
     for (const btn of box.children) {
-      const on = btn.dataset.clipCam === this.clipCam;
+      const id = btn.dataset.clipCam;
+      const available = this.isClipCamAvailable(id);
+      const on = id === this.clipCam && available;
+      btn.disabled = !available;
+      btn.classList.toggle('is-disabled', !available);
       btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-disabled', available ? 'false' : 'true');
       btn.setAttribute('aria-checked', on ? 'true' : 'false');
       btn.tabIndex = on ? 0 : -1;
     }
