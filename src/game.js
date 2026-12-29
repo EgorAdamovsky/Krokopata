@@ -5005,6 +5005,20 @@ export class Game {
     this.clipPulse(isPoop ? 0.9 : 0.72, isPoop ? '#d9a25c' : '#00f2ea', isPoop ? 'poop' : 'sand');
 
     this.sound.play('sandHit', { vol: 1.0, minGap: 0, rate: isPoop ? 0.7 : 1 });
+    if (isPoop) {
+      if (res.fled) {
+        this.sound.play('grunt', { vol: 0.85, rate: rand(1.28, 1.42), minGap: 0 });
+      } else {
+        // Говно в пасть: крокодил впадает в ярость — низкий рык, злое шипение и клац зубами
+        this.sound.play('grunt', { vol: 1.0, rate: rand(0.6, 0.7), minGap: 0 });
+        this.sound.play('hiss', { vol: 0.85, rate: rand(0.78, 0.9), minGap: 0 });
+        this.sound.play('snap', { vol: 0.7, rate: rand(0.82, 0.92), minGap: 0 });
+      }
+    } else {
+      // Песок в пасть: просто раздражённо рычит и шипит, без истерики
+      this.sound.play('grunt', { vol: 0.42, rate: rand(0.86, 0.98), minGap: 60 });
+      this.sound.play('hiss', { vol: 0.28, rate: rand(0.95, 1.08), minGap: 60 });
+    }
     this.trauma = Math.min(1, this.trauma + (isPoop ? 0.42 : 0.3));
     this.fovPunch += isPoop ? 4.4 : 3.2;
     this.pushChat(c.isBoss && !res.fled
@@ -5045,6 +5059,14 @@ export class Game {
       this.fovPunch += 3.2;
       this.hitStop = Math.max(this.hitStop, 0.055);
       this.sound.play('sandHit', { vol: 0.9, rate: 0.78, minGap: 0 });
+      if (res.fled) {
+        this.sound.play('grunt', { vol: 0.85, rate: rand(1.28, 1.42), minGap: 0 });
+      } else {
+        // Говно по морде: та же ярость, что и в пасть
+        this.sound.play('grunt', { vol: 1.0, rate: rand(0.6, 0.7), minGap: 0 });
+        this.sound.play('hiss', { vol: 0.85, rate: rand(0.78, 0.9), minGap: 0 });
+        this.sound.play('snap', { vol: 0.7, rate: rand(0.82, 0.92), minGap: 0 });
+      }
       this.pushChat(res.fled ? pt.stinkToast : c.isBoss ? pt.bossResistToast : pt.poopFaceToast2, true);
       this.operatorSay(mult >= 4 ? 'combo' : 'poop');
       if (res.fled) {
@@ -5061,6 +5083,8 @@ export class Game {
     this.popup(face, pick(MISS_WORDS), 'miss', stunned && stunned.hit ? TEXTS.popups.needOpenMouth : '');
     this.trauma = Math.min(1, this.trauma + 0.07);
     this.sound.play('sandThrow', { vol: 0.55, rate: 1.25, minGap: 0 });
+    // Песок попал по морде мимо пасти: короткое недовольное рычание
+    this.sound.play('grunt', { vol: 0.32, rate: rand(0.88, 1.0), minGap: 80 });
     if (this.night) this.emitNoise(c.x, c.z, 2.4, c);
   }
 
