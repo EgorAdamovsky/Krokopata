@@ -98,13 +98,13 @@ export const QTE_DODGE_T = 0.56;
 // KNOCK_AIR - сколько герой скачет до последнего приземления, HIT_T - полное время
 // отлёта с подъёмом на ноги (HIT_LAND_AT - доля HIT_T до последнего приземления).
 export const KNOCK = {
-  v0: 9.4,
-  decel: 2.8,
-  g: 22,
-  vy0: 7.3,
-  rest: 0.56,
+  v0: 14.2,         // горизонтальный толчок: злой разгон спиной вперёд, а не вверх
+  decel: 2.3,
+  g: 26,
+  vy0: 4.6,         // ниже и площе: импульс уходит назад, а не в небо
+  rest: 0.52,
   minVy: 0.95,
-  recover: 0.34,
+  recover: 0.30,
   bounce: 0.62,
 };
 export const KNOCK_HOPS = [];
@@ -171,14 +171,14 @@ export function knockAt(t) {
 // борта бассейна и забор вольера), поэтому камера, крокодилы и таймеры игры не
 // разъезжаются с моделью, а вертикаль, кувырки и дрыганье конечностей считает физика.
 const RAG = {
-  g: 22,
+  g: KNOCK.g,       // та же гравитация, что у игровой траектории полёта
   rest: 0.26,       // упругость песка при ударе телом
   bounceMin: 0.55,  // порог скорости удара, ниже которого тело просто ложится
   fricK: 8.0,       // трение о песок (1/с): гасит скольжение и кувырки
   iters: 8,         // итераций связей за подшаг
   sub: 1 / 80,      // максимальный шаг подшага, с
-  flailHit: 9.5,    // рывки конечностей в полёте после укуса, м/с2
-  flailDeath: 14,   // то же при смертельном укусе: дрыгается сильнее
+  flailHit: 11.5,   // рывки конечностей в полёте после укуса, м/с2
+  flailDeath: 15,   // то же при смертельном укусе: дрыгается сильнее
   getUp: 0.44,      // плавный подъём из рэгдолла в стойку после несмертельного укуса, с
   preRoll: 0.05,    // предролл в момент укуса: стоп-кадр уже показывает реакцию тела
 };
@@ -2502,7 +2502,7 @@ export function createAvatar(scene) {
       mw += p.m;
     }
     cmx /= mw; cmy /= mw; cmz /= mw;
-    const spin = (isDeath ? 7.4 : 6.3) + Math.random() * 2.4;
+    const spin = (isDeath ? 10.0 : 9.0) + Math.random() * 2.6;
     const roll = rollSide * ((isDeath ? 1.5 : 1.1) + Math.random() * 1.8);
     const yawW = (Math.random() - 0.5) * (isDeath ? 3.2 : 2.4);
     // ось кувырка через спину: cross(UP, dir) = (dz, 0, -dx)
@@ -2697,8 +2697,10 @@ export function createAvatar(scene) {
       armR.wrist.quaternion.identity();
       legL.foot.rotation.set(0, 0, 0);
       legR.foot.rotation.set(0, 0, 0);
-      legL.hip.rotation.z = 0;
-      legR.hip.rotation.z = 0;
+      legL.hip.rotation.set(0, 0, 0);
+      legR.hip.rotation.set(0, 0, 0);
+      legL.knee.rotation.set(0, 0, 0);
+      legR.knee.rotation.set(0, 0, 0);
       root.position.set(0, 0, 0);
       root.rotation.set(0, 0, 0);
       armL.shoulder.position.copy(AV_BASE.armL);
@@ -2902,6 +2904,17 @@ export function createAvatar(scene) {
       // В покое герой мягко переносит вес с ноги на ногу: бёдра и колени живут в своём ритме
       const shiftL = 0.05 * Math.sin(time * 1.05 + 0.4) * idle + 0.02 * Math.sin(time * 2.1) * fidget;
       const shiftR = 0.05 * Math.sin(time * 1.05 + 0.4) * idle - 0.02 * Math.sin(time * 2.1) * fidget;
+      // Процедурная поза задаёт ногам только часть осей, поэтому после рэгдолла
+      // сбрасываем оставшиеся накрутки (рысканье бёдер, боковой выгиб колен и стоп):
+      // иначе герой встаёт с вывернутыми ногами, пока их не перезапишет другая поза.
+      legL.hip.rotation.y = 0;
+      legR.hip.rotation.y = 0;
+      legL.knee.rotation.y = 0;
+      legL.knee.rotation.z = 0;
+      legR.knee.rotation.y = 0;
+      legR.knee.rotation.z = 0;
+      legL.foot.rotation.y = 0;
+      legR.foot.rotation.y = 0;
       legL.hip.rotation.x = hipBase - stride + hipLClimb + shiftL;
       legR.hip.rotation.x = hipBase + hipRSwing + hipRClimb + shiftR;
       const kneeClimbL = -0.3 * cTrail - 1.4 * cFold - 1.2 * cKnee - 0.6 * cDrop - 1.05 * cLand;

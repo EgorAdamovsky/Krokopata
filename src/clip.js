@@ -608,13 +608,18 @@ export class ClipRecorder {
    * поэтому его слова всплывают на монтаже крупными субтитрами в нижней трети.
    * Подпись «оператор» не показывается: комментарий читается как голос за кадром.
    */
-  showLine(text, label = '') {
+  showLine(text, label = '', durHint = 0) {
     void label;
     const s = String(text || '').trim();
     if (!s) return;
     const words = s.split(/\s+/).filter(Boolean);
-    // Короткие динамичные фразы в духе современного монтажа: 1.5-2.9 с на реплику
-    const dur = Math.min(2.9, Math.max(1.5, 0.78 + words.length * 0.24));
+    // Если известна длина озвученной реплики, субтитр живёт ровно столько же;
+    // иначе короткие динамичные фразы в духе монтажа: 1.5-2.9 с на реплику
+    const hint = Number(durHint);
+    const dur =
+      hint > 0
+        ? Math.min(5.2, Math.max(0.9, hint))
+        : Math.min(2.9, Math.max(1.5, 0.78 + words.length * 0.24));
     const style = LINE_STYLES[this._lineSeq % LINE_STYLES.length];
     this._lineSeq += 1;
     // Акцент: самое длинное значимое слово реплики

@@ -501,6 +501,12 @@ export class Game {
     this._opKindAt = {};
     this._opPick = {};
     this._opVoice = null;
+    this._opVoiceSeq = 0;
+    // Очередь озвучки: реплики не перебивают друг друга и не накладываются
+    this._voiceQueue = [];
+    this._voiceBusyUntil = 0;
+    this._voiceLoading = false;
+    this._voiceTimer = 0;
     // Герой от первого лица: свои паузы и память последних фраз по типу события
     this._heroLast = -1e9;
     this._heroKindAt = {};
@@ -3559,6 +3565,7 @@ export class Game {
 
   /** Сбросить запись и готовый ролик (выход в меню, новый дубль). */
   resetClip() {
+    this.operatorShutUp();
     if (this.recorder) {
       this.recorder.cancel();
       this.recorder.clear();
@@ -6926,6 +6933,8 @@ export class Game {
     if (!lines || !lines.length) return false;
     if (this.mode === 'title' || this.mode === 'trailer' || this.mode === 'paused' || this.mode === 'cutscene') return false;
     const now = performance.now();
+    // Пока звучит или грузится предыдущая реплика, новую не начинаем: не обрываем и не накладываем
+    if (now < this._voiceBusyUntil || this._voiceLoading) return false;
     const base = (HERO.cooldown || 3) * 1000;
     const combat = kind === 'crit' || kind === 'counter' || kind === 'hurt' || kind === 'combo' || kind === 'win';
     const cd = base * (combat ? 0.5 : 0.62);
@@ -6955,34 +6964,7 @@ export class Game {
    * остаётся запасным вариантом для фраз, файла которых нет.
    */
   _heroSpeak(text, kind = '', lineIndex = -1) {
-    if (!text || this.sound.muted) return;
-    this.operatorShutUp();
-    const seq = this._opVoiceSeq;
-    const key = lineIndex >= 0 && kind ? `hero-${kind}-${lineIndex}` : '';
-    const hasFile = !!key && typeof this.sound.hasVoice === 'function' && this.sound.hasVoice(key);
-    const synth = () => {
-      if (seq !== this._opVoiceSeq) return;
-      this._operatorSpeakSynth(text, kind, HERO);
-    };
-    if (hasFile && typeof this.sound.playVoice === 'function') {
-      const dur = this.sound.playVoice(key, { vol: 0.95, rate: 1 });
-      if (dur > 0) return;
-      if (typeof this.sound.voiceReady === 'function') {
-        this.sound.voiceReady(key).then(
-          (ok) => {
-            if (seq !== this._opVoiceSeq) return;
-            if (ok) {
-              const again = this.sound.playVoice(key, { vol: 0.95, rate: 1 });
-              if (again > 0) return;
-            }
-            synth();
-          },
-          () => synth(),
-        );
-        return;
-      }
-    }
-    synth();
+    return this._voiceSay('hero', text, kind, lineIndex, true);
   }
 
   /** Реплика друга-оператора: строка в чат (и в оверлей ролика) плюс озвучка браузером. */
@@ -6994,6 +6976,8 @@ export class Game {
     if (!lines || !lines.length) return false;
     if (this.mode === 'title' || this.mode === 'trailer' || this.mode === 'paused' || this.mode === 'cutscene') return false;
     const now = performance.now();
+    // Пока звучит или грузится предыдущая реплика, новую не начинаем: не обрываем и не накладываем
+    if (now < this._voiceBusyUntil || this._voiceLoading) return false;
     // Оператор тараторит бодрее: пауза между репликами короче, а боевые реплики
     // (крит, контратака, укус, комбо, победа) проскакивают вперёд бытовых
     const base = (OPERATOR.cooldown || 3) * 1000;
@@ -7025,26 +7009,60 @@ export class Game {
    * браузерным синтезатором (он в запись не попадает). Синтезатор остаётся только для фраз,
    * которых нет в записи.
    */
-  _operatorSpeak(text, kind = '', lineIndex = -1) {
-    if (!text || this.sound.muted) return;
-    this.operatorShutUp();
+  _operatorSpeak(text, kind = '', lineIndex = -1, queueItem = true) {
+    return this._voiceSay('op', text, kind, lineIndex, queueItem);
+  }
+
+  /**
+   * Поставить реплику в голосовую очередь. Звучащая строка не обрывается: следующая
+   * ждёт своей очереди (гибель, перелаз, старт дубля). Событийные реплики во время
+   * уже звучащей пропускаются, чтобы голос не тараторил поверх и не резался.
+   */
+  _voiceSay(who, text, kind = '', lineIndex = -1, queueItem = true) {
+    if (!text || this.sound.muted) return false;
+    const now = performance.now();
+    if (now < this._voiceBusyUntil || this._voiceLoading) {
+      if (!queueItem) return false;
+      if (this._voiceQueue.length >= 8) return false;
+      this._voiceQueue.push({ who, text, kind, lineIndex });
+      return true;
+    }
+    this._startVoice({ who, text, kind, lineIndex });
+    return true;
+  }
+
+  /** Запуск одной реплики: записанный файл через WebAudio, иначе запасной синтезатор. */
+  _startVoice(item) {
+    const { who, text, kind, lineIndex } = item;
     const seq = this._opVoiceSeq;
-    const key = lineIndex >= 0 && kind ? `op-${kind}-${lineIndex}` : '';
+    const prefix = who === 'hero' ? 'hero' : 'op';
+    const key = lineIndex >= 0 && kind ? `${prefix}-${kind}-${lineIndex}` : '';
     const hasFile = !!key && typeof this.sound.hasVoice === 'function' && this.sound.hasVoice(key);
+    this._voiceLoading = true;
     const synth = () => {
       if (seq !== this._opVoiceSeq) return;
-      this._operatorSpeakSynth(text, kind);
+      this._voiceLoading = false;
+      const words = String(text).trim().split(/\s+/).filter(Boolean).length;
+      const dur = Math.min(4.6, Math.max(1.2, 0.5 + words * 0.34));
+      this._operatorSpeakSynth(text, kind, who === 'hero' ? HERO : OPERATOR);
+      this._voiceStarted(text, dur, seq);
     };
     if (hasFile && typeof this.sound.playVoice === 'function') {
       const dur = this.sound.playVoice(key, { vol: 0.95, rate: 1 });
-      if (dur > 0) return;
+      if (dur > 0) {
+        this._voiceStarted(text, dur, seq);
+        return;
+      }
       if (typeof this.sound.voiceReady === 'function') {
         this.sound.voiceReady(key).then(
           (ok) => {
             if (seq !== this._opVoiceSeq) return;
             if (ok) {
               const again = this.sound.playVoice(key, { vol: 0.95, rate: 1 });
-              if (again > 0) return;
+              if (again > 0) {
+                this._voiceStarted(text, again, seq);
+                return;
+              }
             }
             synth();
           },
@@ -7054,6 +7072,46 @@ export class Game {
       }
     }
     synth();
+  }
+
+  /** Голос пошёл: субтитр ролика живёт ровно длительность реплики, затем очередь идёт дальше. */
+  _voiceStarted(text, dur, seq) {
+    if (seq !== this._opVoiceSeq) return;
+    this._voiceLoading = false;
+    const d = Math.max(0.6, dur);
+    if (this.recorder && this.recorder.recording && typeof this.recorder.showLine === 'function') {
+      this.recorder.showLine(text, '', d + 0.06);
+    }
+    if (this._voiceTimer) {
+      clearTimeout(this._voiceTimer);
+      this._voiceTimer = 0;
+    }
+    this._voiceBusyUntil = performance.now() + (d + 0.14) * 1000;
+    this._voiceTimer = setTimeout(() => {
+      this._voiceTimer = 0;
+      this._voicePump();
+    }, (d + 0.2) * 1000);
+  }
+
+  /** Реплика доиграла: запускаем следующую из очереди. */
+  _voicePump() {
+    if (this._voiceTimer) {
+      clearTimeout(this._voiceTimer);
+      this._voiceTimer = 0;
+    }
+    if (this._voiceLoading || performance.now() < this._voiceBusyUntil) {
+      // Таймер сработал раньше, чем освободился голос: попробуем ещё раз чуть позже
+      if (this._voiceQueue.length) {
+        this._voiceTimer = setTimeout(() => {
+          this._voiceTimer = 0;
+          this._voicePump();
+        }, 120);
+      }
+      return;
+    }
+    const next = this._voiceQueue.shift();
+    if (!next) return;
+    this._startVoice(next);
   }
 
   /** Запасной браузерный синтезатор для реплик оператора (и героя), которых нет в записанных файлах. */
@@ -7100,6 +7158,13 @@ export class Game {
 
   operatorShutUp() {
     this._opVoiceSeq = (this._opVoiceSeq || 0) + 1;
+    this._voiceQueue.length = 0;
+    this._voiceLoading = false;
+    this._voiceBusyUntil = 0;
+    if (this._voiceTimer) {
+      clearTimeout(this._voiceTimer);
+      this._voiceTimer = 0;
+    }
     if (this.sound && typeof this.sound.stopVoice === 'function') this.sound.stopVoice();
     try {
       if (window.speechSynthesis && this._opVoice) window.speechSynthesis.cancel();
@@ -7107,6 +7172,8 @@ export class Game {
       /* ignore */
     }
     this._opVoice = null;
+    // Реплика оборвана паузой, меню или новым дублем: убираем и её субтитр из ролика
+    if (this.recorder && typeof this.recorder.clearLine === 'function') this.recorder.clearLine();
   }
 
   pushChat(text, big = false, overrideNick = null) {
@@ -7115,8 +7182,8 @@ export class Game {
     // Копия строки для оверлея ролика: DOM к моменту записи может уже очиститься
     this.chatLines.push({ nick, color, text, big: !!big });
     while (this.chatLines.length > 8) this.chatLines.shift();
-    // Реплики оператора дублируются монтажным субтитром; голос при этом пишется в дорожку ролика
-    if (overrideNick && this.recorder && this.recorder.recording) this.recorder.showLine(text, overrideNick);
+    // Монтажный субтитр ролика показывает _voiceStarted в момент старта озвучки,
+    // чтобы текст не появлялся раньше голоса и не обрывался следующим субтитром.
     const chat = this.dom.tiktokChat;
     if (!chat) return;
     const msg = document.createElement('div');
