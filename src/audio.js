@@ -22,12 +22,12 @@ const SFX_DEFS = {
   splash: [{ file: 'splash-dive.mp3', vol: 0.85, rate: [0.92, 1.08] }],
   // Шаги по песку: одиночные сэмплы Fantozzi's Footsteps (CC0), 6 вариантов, без синтеза.
   step: [
-    { file: 'step-sand-0.ogg', vol: 0.85, rate: [0.94, 1.06] },
-    { file: 'step-sand-1.ogg', vol: 0.85, rate: [0.94, 1.06] },
-    { file: 'step-sand-2.ogg', vol: 0.85, rate: [0.94, 1.06] },
-    { file: 'step-sand-3.ogg', vol: 0.85, rate: [0.94, 1.06] },
-    { file: 'step-sand-4.ogg', vol: 0.85, rate: [0.94, 1.06] },
-    { file: 'step-sand-5.ogg', vol: 0.85, rate: [0.94, 1.06] },
+    { file: 'step-sand-0.ogg', vol: 0.62, rate: [0.94, 1.06] },
+    { file: 'step-sand-1.ogg', vol: 0.62, rate: [0.94, 1.06] },
+    { file: 'step-sand-2.ogg', vol: 0.62, rate: [0.94, 1.06] },
+    { file: 'step-sand-3.ogg', vol: 0.62, rate: [0.94, 1.06] },
+    { file: 'step-sand-4.ogg', vol: 0.62, rate: [0.94, 1.06] },
+    { file: 'step-sand-5.ogg', vol: 0.62, rate: [0.94, 1.06] },
   ],
   win: [{ file: 'win-jingle.mp3', vol: 0.8, rate: [1, 1] }],
   gameover: [{ file: 'gameover.mp3', vol: 0.85, rate: [1, 1] }],
@@ -767,7 +767,8 @@ export class AudioManager {
     this.play('step', {
       vol: baseVol * (soft ? 0.68 : 1),
       rate,
-      lowpass: soft ? 1700 : 0,
+      // Мягкий срез верха, чтобы песок шуршал, а не резал уши; в приседе ещё глуше
+      lowpass: soft ? 1400 : 4200,
       minGap: 0,
     });
   }
