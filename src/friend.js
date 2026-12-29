@@ -7,10 +7,10 @@ import { mergeRigid } from './batch.js';
 // Друг бегает рядом с игроком и снимает его со стороны, а модель игрока видна
 // только в кадре камеры друга: в первом лице она всегда спрятана.
 const POOL = ARENA.pool;
-// В бою и на бегу оператор держится сзади-справа, чтобы не лезть под руку
-// и не толкаться в кадре, а в покое выбегает вперёд-справа и снимает крупным планом.
-const BEHIND_RIGHT = 3.3;
-const BEHIND_BACK = 3.6;
+// В бою и на бегу оператор держится сзади-справа на почтительном расстоянии, чтобы не лезть
+// под руку и не толкаться в кадре, а в покое изредка выходит вперёд-справа и снимает крупным планом.
+const BEHIND_RIGHT = 4.1;
+const BEHIND_BACK = 4.6;
 const FRONT_DIST = 4.9;
 const FRONT_ANGLE = 0.58;
 // Куда смотрит камера друга относительно игрока: чуть вперёд по взгляду,
@@ -18,14 +18,14 @@ const FRONT_ANGLE = 0.58;
 const BEHIND_LEAD = 0.24;
 const FRONT_LEAD = 0.1;
 // Оператор не перебегает сквозь героя: обходит его на таком расстоянии.
-const OP_PLAYER_CLEAR = 1.5;
+const OP_PLAYER_CLEAR = 2.0;
 // Запас в кадре: взгляд не уводится от героя дальше, чем на половину кадра минус
 // половина его силуэта (плечи с лопатой и рост), поэтому герой целиком остаётся в кадре.
 const HERO_HALF_W = 0.42;
 const HERO_HALF_H = 0.82;
 const HERO_FRAME_K = 0.84;
 // Плавное время смены стороны (слева/справа от героя), секунд.
-const SIDE_SWITCH_T = 1.15;
+const SIDE_SWITCH_T = 2.6;
 // На вступительном перелазе герой лезет через пролёт левее центрального столба,
 // а оператор бежит следом за ним и забирается в вольер тем же пролётом (см. beginClimb в game.js).
 const FRIEND_BOUND = ARENA.playerBound + 0.5;
@@ -41,10 +41,10 @@ const FRIEND_ZOOM = [
 const FRIEND_ZOOM_BASE = 1;
 const FRIEND_ZOOM_HYST = 1.0;
 // Минимальная пауза между переключениями ступеней: камера не дёргается на границе
-const FRIEND_ZOOM_HOLD = 2.8;
+const FRIEND_ZOOM_HOLD = 4.2;
 // Новая ступень должна продержаться столько секунд, прежде чем телефон её примет:
 // короткие всплески прицела и опасности не дёргают зум
-const FRIEND_ZOOM_DELAY = 0.75;
+const FRIEND_ZOOM_DELAY = 1.1;
 // В режиме яиц ступени идут за героем у сумки: переключение чуть быстрее и пауза короче
 const FRIEND_BAG_ZOOM_DELAY = 0.45;
 const FRIEND_BAG_ZOOM_HOLD = 0.8;
@@ -74,9 +74,9 @@ const FRIEND_AWB_AE = {
   fogNight: [0.52, 1.2],
   storm: [0.66, 1.24],
 };
-// Пружина зуму: телефон доводит ступень за ~0.2 с с лёгким перелётом
-const ZOOM_SPRING_K = 230;
-const ZOOM_SPRING_C = 21.5;
+// Пружина зуму: телефон плавно доводит ступень за ~0.4 с почти без перелёта
+const ZOOM_SPRING_K = 110;
+const ZOOM_SPRING_C = 21.0;
 // Гибель героя в записи: друг пятится, ругается по чату, бежит к забору, а если
 // за ним погнался крокодил, оборачивается и получает укус. Телефон падает на песок.
 export const DEATH = {
@@ -482,10 +482,12 @@ function pickSafeSpot(bx, bz, px, pz, dangers, curX, curZ, prevX, prevZ, crowd, 
       if (!spotValid(cx0, cz0)) continue;
       let cost = radius * 0.55;
       const dh = Math.hypot(cx0 - px, cz0 - pz);
-      if (dh > 7) cost += (dh - 7) * 0.9;
-      if (dh < 2.2) cost += (2.2 - dh) * 1.4;
-      if (prevX !== null) cost += Math.hypot(cx0 - prevX, cz0 - prevZ) * 0.22;
-      cost += Math.hypot(cx0 - curX, cz0 - curZ) * 0.08;
+      if (dh > 7.5) cost += (dh - 7.5) * 0.9;
+      if (dh < 3.2) cost += (3.2 - dh) * 1.6;
+      // Сильная привязка к прошлой точке: оператор не перебегает с места на место
+      // из-за каждого шевеления крокодила, а камера не дёргается
+      if (prevX !== null) cost += Math.hypot(cx0 - prevX, cz0 - prevZ) * 0.55;
+      cost += Math.hypot(cx0 - curX, cz0 - curZ) * 0.14;
       for (let j = 0; j < dangers.length; j++) {
         const d = dangers[j];
         const need = (d.asleep ? OP_ASLEEP_NEAR : OP_AWAKE_NEAR) + awakeExtra + (d.hot ? 0.6 : 0);
@@ -691,6 +693,8 @@ export function createFriend(scene) {
   const friend = {
     group,
     camera,
+    // Голова оператора: по ней в ролике ставится камера-реакция, которая смотрит ему в лицо
+    head,
     ledMat,
     x: ARENA.playerStart.x + BEHIND_RIGHT,
     z: ARENA.playerStart.z + BEHIND_BACK,
@@ -1093,7 +1097,7 @@ export function createFriend(scene) {
       // На паузе и в отчёте остаётся там, где его застали.
       if (!info.frozen) {
         const wantFront = info.front ? 1 : 0;
-        const fkRate = wantFront > this.frontK ? 3.2 : 4.2;
+        const fkRate = wantFront > this.frontK ? 1.6 : 1.9;
         this.frontK += (wantFront - this.frontK) * (1 - Math.exp(-stepDt * fkRate));
         if (Math.abs(this.frontK - wantFront) < 0.004) this.frontK = wantFront;
       }
@@ -1175,8 +1179,8 @@ export function createFriend(scene) {
         const dx = _spot.x - this.x;
         const dz = _spot.z - this.z;
         const dist = Math.hypot(dx, dz);
-        const maxSpeed = evading ? 8.8 : dist > 6.5 ? 8.4 : 6.0;
-        const want = clamp(dist * (evading ? 4.6 : 3.6), 0, maxSpeed);
+        const maxSpeed = evading ? 6.2 : dist > 7.0 ? 6.4 : 4.0;
+        const want = clamp(dist * (evading ? 3.0 : 2.2), 0, maxSpeed);
         let dvx = 0;
         let dvz = 0;
         if (dist > 0.04 && want > 0.05) {
@@ -1208,7 +1212,7 @@ export function createFriend(scene) {
           const pd = Math.hypot(ox, oz) || 0.01;
           const soft = OP_PLAYER_CLEAR + 0.55;
           if (pd < soft) {
-            const push = ((soft - pd) / soft) * 7.0;
+            const push = ((soft - pd) / soft) * 4.6;
             dvx += (ox / pd) * push;
             dvz += (oz / pd) * push;
           }
@@ -1218,7 +1222,7 @@ export function createFriend(scene) {
           dvx *= maxSpeed / dmag;
           dvz *= maxSpeed / dmag;
         }
-        const accel = 1 - Math.exp(-moveDt * 7.5);
+        const accel = 1 - Math.exp(-moveDt * 4.6);
         this.vx += (dvx - this.vx) * accel;
         this.vz += (dvz - this.vz) * accel;
         if (Math.abs(this.vx) < 0.01) this.vx = 0;
@@ -1432,7 +1436,7 @@ export function createFriend(scene) {
       // Селфи: в покое оператор время от времени вытягивает палку подальше и берёт в кадр себя
       const selfieWant = !follow && info.selfie ? 1 : 0;
       if (!info.frozen) {
-        this.selfieK += (selfieWant - this.selfieK) * (1 - Math.exp(-stepDt * 3.4));
+        this.selfieK += (selfieWant - this.selfieK) * (1 - Math.exp(-stepDt * 2.6));
         if (Math.abs(this.selfieK - selfieWant) < 0.003) this.selfieK = selfieWant;
       }
       const selfie = this.selfieK;
@@ -1440,8 +1444,8 @@ export function createFriend(scene) {
       const aim = !follow ? info.aim || null : null;
       const aimK = aim ? clamp(aim.k || 0, 0, 1) : 0;
       const dangerNear = !follow && info.danger && !info.front ? 1 : 0;
-      this.aimK += (aimK - this.aimK) * (1 - Math.exp(-stepDt * 6.5));
-      this.fearK += (dangerNear - this.fearK) * (1 - Math.exp(-stepDt * 4.5));
+      this.aimK += (aimK - this.aimK) * (1 - Math.exp(-stepDt * 4.2));
+      this.fearK += (dangerNear - this.fearK) * (1 - Math.exp(-stepDt * 3.2));
       const ak = clamp(this.aimK, 0, 1);
       const fear = clamp(this.fearK, 0, 1);
       // Съёмка без внезапных ошибок: камера не теряет фокус, не перепановывает и не ныряет.
@@ -1450,17 +1454,17 @@ export function createFriend(scene) {
         !follow && !spotInfo && !info.frozen && !info.dead && !climbing &&
         info.mode === 'playing' && selfie < 0.05 && ak < 0.3 && aimK < 0.3 && !dangerNear && fear < 0.4;
       const calmWant = canCalm ? 1 : 0;
-      this.orbitK += (calmWant - this.orbitK) * (1 - Math.exp(-stepDt * 1.3));
+      this.orbitK += (calmWant - this.orbitK) * (1 - Math.exp(-stepDt * 0.8));
       const orbit = clamp(this.orbitK, 0, 1);
-      const swayX = Math.sin(time * 0.23) * 0.05 * orbit;
-      const swayZ = (Math.sin(time * 0.31 + 0.8) * 0.035 - 0.03) * orbit;
+      const swayX = Math.sin(time * 0.23) * 0.03 * orbit;
+      const swayZ = (Math.sin(time * 0.31 + 0.8) * 0.02 - 0.02) * orbit;
       // Дыхание зумом убрано: ступени зума на телефоне стоят на месте, пока оператор сам не переключит
 
       // Когда герой лезет наверх, оператор чуть поднимает телефон, чтобы видеть его поверх жерди
-      const bounce = Math.abs(Math.sin(this.phase)) * 0.022 * this.moveK;
+      const bounce = Math.abs(Math.sin(this.phase)) * 0.012 * this.moveK;
       camera.position.set(
         CAM_HOME.x + selfie * 0.12 + Math.sin(time * 0.9) * 0.004 + swayX,
-        CAM_HOME.y + clamp(lift * 0.26, 0, 0.45) + selfie * 0.24 + bounce + Math.sin(time * 1.4) * 0.003,
+        CAM_HOME.y + clamp(lift * 0.26, 0, 0.45) + selfie * 0.24 + bounce + Math.sin(time * 1.4) * 0.002,
         CAM_HOME.z - selfie * 0.66 + swayZ,
       );
       const lead = info.dead
@@ -1469,18 +1473,18 @@ export function createFriend(scene) {
           ? follow.lead
           : climbing ? 0.02 : BEHIND_LEAD + (FRONT_LEAD - BEHIND_LEAD) * fk;
       // Камера стабильнее: лёгкий дрейф в покое, дрожь усиливается только у пасти
-      const shake = 0.22 + ak * 0.55 + fear * 0.5;
+      const shake = 0.18 + ak * 0.45 + fear * 0.4;
       let lookX = p.x + fwdX * lead
-        + Math.sin(time * 1.1) * 0.009 + Math.sin(time * 2.7 + 1.3) * 0.004 * (0.4 + ak)
-        + Math.sin(time * 7.1) * 0.007 * shake + Math.sin(time * 12.7 + 1.3) * 0.0025 * shake
+        + Math.sin(time * 1.1) * 0.007 + Math.sin(time * 2.7 + 1.3) * 0.003 * (0.4 + ak)
+        + Math.sin(time * 7.1) * 0.004 * shake + Math.sin(time * 12.7 + 1.3) * 0.0018 * shake
         + Math.sin(time * 23.3 + 0.4) * 0.003 * ak
-        + clamp(this.vx, -6, 6) * 0.006;
+        + clamp(this.vx, -6, 6) * 0.004;
       let lookY = 1.06 - cr * 0.38 + lift * 1.02
-        + Math.sin(time * 1.3 + 0.7) * 0.008 + Math.sin(time * 8.3 + 0.7) * 0.006 * shake + Math.sin(time * 15.1) * 0.002 * shake;
+        + Math.sin(time * 1.3 + 0.7) * 0.006 + Math.sin(time * 8.3 + 0.7) * 0.004 * shake + Math.sin(time * 15.1) * 0.0015 * shake;
       let lookZ = p.z + fwdZ * lead
-        + Math.sin(time * 1.4 + 2.1) * 0.009 + Math.sin(time * 2.9 + 2.1) * 0.004 * (0.4 + ak)
-        + Math.sin(time * 6.1 + 2.1) * 0.006 * shake + Math.sin(time * 24.7 + 1.9) * 0.003 * ak
-        + clamp(this.vz, -6, 6) * 0.006;
+        + Math.sin(time * 1.4 + 2.1) * 0.007 + Math.sin(time * 2.9 + 2.1) * 0.003 * (0.4 + ak)
+        + Math.sin(time * 6.1 + 2.1) * 0.004 * shake + Math.sin(time * 24.7 + 1.9) * 0.003 * ak
+        + clamp(this.vz, -6, 6) * 0.004;
       if (aim && ak > 0.01) {
         // Наводится на крокодила, но не больше чем наполовину: герой остаётся в кадре
         const aimMix = ak * 0.6;
@@ -1538,7 +1542,7 @@ export function createFriend(scene) {
         this.camOY = _lookC.y - anchorY;
         this.camOZ = _lookC.z - p.z;
       } else {
-        const followK = 1 - Math.exp(-stepDt * (8.0 + ak * 1.8 + selfie * 1.4));
+        const followK = 1 - Math.exp(-stepDt * (4.8 + ak * 1.2 + selfie * 0.8));
         this.camOX += (_lookC.x - p.x - this.camOX) * followK;
         this.camOY += (_lookC.y - anchorY - this.camOY) * followK;
         this.camOZ += (_lookC.z - p.z - this.camOZ) * followK;
@@ -1552,11 +1556,11 @@ export function createFriend(scene) {
       // Наклон мягкий, сглаженный: без дрожи от каждого шага
       const wantRoll =
         Math.sin(time * 1.1) * 0.004 * (1 + ak) +
-        Math.sin(this.phase) * 0.012 * this.moveK +
-        clamp(speed / 8, 0, 1) * 0.006 +
+        Math.sin(this.phase) * 0.007 * this.moveK +
+        clamp(speed / 8, 0, 1) * 0.004 +
         Math.sin(time * 13.1) * 0.002 * ak +
         selfie * Math.sin(time * 1.6) * 0.014;
-      this.camRoll += (wantRoll - this.camRoll) * (1 - Math.exp(-stepDt * 4.5));
+      this.camRoll += (wantRoll - this.camRoll) * (1 - Math.exp(-stepDt * 3.0));
       camera.rotateZ(this.camRoll);
       // Зум как на телефоне: оператор сам выбирает ступень по сцене, но переключает её,
       // только когда новая цель продержалась ~0.75 с, и держит ступень паузой после смены.
@@ -1594,7 +1598,7 @@ export function createFriend(scene) {
       }
       if (refocusHit) this.refocusK = 1;
       else {
-        this.refocusK *= Math.exp(-stepDt * 4.8);
+        this.refocusK *= Math.exp(-stepDt * 2.8);
         if (this.refocusK < 0.008) this.refocusK = 0;
       }
       // Пружина зуму: быстрый довод до ступени с лёгким перелётом, как у объектива телефона.
@@ -2082,18 +2086,15 @@ export function createAvatar(scene) {
     carry: avPoseG(0.06, 0.10, -0.27, -0.42, 0.64, -0.64, 0.55, 0.60, 0.57),
     // Замах: черенок через правое плечо вверх-назад, штык над плечом
     windup: avPoseG(0.15, 0.18, -0.33, 0.34, 0.86, 0.38, 1, 0.2, -0.2),
-    // Верх дуги: штык поднят над головой и наклонён вперёд, лицо штыка смотрит
-    // вверх-вправо-назад, к оператору: так плоскость видна всю дугу и не поворачивается
-    // ребром в середине удара
-    over: avPoseG(0.0, 0.38, -0.32, 0.05, 0.76, -0.65, 0.88, 0.28, 0.16),
-    // Контакт: штык падает сверху вниз-вперёд и приходит по морде плашмя. Черенок
-    // смотрит вперёд-вверх (25 градусов), а лицо штыка — вверх-вправо-назад, на камеру
-    // оператора: нормаль почти противоположна скорости штыка (удар всей плоскостью,
-    // как пощёчина), и оператор видит широкую сталь, а не ребро. Штык на высоте ~0.95 м
-    // и в 1.9 м впереди героя, в правой нижней части кадра 9:16, не в песке и не за краем
-    strike: avPoseG(0.06, 0.14, -0.26, 0.0, 0.423, -0.906, 0.766, 0.583, 0.272),
-    // Проводка: штык опускается ещё ниже, плоскость остаётся так же развёрнута
-    follow: avPoseG(0.05, 0.08, -0.24, 0.0, 0.087, -0.996, 0.766, 0.64, 0.056),
+    // Верх дуги: замах по диагонали, штык над головой, лицо штыка ещё смотрит на оператора
+    over: avPoseG(-0.05, 0.05, -0.18, -0.24, 0.86, -0.45, 0.94, 0.10, -0.32),
+    // Контакт: удар-пощёчина. Черенок идёт вперёд и чуть вниз, штык проносится слева
+    // направо-вниз-вперёд, а лицо штыка (нормаль) смотрит влево-вниз-вперёд, по ходу
+    // штыка: сталь бьёт по морде всей плоскостью, а не ребром. Оператор сзади-справа
+    // видит развёрнутую плоскость (camDot 0.65-0.73) и штык у морды в кадре 9:16
+    strike: avPoseG(-0.05, 0.00, -0.16, -0.02, 0.53, -0.85, -0.80, -0.52, -0.30),
+    // Проводка: плоскость остаётся развёрнутой по ходу штыка и не проворачивается ребром
+    follow: avPoseG(-0.05, 0.01, -0.20, -0.06, 0.44, -0.89, -0.73, -0.63, -0.26),
     // Копание: обе руки на черенке, замах штыком вверх и тычок в песок
     digUp: avPoseG(0.07, 0.26, -0.32, 0.0, 0.62, -0.78, 0.2, 0.8, 0.55),
     digDown: avPoseG(0.05, 0.32, -0.26, 0.0, -0.60, -0.80, 0.2, 0.7, 0.65),

@@ -57,6 +57,15 @@ const STAMP_EMOJI = {
 
 const CONFETTI_COLORS = ['#ffe600', '#00f2ea', '#ff4d6d', '#50fa7b', '#ffffff', '#ff9f1c'];
 
+// Рабочие векторы камеры-реакции: лицо оператора в углу ролика
+const _facePos = new THREE.Vector3();
+const _faceQ = new THREE.Quaternion();
+const _faceFwd = new THREE.Vector3();
+const _faceUp = new THREE.Vector3();
+const _faceRight = new THREE.Vector3();
+const _faceLook = new THREE.Vector3();
+const _faceCamPos = new THREE.Vector3();
+
 /** Малый детерминированный генератор: монтаж должен выглядеть одинаково при повторном просмотре кадров. */
 function seeded(seed) {
   let a = seed >>> 0;
@@ -137,6 +146,13 @@ export class ClipRecorder {
     this.isNight = null;
     // Налобный фонарик: создаётся при первом ночном кадре в режиме 'head'
     this._headLamp = null;
+    // Камера-реакция: окошко с лицом оператора в углу ролика (кадр, буфер и мягкая подсветка лица).
+    // Само лицо перерисовываем реже ролика, ~10 раз в секунду: оно двигается медленно,
+    // а второй рендер сцены на каждом кадре записи заметно дороже
+    this._faceCam = null;
+    this._faceLight = null;
+    this._faceCv = null;
+    this._faceT = 1;
 
     this.supported =
       typeof MediaRecorder !== 'undefined' &&
@@ -185,6 +201,9 @@ export class ClipRecorder {
 
   /** Сброс всего монтажного состояния: импульсы, стикеры, мемы, конфетти, глитч. */
   _resetEdit() {
+    // Окошко лица оператора: сбрасываем буфер, чтобы новая запись не началась с кадра прошлой
+    this._faceCv = null;
+    this._faceT = 1;
     this._pulse = 0;
     this._pulseColor = '#ffe600';
     this._fxT = 0;
@@ -903,6 +922,9 @@ export class ClipRecorder {
       ctx.restore();
     }
 
+    // Реакция оператора: в углу ролика маленькое окошко с его лицом, которое комментирует происходящее
+    if (!headMode) this._drawFaceCam(ctx, w, h, usedDt, entryK);
+
     // Плёночное зерно и сканлайны поверх картинки: кадр выглядит как живая съёмка с камеры
     this._drawGrain(ctx, w, h);
 
@@ -929,6 +951,148 @@ export class ClipRecorder {
     } else if (cost < 5) {
       this.capInterval = Math.max(CAPTURE_STEP, interval * 0.94);
     }
+  }
+
+  /**
+   * Реакция оператора в углу ролика: второй мини-рендер сцены с камеры перед его лицом
+   * и вклейка квадратного окошка в левый верхний угол кадра. Когда оператор говорит,
+   * рамка окошка вспыхивает цветом акцента и чуть дёргается на входе реплики.
+   */
+  _drawFaceCam(ctx, w, h, dt, entryK) {
+    const { renderer, scene, friend, avatar, viewmodel } = this;
+    if (!renderer || !scene || !friend || !friend.group || !friend.head || !avatar || !viewmodel) return;
+    const gl = renderer.domElement;
+    const sw = gl.width;
+    const sh = gl.height;
+    if (!sw || !sh) return;
+    // Лицо обновляем ~10 раз в секунду: между обновлениями показываем прошлый кадр,
+    // а рамка и субтитры при этом продолжают жить с частотой ролика (метод зовётся каждый кадр)
+    const needFace = !this._faceCv || !this._faceCam || (this._faceT += dt) >= 0.1;
+    if (needFace) this._faceT = 0;
+    // Окошко чуть меньше трети ширины кадра, как вставка-реакция в коротких видео
+    const side = Math.max(48, Math.round(w * 0.3));
+    if (needFace) {
+    const scale = Math.min(1, sw / w, sh / h);
+    const fs = Math.max(40, Math.round(side * scale));
+    const pr = renderer.getPixelRatio() || 1;
+    // Свободное место в GL-буфере: справа от основного кадра или над ним.
+    // Если экран совсем маленький, рисуем поверх: основной кадр уже скопирован в 2D-канвас
+    const rw = Math.max(1, Math.floor(w * scale));
+    const rh = Math.max(1, Math.floor(h * scale));
+    let gx = 0;
+    let gy = 0;
+    if (sw - rw >= fs) gx = sw - fs;
+    else if (sh - rh >= fs) gy = rh;
+
+    if (!this._faceCam) {
+      this._faceCam = new THREE.PerspectiveCamera(34, 1, 0.05, 60);
+      // Мягкая подсветка лица: в сумерках и ночью оператора иначе почти не видно
+      this._faceLight = new THREE.PointLight(0xffe2c4, 1.7, 4.5, 2);
+      this._faceLight.position.set(0.12, 0.16, 0.12);
+      this._faceCam.add(this._faceLight);
+      this._faceLight.visible = false;
+    }
+    const fc = this._faceCam;
+    const faceLight = this._faceLight;
+
+    // Камера ставится перед лицом по направлению головы оператора: куда он смотрит,
+    // туда и снимает, поэтому в окошке всегда его лицо, а не затылок
+    const head = friend.head;
+    head.updateWorldMatrix(true, false);
+    _facePos.setFromMatrixPosition(head.matrixWorld);
+    _faceQ.setFromRotationMatrix(head.matrixWorld);
+    _faceFwd.set(0, 0, -1).applyQuaternion(_faceQ).normalize();
+    _faceUp.set(0, 1, 0).applyQuaternion(_faceQ).normalize();
+    _faceRight.set(1, 0, 0).applyQuaternion(_faceQ).normalize();
+    // Глаза и нос находятся чуть выше основания головы: смотрим на центр лица
+    _faceLook.copy(_facePos).addScaledVector(_faceUp, 0.15).addScaledVector(_faceFwd, 0.04);
+    _faceCamPos.copy(_facePos)
+      .addScaledVector(_faceUp, 0.17)
+      .addScaledVector(_faceFwd, 1.02)
+      .addScaledVector(_faceRight, -0.05);
+    fc.position.copy(_faceCamPos);
+    fc.up.copy(_faceUp);
+    fc.lookAt(_faceLook);
+    fc.updateMatrixWorld(true);
+
+    // На время мини-рендера: оператор и герой видны, лопата от первого лица скрыта.
+    // Карта теней уже посчитана основным кадром, поэтому второй раз её не пересчитываем
+    const vmWas = viewmodel.root.visible;
+    const frWas = friend.group.visible;
+    const avWas = avatar.group.visible;
+    viewmodel.root.visible = false;
+    friend.group.visible = true;
+    avatar.group.visible = true;
+    const scissorWas = renderer.getScissorTest();
+    const shadowAuto = renderer.shadowMap.autoUpdate;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.setScissorTest(true);
+    renderer.setViewport(gx / pr, gy / pr, fs / pr, fs / pr);
+    renderer.setScissor(gx / pr, gy / pr, fs / pr, fs / pr);
+    faceLight.visible = true;
+    renderer.render(scene, fc);
+    faceLight.visible = false;
+    renderer.setScissorTest(scissorWas);
+    renderer.setViewport(0, 0, sw / pr, sh / pr);
+    renderer.shadowMap.autoUpdate = shadowAuto;
+    viewmodel.root.visible = vmWas;
+    friend.group.visible = frWas;
+    avatar.group.visible = avWas;
+
+    // Кадр из GL-буфера копируем в маленький 2D-канвас, чтобы вклеить в ролик
+    let fcv = this._faceCv;
+    if (!fcv || fcv.width !== fs || fcv.height !== fs) {
+      fcv = document.createElement('canvas');
+      fcv.width = fs;
+      fcv.height = fs;
+      this._faceCv = fcv;
+    }
+    const fctx = fcv.getContext('2d');
+    if (!fctx) return;
+    fctx.globalCompositeOperation = 'copy';
+    try {
+      fctx.drawImage(gl, gx, sh - gy - fs, fs, fs, 0, 0, fs, fs);
+    } catch {
+      return;
+    }
+    }
+    if (!this._faceCv) return;
+
+    // Вклейка в левый верхний угол: скруглённая рамка, тень, вспышка рамки на реплике оператора
+    const line = this._line;
+    const speaking = !!line && line.t > 0.02 && line.t < line.dur - 0.06;
+    const k = w / 540;
+    const margin = Math.round(w * 0.03);
+    const rad = side * 0.14;
+    const pop = 1 + 0.05 * clamp(entryK, 0, 1);
+    const ds = side * pop;
+    const dx = margin + (side - ds) / 2;
+    const dy = margin + (side - ds) / 2;
+    const accent = line ? line.style.accent : '#00f2ea';
+    ctx.save();
+    // Мягкая тень под окошком, чтобы оно читалось на любом фоне
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
+    ctx.shadowBlur = 14 * k;
+    ctx.shadowOffsetY = 4 * k;
+    ctx.fillStyle = '#0b0b10';
+    roundRect(ctx, dx, dy, ds, ds, rad * pop);
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.save();
+    roundRect(ctx, dx, dy, ds, ds, rad * pop);
+    ctx.clip();
+    ctx.drawImage(this._faceCv, dx, dy, ds, ds);
+    ctx.restore();
+    // Рамка: белая в покое, в цвет акцента и с лёгкой пульсацией, пока оператор говорит
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(2, side * (speaking ? 0.026 : 0.018));
+    ctx.strokeStyle = speaking ? accent : 'rgba(255, 255, 255, 0.82)';
+    if (speaking) ctx.globalAlpha = 0.82 + 0.18 * Math.sin((this._fxT || 0) * 9);
+    roundRect(ctx, dx, dy, ds, ds, rad * pop);
+    ctx.stroke();
+    ctx.restore();
   }
 
   /** Тёплый блик налобного фонарика в ночном кадре с камеры на лбу героя. */

@@ -4146,9 +4146,10 @@ export class Game {
     // Режим яиц: оператор стоит у входа в вольер и снимает оттуда, а не бегает за героем
     const eggOps = mode === 'playing' && this.gameMode === 'eggs';
     if (this.friend) {
-      // В покое, когда рядом нет бодрствующих крокодилов, оператор выбегает вперёд снимать лицо.
-      // Угол выбирается по ширине экрана, чтобы он помещался в кадр и на телефоне.
+      // В покое, когда рядом нет бодрствующих крокодилов, оператор изредка выходит вперёд
+      // снимать лицо. Угол выбирается по ширине экрана, чтобы он помещался в кадр и на телефоне.
       let front = false;
+      let calmFront = false;
       if (mode === 'playing' && !eggOps) {
         const calm =
           (p.speedFactor || 0) < 0.2 &&
@@ -4161,14 +4162,18 @@ export class Game {
           !this.pooped &&
           !this.qte;
         if (calm) {
-          front = true;
+          calmFront = true;
           for (const c of this.crocs) {
-            if (c.inPool || (c.isSleeping && c.isSleeping())) continue;
+            if (c.inPool) continue;
             if (c.state === 'flee' || c.state === 'dive') continue;
             const dx = c.x - p.x;
             const dz = c.z - p.z;
-            if (dx * dx + dz * dz < 5.2 * 5.2) {
-              front = false;
+            // К спящему крокодилу оператор вперёд не полезет: даже сонный зверь рядом с героем
+            // отменяет выход вперёд, а бодрствующий отменяет его издалека
+            const asleep = !!(c.isSleeping && c.isSleeping());
+            const near = asleep ? 4.2 : 6.0;
+            if (dx * dx + dz * dz < near * near) {
+              calmFront = false;
               break;
             }
           }
@@ -4215,7 +4220,12 @@ export class Game {
             danger = { x: bestCroc.x, z: bestCroc.z };
           }
         }
-        selfie = front && time % 11 < 2.8;
+        // Селфи раз в 15 с: оператор заранее, за 2 с, неспешно уходит вперёд, в окно
+        // 2.6-5.0 с снимает крупный план, потом возвращается за спину. Всё остальное время
+        // он держится сзади, поэтому камера не мечется вокруг героя.
+        const cyc = time % 15;
+        selfie = calmFront && cyc >= 2.6 && cyc < 5.0;
+        front = calmFront && cyc >= 0.6 && cyc < 5.0;
       }
       // Селфи-режим: пока герой позирует у спящего, оператор сам выбирает ракурс —
       // бежит встать сбоку от пары так, чтобы попасть в боковой кадр, и снимает с поднятого телефона
