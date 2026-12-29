@@ -261,7 +261,8 @@ export class Crocodile {
       mouth: new THREE.MeshStandardMaterial({ color: 0x8f2733, roughness: 0.7, flatShading: true, emissive: 0xffffff, emissiveIntensity: 0 }),
       tongue: new THREE.MeshStandardMaterial({ color: 0xd95762, roughness: 0.68, flatShading: true, emissive: 0xffffff, emissiveIntensity: 0 }),
       tooth: new THREE.MeshStandardMaterial({ color: 0xfff3d6, roughness: 0.45, flatShading: true }),
-      eye: new THREE.MeshStandardMaterial({ color: 0xffc233, emissive: 0x8a4a00, emissiveIntensity: 0.55, roughness: 0.3, flatShading: true }),
+      // toneMapped: false — чтобы ярость давала чистый красный, а не оранжевый от ACES
+      eye: new THREE.MeshStandardMaterial({ color: 0xffc233, emissive: 0x8a4a00, emissiveIntensity: 0.55, roughness: 0.3, flatShading: true, toneMapped: false }),
       brow: std(darkColor),
       pupil: new THREE.MeshBasicMaterial({ color: 0x130c08 }),
       nostril: new THREE.MeshBasicMaterial({ color: 0x1c110b }),
@@ -272,7 +273,7 @@ export class Crocodile {
     // Цвета разъяренного крокодила: красным наливаются только глаза, брови не перекрашиваем
     this._eyeBase = M.eye.color.clone();
     this._eyeBaseEm = M.eye.emissive.clone();
-    this._eyeAngry = new THREE.Color(0xe00000);
+    this._eyeAngry = new THREE.Color(0xff0000);
     this._eyeAngryEm = new THREE.Color(0xff0000);
     // Общая кожа с вершинными цветами (п.17): туловище, брюхо, челюсть, пасть,
     // язык, зубы и тёмные шипы сливаются в один меш на каждую жёсткую часть.
@@ -348,7 +349,7 @@ export class Crocodile {
     for (const side of [-1, 1]) {
       const eye = addPart(hp, new THREE.SphereGeometry(0.095, 8, 6), M.eye, [side * 0.265, 0.225, 0.26], [1, 0.95, 0.9]);
       const pupil = addPart(hp, new THREE.SphereGeometry(0.04, 6, 5), M.pupil, [side * 0.32, 0.235, 0.305], [0.38, 1.05, 0.62]);
-      this.eyes.push({ eye, pupil });
+      this.eyes.push({ eye, pupil, baseZ: pupil.position.z });
       keepHead.push(eye, pupil);
       // Бровастая надбровная дуга: двигается отдельно, показывая злость, испуг или сон
       const brow = addPart(hp, new THREE.BoxGeometry(0.26, 0.085, 0.27), M.brow, [side * 0.25, 0.315, 0.23]);
@@ -1615,6 +1616,12 @@ export class Crocodile {
         Math.max(0.02, 1.05 * (1 - lid * 0.98) * pupilLen),
         0.62 * pK,
       );
+      // Сжатый зрачок иначе утопает внутрь яблока — подвигаем его к поверхности глаза
+      const eyeRx = 0.095 * this.eyeKCur;
+      const eyeRz = 0.9 * (0.7 + 0.3 * this.eyeKCur) * 0.095;
+      const dxRatio = 0.055 / eyeRx;
+      const surfaceZ = 0.26 + eyeRz * Math.sqrt(Math.max(0, 1 - dxRatio * dxRatio));
+      e.pupil.position.z = surfaceZ - 0.62 * pK * 0.04 + 0.004 * (1 - pK);
     }
 
     // Свечение материалов при ударе
