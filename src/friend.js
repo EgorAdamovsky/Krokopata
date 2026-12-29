@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ARENA, SHOVEL, clamp, wrapAngle } from './config.js';
+import { ARENA, SHOVEL, SAND, clamp, wrapAngle } from './config.js';
 import { mergeRigid } from './batch.js';
 
 // Друг-оператор и модель самого тиктокера. Оба собраны из округлых форм
@@ -2076,8 +2076,9 @@ export function createAvatar(scene) {
   const AV = {
     // Покой: лопата перед собой справа, штык торчит вверх перед правым плечом
     rest: avPoseG(0.11, 0.11, -0.32, -0.06, 0.95, -0.22, 0.15, 0.3, -0.94),
-    // Груз на штыке: лопата на весу перед собой, штык вверх лицом к камере, песок не сыплется
-    carry: avPoseG(0.08, 0.17, -0.29, 0.02, 0.74, -0.67, 0.0, 1, 0.35),
+    // Груз на штыке: лопата на весу перед собой, штык почти вертикально лицом к оператору,
+    // чтобы песок и говно на штыке были видны в кадре записи
+    carry: avPoseG(0.09, 0.14, -0.29, 0.04, 0.90, -0.36, 0.50, 0.78, 0.25),
     // Замах: черенок через правое плечо вверх-назад, штык над плечом
     windup: avPoseG(0.15, 0.18, -0.33, 0.34, 0.86, 0.38, 1, 0.2, -0.2),
     // Верх дуги: штык поднят над головой и наклонён вперёд, плоскость развёрнута к обеим камерам
@@ -2093,9 +2094,13 @@ export function createAvatar(scene) {
     digDown: avPoseG(0.05, 0.32, -0.26, 0.0, -0.60, -0.80, 0.2, 0.7, 0.65),
     // Перелаз: лопата поднята в правой руке над плечом, штык выше головы и не цепляет забор
     climb: avPoseG(0.15, 0.34, -0.33, 0.02, 0.95, -0.25, 0.2, 0.2, -0.95),
-    // Бросок груза: замах с лопатой за правым плечом и хлёсткий выброс штыка вперёд-вверх
-    throwWind: avPoseG(0.20, 0.30, -0.30, 0.30, 0.86, 0.40, 0.9, 0.3, -0.3),
-    throwFling: avPoseG(0.02, 0.36, -0.37, 0.0, 0.30, -0.95, 0.2, 0.9, 0.35),
+    // Бросок груза: дуга целиком в кадре оператора. Замах: штык с грузом поднят над правым
+    // плечом лицом к камере. Хлёст: штык проносится вперёд перед героем, лицо остаётся
+    // видно. Проводка: штык опускается вниз-вперёд перед героем, без разворота спиной
+    throwWind: avPoseG(0.14, 0.12, -0.30, 0.12, 0.92, 0.34, 0.85, 0.15, -0.50),
+    throwFling: avPoseG(0.08, 0.28, -0.30, -0.45, 0.25, -0.85, 0.55, 0.40, -0.70),
+    throwSnap: avPoseG(0.12, 0.22, -0.30, -0.20, -0.45, -0.87, 0.85, 0.25, -0.32),
+    throwFollow: avPoseG(0.08, 0.14, -0.28, -0.25, -0.68, -0.68, 0.80, 0.10, -0.40),
     // Победа: лопата поднята высоко над головой, как кубок
     cheer: avPoseG(0.16, 0.48, -0.28, -0.05, 0.96, -0.27, 0.2, 0.2, -0.95),
     // Уворот вправо: герой уходит в бок и вскидывает лопату поперёк груди, штыком над левым плечом
@@ -2529,21 +2534,35 @@ export function createAvatar(scene) {
       let throwLean = 0;
       if (!climbing && typeof st.throwT === 'number' && st.throwT >= 0) {
         const tt = st.throwT;
-        const tW = 0.13;
-        const tF = 0.27;
-        const tEnd = 0.5;
+        const tW = SAND.release;
+        const tF = SAND.throwFling;
+        const tS = SAND.throwSnap;
+        const tFol = SAND.throwFollow;
+        const tEnd = SAND.throwDur;
         if (tt < tW) {
-          const w = easeOut(tt / tW);
-          throwTwist = -0.42 * w;
-          throwLean = 0.08 * w;
+          // Замах: корпус отводит правое плечо назад, но не разворачивается спиной к оператору
+          const w = easeOut(clamp(tt / tW, 0, 1));
+          throwTwist = -0.35 * w;
+          throwLean = 0.05 * w;
         } else if (tt < tF) {
-          const k = (tt - tW) / (tF - tW);
-          throwTwist = -0.42 + 0.95 * k * k;
-          throwLean = 0.08 - 0.3 * k * k;
+          // Хлёст: плечи разворачиваются вперёд, корпус подаётся за броском
+          const k = easeOut(clamp((tt - tW) / (tF - tW), 0, 1));
+          throwTwist = -0.35 + 0.7 * k;
+          throwLean = 0.05 - 0.27 * k;
+        } else if (tt < tS) {
+          // Доводка: корпус дожимает бросок и слегка наклоняется вперёд
+          const w = easeOut(clamp((tt - tF) / (tS - tF), 0, 1));
+          throwTwist = 0.35 - 0.05 * w;
+          throwLean = -0.22 - 0.05 * w;
+        } else if (tt < tFol) {
+          // Проводка: корпус плавно выпрямляется, оставаясь вполоборота к цели
+          const w = easeInOut(clamp((tt - tS) / (tFol - tS), 0, 1));
+          throwTwist = 0.30 - 0.15 * w;
+          throwLean = -0.27 + 0.09 * w;
         } else {
-          const w = easeInOut(clamp((tt - tF) / (tEnd - tF), 0, 1));
-          throwTwist = 0.53 * (1 - w);
-          throwLean = -0.22 * (1 - w);
+          const w = easeInOut(clamp((tt - tFol) / (tEnd - tFol), 0, 1));
+          throwTwist = 0.15 * (1 - w);
+          throwLean = -0.18 * (1 - w);
         }
       }
 
@@ -2606,7 +2625,8 @@ export function createAvatar(scene) {
 
       // Лопата: покой, груз на штыке, замах, рубящий удар сверху вниз, копание и перелаз
       // Яйцо на штыке держим той же позой «груз на штыке»: лопата наклонена вперёд, штык с яйцом виден
-      const carryT = st.sandLoad > 0.05 || st.poopLoaded || st.carriedEgg ? 1 : 0;
+      const holdingThrow = typeof st.throwT === 'number' && st.throwT >= 0 && st.throwT < SAND.release;
+      const carryT = st.sandLoaded || st.sandLoad > 0.05 || st.poopLoaded || st.carriedEgg || holdingThrow ? 1 : 0;
       carryCurA += (carryT - carryCurA) * (1 - Math.exp(-stepDt * 10));
       let poseA = AV.rest;
       let poseB = AV.rest;
@@ -2657,11 +2677,13 @@ export function createAvatar(scene) {
           blend = easeInOut(clamp((t - tFollow) / (SHOVEL.duration - tFollow), 0, 1));
         }
       } else if (typeof st.throwT === 'number' && st.throwT >= 0) {
-        // Бросок: замах за плечо, хлёсткий выброс вперёд-вверх и возврат к покою
+        // Бросок: замах с грузом у плеча, резкий смах влево-вперёд, доводка и возврат к покою
         const tt = st.throwT;
-        const tW = 0.13;
-        const tF = 0.27;
-        const tEnd = 0.5;
+        const tW = SAND.release;
+        const tF = SAND.throwFling;
+        const tS = SAND.throwSnap;
+        const tFol = SAND.throwFollow;
+        const tEnd = SAND.throwDur;
         if (tt < tW) {
           poseA = AV.rest;
           poseB = AV.throwWind;
@@ -2669,11 +2691,19 @@ export function createAvatar(scene) {
         } else if (tt < tF) {
           poseA = AV.throwWind;
           poseB = AV.throwFling;
-          blend = Math.pow(clamp((tt - tW) / (tF - tW), 0, 1), 0.8);
-        } else {
+          blend = easeOut(clamp((tt - tW) / (tF - tW), 0, 1));
+        } else if (tt < tS) {
           poseA = AV.throwFling;
+          poseB = AV.throwSnap;
+          blend = easeOut(clamp((tt - tF) / (tS - tF), 0, 1));
+        } else if (tt < tFol) {
+          poseA = AV.throwSnap;
+          poseB = AV.throwFollow;
+          blend = easeInOut(clamp((tt - tS) / (tFol - tS), 0, 1));
+        } else {
+          poseA = AV.throwFollow;
           poseB = AV.rest;
-          blend = easeInOut(clamp((tt - tF) / (tEnd - tF), 0, 1));
+          blend = easeInOut(clamp((tt - tFol) / (tEnd - tFol), 0, 1));
         }
       } else if (st.digT >= 0) {
         // Копание: штык ритмично черпает песок перед собой

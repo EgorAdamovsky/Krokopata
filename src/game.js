@@ -452,6 +452,7 @@ export class Game {
     this.swingHitDone = true;
     // Анимация броска груза в кадре со стороны: живёт по реальному времени
     this.throwT = -1;
+    this.pendingThrow = null;
     this.swayX = 0;
     this.swayY = 0;
     this.trauma = 0;
@@ -2771,6 +2772,7 @@ export class Game {
     this.swingT = -1;
     this.swingHitDone = true;
     this.throwT = -1;
+    this.pendingThrow = null;
     this.swayX = 0;
     this.swayY = 0;
     this.trauma = 0;
@@ -2976,6 +2978,7 @@ export class Game {
     this.night = false;
     this.weather = 'sunset';
     this.throwT = -1;
+    this.pendingThrow = null;
     this.qteDodgeT = -1;
     this.ending = null;
     this.streak = 0;
@@ -3757,6 +3760,7 @@ export class Game {
     p.hitT = -1;
     p.hitY = 0;
     this.throwT = -1;
+    this.pendingThrow = null;
     this.viewmodel.setVisible(false);
     this.setHudVisible(false);
     d.crocLabels.classList.add('hidden');
@@ -4491,6 +4495,11 @@ export class Game {
       this.attackHeld = false;
       return this.tryQte() ? 'qte' : null;
     }
+    // Груз уже в замахе: второй клик во время короткого замаха не должен запускать удар
+    if (this.pendingThrow) {
+      this.attackHeld = false;
+      return null;
+    }
     // Селфи-режим: ЛКМ и тап в позе пробуют сделать кадр, вне позы - только подсказка.
     // Лопата в селфи-режиме не машет, не шумит и не приводит к гибели
     if (this.gameMode === 'selfie') {
@@ -4877,6 +4886,7 @@ export class Game {
   throwSand() {
     if (this.mode !== 'playing') return;
     if (this.carriedEgg) return;
+    if (this.pendingThrow) return;
     const p = this.player;
     const isPoop = this.pooped && !p.sandLoaded;
     if (!p.sandLoaded && !isPoop) return;
@@ -4905,18 +4915,32 @@ export class Game {
     }
     if (p.sandCooldown > 0) return;
 
+    // Сначала только замах: груз остаётся на штыке, а частицы, звук броска и снаряд
+    // появляются на выпуске (SAND.release), когда лопата уже разогнана вперёд.
     p.sandCooldown = isPoop ? POOP.cooldown : SAND.cooldown;
-    p.sandLoaded = false;
     p.digT = -1;
     p.digProgress = 0;
     p.poopDigT = -1;
     p.poopProgress = 0;
+    this.pendingThrow = { isPoop };
+    this.viewmodel.startSand();
+    this.throwT = 0;
+    this.sound.play('swing', { vol: isPoop ? 0.5 : 0.44, minGap: 0, rate: isPoop ? 0.78 : 1.08, pos: p });
+  }
+
+  /** Выпуск груза со штыка: вызывается из update, когда замах дошёл до SAND.release. */
+  releaseSand() {
+    const pending = this.pendingThrow;
+    this.pendingThrow = null;
+    if (!pending) return;
+    if (this.mode !== 'playing') return;
+    const p = this.player;
+    const isPoop = !!pending.isPoop;
+    p.sandLoaded = false;
     if (isPoop) {
       this.pooped = false;
       this.viewmodel.setPoopLoaded(false);
     }
-    this.viewmodel.startSand();
-    this.throwT = 0;
     this.sound.play('sandThrow', { vol: isPoop ? 0.9 : 0.85, minGap: 0, rate: isPoop ? 0.62 : 1, pos: p });
     if (this.night) this.emitNoise(p.x, p.z, isPoop ? POOP.throwNoise : SAND.throwNoise);
 
@@ -4927,15 +4951,12 @@ export class Game {
     const dirX = -sy * cp;
     const dirY = sp;
     const dirZ = -cy * cp;
+    // Направление веера частиц: вперёд и обязательно с подъёмом, чтобы сход груза читался дугой
+    const flingDir = new THREE.Vector3(dirX, Math.max(dirY, 0) + 0.16, dirZ).normalize();
 
-    // Песок сходит прямо со штыка лопаты
+    // Песок и говно сходят прямо со штыка лопаты в её текущей позе
     this.camera.updateMatrixWorld(true);
     const origin = this.viewmodel.getSandOrigin(new THREE.Vector3());
-    if (isPoop) {
-      this.fx.stinkPuff(origin, 5);
-    } else {
-      this.fx.sandPuff(origin, 5);
-    }
 
     const target = this.getAimedCroc('sand');
     let end;
@@ -4962,13 +4983,17 @@ export class Game {
     }
 
     if (isPoop) {
-      this.fx.poopStream(origin, end, SAND.travel, 20);
+      this.fx.stinkPuff(origin, 12);
+      this.fx.poopFling(origin, flingDir);
+      this.fx.poopStream(origin, end, SAND.travel, 42);
     } else {
-      this.fx.sandStream(origin, end, SAND.travel, 30);
+      this.fx.sandPuff(origin, 12);
+      this.fx.sandFling(origin, flingDir);
+      this.fx.sandStream(origin, end, SAND.travel, 56);
     }
     this.projectiles.push({ t: SAND.travel, croc, point: end.clone(), aimedAtMouth, poop: isPoop });
-    this.fovPunch += isPoop ? 2.6 : 1.2;
-    if (isPoop) this.trauma = Math.min(1, this.trauma + 0.08);
+    this.fovPunch += isPoop ? 3.0 : 1.5;
+    if (isPoop) this.trauma = Math.min(1, this.trauma + 0.1);
   }
 
   updateProjectiles(dt) {
@@ -4993,8 +5018,8 @@ export class Game {
         continue;
       }
 
-      // Пасть была открыта в момент броска — засчитываем в пасть, даже если за время
-      // полёта (0.34 с) крокодил успел её прикрыть. Игрок видел открытую пасть, когда бросал.
+      // Пасть была открыта в момент выпуска — засчитываем в пасть, даже если за время
+      // полёта (SAND.travel) крокодил успел её прикрыть. Игрок видел открытую пасть, когда бросал.
       if (pr.aimedAtMouth || c.isMouthOpen()) {
         this.resolveSandInMouth(c, !!pr.poop);
       } else {
@@ -7616,10 +7641,6 @@ export class Game {
       const qHold = !!(this.qte && (this.qte.stage === 'swing' || this.qte.stage === 'hold'));
       if (this.qteSwingT >= SHOVEL.duration && !qHold) this.qteSwingT = -1;
     }
-    if (this.throwT >= 0) {
-      this.throwT += realDt;
-      if (this.throwT >= 0.5) this.throwT = -1;
-    }
     this.updateQte(realDt);
     // Контратака: пока герой бьёт, модель разворачивается к пасти, чтобы удар пришёлся в неё
     // На удержании кадра доворот заморожен: крокодил уже отлетает, а герой остаётся
@@ -7659,6 +7680,13 @@ export class Game {
       this.stats.time += simDt;
       this.updatePlayer(simDt);
       if (this.mode !== 'playing') return;
+
+      // Бросок идёт в мировом времени вместе с анимацией лопаты: на выпуске груз сходит со штыка
+      if (this.throwT >= 0) {
+        this.throwT += simDt;
+        if (this.throwT >= SAND.throwDur) this.throwT = -1;
+      }
+      if (this.pendingThrow && this.throwT >= SAND.release) this.releaseSand();
 
       this.updateCrocs(simDt, true);
       if (this.mode !== 'playing') return;

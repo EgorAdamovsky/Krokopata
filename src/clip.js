@@ -906,12 +906,11 @@ export class ClipRecorder {
     // Плёночное зерно и сканлайны поверх картинки: кадр выглядит как живая съёмка с камеры
     this._drawGrain(ctx, w, h);
 
-    // Конфетти на победе, стикеры, верхняя мемная подпись, эмодзи-акценты и полоска прогресса
+    // Конфетти на победе, стикеры, верхняя мемная подпись и эмодзи-акценты
     this._drawConfetti(ctx, w, h, usedDt);
     this._drawStamps(ctx, w, h, usedDt);
     this._drawMeme(ctx, w, h, usedDt);
     this._drawEmojiBursts(ctx, w, h, usedDt);
-    this._drawProgress(ctx, w, h);
 
     // Затемнение в конце записи при гибели героя
     const fade = clamp(this.fade || 0, 0, 1);
@@ -1372,39 +1371,6 @@ export class ClipRecorder {
       ctx.fillText(b.emoji, 0, 0);
       ctx.restore();
     }
-    ctx.restore();
-  }
-
-  /** Полоска прогресса ролика сверху: тянущийся неон и светящийся бегунок, как в коротких видео. */
-  _drawProgress(ctx, w, h) {
-    const sec = this._elapsed ? this._elapsed() : 0;
-    // Ролик короткий: полоска заполняется за первые 30 секунд и пульсирует на событиях
-    const u = clamp(sec / 30, 0, 1);
-    const k = w / 540;
-    const S = (v) => v * k;
-    const barH = S(7);
-    const y = S(10);
-    ctx.save();
-    ctx.fillStyle = 'rgba(10, 7, 12, 0.38)';
-    roundRect(ctx, S(14), y, w - S(28), barH, barH / 2);
-    ctx.fill();
-    const fullW = w - S(28);
-    const fw = Math.max(barH, fullW * u);
-    const g = ctx.createLinearGradient(S(14), 0, S(14) + fullW, 0);
-    g.addColorStop(0, '#00f2ea');
-    g.addColorStop(0.55, '#ffe600');
-    g.addColorStop(1, '#ff4d6d');
-    ctx.fillStyle = g;
-    roundRect(ctx, S(14), y, fw, barH, barH / 2);
-    ctx.fill();
-    // Светящийся бегунок на конце полоски
-    const hx = S(14) + fw;
-    ctx.shadowColor = '#ffffff';
-    ctx.shadowBlur = S(10);
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(hx, y + barH / 2, barH * 0.75, 0, Math.PI * 2);
-    ctx.fill();
     ctx.restore();
   }
 

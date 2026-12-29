@@ -75,7 +75,13 @@ export const SHOVEL = {
 export const SAND = {
   // Песок не восстанавливается сам: один клик ЛКМ по земле, песок на лопате, повторный клик швыряет.
   cooldown: 0.45,
-  travel: 0.34,
+  // Тайминги броска: замах с грузом, выпуск на 0.16 с, хлёсткий смах за 0.08 с, доводка и возврат в стойку
+  release: 0.16,
+  throwFling: 0.24,
+  throwSnap: 0.32,
+  throwFollow: 0.42,
+  throwDur: 0.60,
+  travel: 0.30,
   range: 18,
   yawTol: 0.17,
   pitchTol: 0.42,

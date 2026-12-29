@@ -414,14 +414,45 @@ export class FX {
     });
   }
 
-  sandBurst(pos, { count = 22, power = 3.8, dir = null } = {}) {
+  sandBurst(pos, { count = 24, power = 4.2, dir = null } = {}) {
     const d = dir ? _v.copy(dir).normalize() : null;
-    this.burst(PARTICLE_COLORS.sand, pos, { count, speed: power * 1.3, speedMin: 0.5, up: 1.6 + power * 0.25, upVar: power, size: [0.045, 0.12], life: [0.5, 1.05], dir: d, bounce: true });
-    this.burst(PARTICLE_COLORS.gold, pos, { count: Math.round(count * 0.35), speed: power * 1.2, speedMin: 1.0, up: 2.0, upVar: 1.8, size: [0.025, 0.055], life: [0.3, 0.6], gravity: 6.5, dir: d, bounce: false, drag: 0.8 });
+    this.burst(PARTICLE_COLORS.sand, pos, { count, speed: power * 1.35, speedMin: 0.6, up: 1.8 + power * 0.28, upVar: power, size: [0.055, 0.14], life: [0.5, 1.05], dir: d, bounce: true });
+    this.burst(PARTICLE_COLORS.gold, pos, { count: Math.round(count * 0.4), speed: power * 1.25, speedMin: 1.0, up: 2.1, upVar: 1.8, size: [0.03, 0.07], life: [0.3, 0.65], gravity: 6.5, dir: d, bounce: false, drag: 0.8 });
   }
 
-  sandPuff(pos, count = 8) {
-    this.burst(PARTICLE_COLORS.sand, pos, { count, speed: 1.6, speedMin: 0.2, up: 1.2, upVar: 0.9, size: [0.03, 0.065], life: [0.35, 0.65], gravity: 5.5, bounce: false, drag: 1.6, spread: 0.7 });
+  sandPuff(pos, count = 10) {
+    this.burst(PARTICLE_COLORS.sand, pos, { count, speed: 1.4, speedMin: 0.2, up: 1.1, upVar: 0.8, size: [0.03, 0.065], life: [0.35, 0.65], gravity: 5.5, bounce: false, drag: 1.5, spread: 0.7 });
+  }
+
+  // Сход песка со штыка: веер комков летит только вперёд от лопаты, без комков в камеру
+  sandFling(pos, dir) {
+    const d = _v.copy(dir).normalize();
+    const sideX = -d.z;
+    const sideZ = d.x;
+    for (let i = 0; i < 14; i++) {
+      const f = rand(3.0, 5.6);
+      const s = rand(-1.5, 1.5);
+      this.spawn(pos.x + rand(-0.06, 0.06), pos.y + rand(-0.05, 0.08), pos.z + rand(-0.06, 0.06), d.x * f + sideX * s, rand(0.3, 1.7), d.z * f + sideZ * s, {
+        color: pick(PARTICLE_COLORS.sand),
+        gravity: 9,
+        drag: 0.55,
+        life: rand(0.32, 0.62),
+        size: rand(0.035, 0.075),
+        bounce: false,
+      });
+    }
+    for (let i = 0; i < 7; i++) {
+      const f = rand(4.4, 7.2);
+      const s = rand(-1.8, 1.8);
+      this.spawn(pos.x + rand(-0.05, 0.05), pos.y + rand(-0.03, 0.07), pos.z + rand(-0.05, 0.05), d.x * f + sideX * s, rand(0.6, 2.2), d.z * f + sideZ * s, {
+        color: pick(PARTICLE_COLORS.gold),
+        gravity: 7,
+        drag: 0.8,
+        life: rand(0.25, 0.45),
+        size: rand(0.02, 0.045),
+        bounce: false,
+      });
+    }
   }
 
   digBurst(pos) {
@@ -437,13 +468,56 @@ export class FX {
     const dir = _v.copy(towardCam).sub(pos).normalize();
     dir.y = Math.abs(dir.y) * 0.4 + 0.35;
     dir.normalize();
-    this.burst(PARTICLE_COLORS.poop, pos, { count: 18, speed: 7.4, speedMin: 2.2, up: 4.2, upVar: 2.8, size: [0.06, 0.16], life: [0.6, 1.1], dir, bounce: true });
-    this.burst(PARTICLE_COLORS.stink, pos, { count: 10, speed: 3.0, speedMin: 0.8, up: 3.8, upVar: 1.6, size: [0.06, 0.14], life: [0.7, 1.3], gravity: -0.8, dir, bounce: false, drag: 1.5 });
-    this.burst(PARTICLE_COLORS.gold, pos, { count: 6, speed: 9.0, speedMin: 3.2, up: 4.6, upVar: 2.6, size: [0.03, 0.07], life: [0.3, 0.55], gravity: 7, dir, bounce: false, drag: 0.9 });
+    this.burst(PARTICLE_COLORS.poop, pos, { count: 24, speed: 7.6, speedMin: 2.3, up: 4.2, upVar: 2.8, size: [0.075, 0.19], life: [0.6, 1.1], dir, bounce: true });
+    this.burst(PARTICLE_COLORS.stink, pos, { count: 13, speed: 3.2, speedMin: 0.8, up: 3.8, upVar: 1.6, size: [0.07, 0.16], life: [0.7, 1.3], gravity: -0.8, dir, bounce: false, drag: 1.5 });
+    this.burst(PARTICLE_COLORS.gold, pos, { count: 8, speed: 9.2, speedMin: 3.2, up: 4.6, upVar: 2.6, size: [0.035, 0.08], life: [0.3, 0.55], gravity: 7, dir, bounce: false, drag: 0.9 });
   }
 
-  stinkPuff(pos, count = 7) {
-    this.burst(PARTICLE_COLORS.stink, pos, { count, speed: 0.7, speedMin: 0.1, up: 1.6, upVar: 0.6, size: [0.06, 0.13], life: [0.8, 1.4], gravity: -0.7, bounce: false, drag: 1.4, spread: 0.6 });
+  // Сход говна со штыка: тяжёлые комья вперёд от лопаты, зелёный вонючий шлейф и брызги
+  poopFling(pos, dir) {
+    const d = _v.copy(dir).normalize();
+    const sideX = -d.z;
+    const sideZ = d.x;
+    for (let i = 0; i < 14; i++) {
+      const f = rand(2.8, 5.2);
+      const s = rand(-1.4, 1.4);
+      this.spawn(pos.x + rand(-0.06, 0.06), pos.y + rand(-0.05, 0.08), pos.z + rand(-0.06, 0.06), d.x * f + sideX * s, rand(0.2, 1.5), d.z * f + sideZ * s, {
+        color: pick(PARTICLE_COLORS.poop),
+        gravity: 9.5,
+        drag: 0.5,
+        life: rand(0.36, 0.68),
+        size: rand(0.045, 0.09),
+        bounce: false,
+      });
+    }
+    for (let i = 0; i < 9; i++) {
+      const f = rand(1.2, 2.8);
+      const s = rand(-0.9, 0.9);
+      this.spawn(pos.x + rand(-0.06, 0.06), pos.y + rand(-0.03, 0.08), pos.z + rand(-0.06, 0.06), d.x * f + sideX * s, rand(0.8, 2.0), d.z * f + sideZ * s, {
+        color: pick(PARTICLE_COLORS.stink),
+        gravity: -0.6,
+        drag: 1.2,
+        life: rand(0.55, 0.95),
+        size: rand(0.04, 0.085),
+        bounce: false,
+      });
+    }
+    for (let i = 0; i < 6; i++) {
+      const f = rand(4.2, 6.8);
+      const s = rand(-1.8, 1.8);
+      this.spawn(pos.x + rand(-0.05, 0.05), pos.y + rand(-0.03, 0.07), pos.z + rand(-0.05, 0.05), d.x * f + sideX * s, rand(0.6, 2.0), d.z * f + sideZ * s, {
+        color: pick(PARTICLE_COLORS.gold),
+        gravity: 7,
+        drag: 0.8,
+        life: rand(0.25, 0.45),
+        size: rand(0.02, 0.04),
+        bounce: false,
+      });
+    }
+  }
+
+  stinkPuff(pos, count = 8) {
+    this.burst(PARTICLE_COLORS.stink, pos, { count, speed: 0.8, speedMin: 0.1, up: 1.4, upVar: 0.6, size: [0.05, 0.1], life: [0.8, 1.4], gravity: -0.7, bounce: false, drag: 1.4, spread: 0.6 });
   }
 
   splash(pos, count = 22) {
@@ -461,47 +535,54 @@ export class FX {
     }
   }
 
-  sandStream(start, end, duration, count = 22) {
+  sandStream(start, end, duration, count = 34) {
     const gravity = 7;
+    // Крупные комки летят плотнее к центру, мелкие крупинки — более широким веером
+    const chunks = Math.max(6, Math.round(count * 0.34));
     for (let i = 0; i < count; i++) {
-      const delay = rand(0, duration * 0.32);
-      const travel = Math.max(0.08, duration - delay);
+      const chunk = i < chunks;
+      const delay = rand(0, duration * (chunk ? 0.26 : 0.42));
+      const travel = Math.max(0.1, duration - delay);
       const dx = end.x - start.x;
       const dy = end.y - start.y;
       const dz = end.z - start.z;
-      const vx = dx / travel + rand(-0.38, 0.38);
-      const vy = dy / travel + 0.5 * gravity * travel + rand(-0.22, 0.4);
-      const vz = dz / travel + rand(-0.38, 0.38);
-      this.spawn(start.x + rand(-0.06, 0.06), start.y + rand(-0.06, 0.06), start.z + rand(-0.06, 0.06), vx, vy, vz, {
+      const spread = chunk ? 0.2 : 0.42;
+      const vx = dx / travel + rand(-spread, spread);
+      const vy = dy / travel + 0.5 * gravity * travel + rand(-0.18, 0.35);
+      const vz = dz / travel + rand(-spread, spread);
+      this.spawn(start.x + rand(-0.07, 0.07), start.y + rand(-0.07, 0.07), start.z + rand(-0.07, 0.07), vx, vy, vz, {
         color: pick(PARTICLE_COLORS.sand),
         gravity,
         drag: 0,
         life: travel + 0.03,
-        size: rand(0.028, 0.062),
+        size: chunk ? rand(0.06, 0.11) : rand(0.03, 0.06),
         bounce: false,
       });
     }
   }
 
   // Говно летит с лопаты плотной дугой: крупнее и тяжелее песка, с вонючим шлейфом
-  poopStream(start, end, duration, count = 26) {
+  poopStream(start, end, duration, count = 34) {
     const gravity = 8.5;
+    const chunks = Math.max(7, Math.round(count * 0.36));
     for (let i = 0; i < count; i++) {
-      const delay = rand(0, duration * 0.28);
-      const travel = Math.max(0.08, duration - delay);
+      const stink = i >= chunks && i % 3 === 0;
+      const chunk = !stink && i < chunks + (count - chunks) * 0.4;
+      const delay = rand(0, duration * (stink ? 0.44 : 0.26));
+      const travel = Math.max(0.1, duration - delay);
       const dx = end.x - start.x;
       const dy = end.y - start.y;
       const dz = end.z - start.z;
-      const vx = dx / travel + rand(-0.3, 0.3);
+      const spread = stink ? 0.44 : chunk ? 0.16 : 0.3;
+      const vx = dx / travel + rand(-spread, spread);
       const vy = dy / travel + 0.5 * gravity * travel + rand(-0.14, 0.34);
-      const vz = dz / travel + rand(-0.3, 0.3);
-      const stink = i % 4 === 0;
-      this.spawn(start.x + rand(-0.07, 0.07), start.y + rand(-0.07, 0.07), start.z + rand(-0.07, 0.07), vx, vy, vz, {
+      const vz = dz / travel + rand(-spread, spread);
+      this.spawn(start.x + rand(-0.08, 0.08), start.y + rand(-0.08, 0.08), start.z + rand(-0.08, 0.08), vx, vy, vz, {
         color: pick(stink ? PARTICLE_COLORS.stink : PARTICLE_COLORS.poop),
         gravity: stink ? 4.5 : gravity,
         drag: stink ? 0.6 : 0,
         life: travel + 0.03,
-        size: stink ? rand(0.04, 0.075) : rand(0.038, 0.082),
+        size: stink ? rand(0.045, 0.08) : chunk ? rand(0.065, 0.12) : rand(0.04, 0.07),
         bounce: false,
       });
     }

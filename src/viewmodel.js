@@ -3,7 +3,7 @@ import { clamp, lerp, easeInOut, easeOutCubic, SHOVEL, SAND } from './config.js'
 import { mergeRigid } from './batch.js';
 
 const SHOVEL_SCALE = 0.58;
-const SAND_DUR = 0.44;
+const SAND_DUR = SAND.throwDur;
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -39,10 +39,15 @@ const POSE = {
   digUp: makePose(0.34, -0.2, -0.5, -0.12, 0.3, -0.95, 0.1, 0.7, 0.7),
   // Тычок штыком в песок перед собой.
   digDown: makePose(0.22, -0.26, -0.55, -0.15, -0.5, -0.85, 0.1, 0.6, 0.8),
-  // Бросок: замах вправо-назад.
-  throwWind: makePose(0.42, -0.26, -0.42, 0.28, 0.5, -0.82, 0.1, 0.5, 0.86),
-  // Бросок: штык смахивает содержимое вперёд-влево.
-  throwStrike: makePose(0.16, -0.3, -0.52, -0.24, 0.16, -0.96, 0.2, 0.8, 0.56),
+  // Бросок, замах: лопата отведена вправо-вниз, штык с грузом лицом вверх и к камере,
+  // чтобы песок или говно были хорошо видны до самого выпуска.
+  throwWind: makePose(0.5, -0.36, -0.44, 0.34, 0.34, -0.88, 0.06, 0.94, 0.34),
+  // Бросок, хлёст влево-вперёд: штык дугой уходит через центр влево, лицо разворачивается к цели.
+  throwFling: makePose(0.3, -0.28, -0.58, -0.74, 0.24, -0.62, 0.12, 0.86, 0.44),
+  // Бросок, доводка: штык уже слева, лицо остаётся видно сверху-спереди, без серой тыльной стенки в кадре.
+  throwSnap: makePose(0.18, -0.28, -0.56, -0.86, 0.04, -0.5, -0.1, 0.68, 0.55),
+  // Бросок, проводка: лопата уходит влево-вниз, корпус развёрнут, затем плавный возврат.
+  throwFollow: makePose(0.08, -0.34, -0.52, -0.86, -0.2, -0.46, -0.16, 0.58, 0.56),
 };
 
 // Точки хвата в локальных координатах лопаты: правая рука на D-рукояти, левая на черенке.
@@ -461,7 +466,9 @@ export function createViewmodel(camera) {
       }
 
       // Груз на штыке: лопата сама переходит в позу «на весу», чтобы песок и говно не сыпались
-      const carryTarget = sandLoad > 0.05 || poopLoaded ? 1 : 0;
+      // Пока идёт замах, груз ещё на штыке: не опускаем лопату до самого выпуска
+      const holdCargo = sandT >= 0 && sandT < SAND.release;
+      const carryTarget = sandLoad > 0.05 || poopLoaded || holdCargo ? 1 : 0;
       carryCur += (carryTarget - carryCur) * (1 - Math.exp(-dt * 11));
       if (Math.abs(carryCur - carryTarget) < 0.01) carryCur = carryTarget;
       blendPose(_restPos, _restQuat, POSE.idle, POSE.carry, carryCur);
@@ -533,18 +540,30 @@ export function createViewmodel(camera) {
         }
       } else if (sandT >= 0) {
         const t = sandT;
-        if (t < 0.1) {
+        if (t < SAND.release) {
+          // Замах: лопата с грузом уходит вправо-вниз, штык остаётся виден
           poseA = REST;
           poseB = POSE.throwWind;
-          blend = easeInOut(clamp(t / 0.1, 0, 1));
-        } else if (t < 0.23) {
+          blend = easeOutCubic(clamp(t / SAND.release, 0, 1));
+        } else if (t < SAND.throwFling) {
+          // Резкий хлёст через центр влево-вперёд: именно здесь сходит груз
           poseA = POSE.throwWind;
-          poseB = POSE.throwStrike;
-          blend = easeOutCubic(clamp((t - 0.1) / 0.13, 0, 1));
+          poseB = POSE.throwFling;
+          blend = easeOutCubic(clamp((t - SAND.release) / (SAND.throwFling - SAND.release), 0, 1));
+        } else if (t < SAND.throwSnap) {
+          // Кисть докручивает штык влево, сбрасывая остатки груза
+          poseA = POSE.throwFling;
+          poseB = POSE.throwSnap;
+          blend = easeInOut(clamp((t - SAND.throwFling) / (SAND.throwSnap - SAND.throwFling), 0, 1));
+        } else if (t < SAND.throwFollow) {
+          // Проводка влево-вниз, чтобы движение читалось как бросок, а не рывок
+          poseA = POSE.throwSnap;
+          poseB = POSE.throwFollow;
+          blend = easeOutCubic(clamp((t - SAND.throwSnap) / (SAND.throwFollow - SAND.throwSnap), 0, 1));
         } else {
-          poseA = POSE.throwStrike;
+          poseA = POSE.throwFollow;
           poseB = REST;
-          blend = easeInOut(clamp((t - 0.23) / (SAND_DUR - 0.23), 0, 1));
+          blend = easeInOut(clamp((t - SAND.throwFollow) / (SAND_DUR - SAND.throwFollow), 0, 1));
         }
       } else if (digAnimT >= 0) {
         const d = clamp(digAnimT / digDur, 0, 1);
@@ -695,10 +714,14 @@ export function createViewmodel(camera) {
         smearMat.opacity = 0;
       }
 
-      // Наполнение штыка песком
-      const heapTarget = sandT >= 0 && sandT < 0.22 ? 0 : sandLoad;
-      heapScale += (heapTarget - heapScale) * (1 - Math.exp(-dt * 14));
-      if (Math.abs(heapScale - heapTarget) < 0.01) heapScale = heapTarget;
+      // Наполнение штыка песком: куча держится на штыке весь замах и слетает в момент выпуска
+      const postRelease = sandT >= SAND.release;
+      const heapTarget = postRelease ? 0 : sandLoad;
+      if (postRelease) heapScale = 0;
+      else {
+        heapScale += (heapTarget - heapScale) * (1 - Math.exp(-dt * 14));
+        if (Math.abs(heapScale - heapTarget) < 0.01) heapScale = heapTarget;
+      }
       sandHeap.visible = heapScale > 0.04;
       const hs = heapScale * 2.42;
       sandHeap.scale.set(hs, hs * (0.86 + 0.14 * heapScale), hs);
