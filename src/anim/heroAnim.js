@@ -42,6 +42,10 @@ export function createHeroAnimator(rig) {
   let cheerCur = 0;
   // Селфи-режим: плавный вход в позу у спящего крокодила
   let selfieCur = 0;
+  // Веса ног на IK, копания и броска: плавный вход/выход без рывков
+  let ikCur = 0;
+  let digCur = 0;
+  let throwCur = 0;
   // Поза левой руки «схватился за живот»: перебивает хват за черенок во время укуса
   const _bellyS = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.95, 0, 0.68, 'XYZ'));
   const _bellyE = new THREE.Quaternion().setFromEuler(new THREE.Euler(1.7, 0, 0, 'XYZ'));
@@ -71,29 +75,30 @@ export function createHeroAnimator(rig) {
     // или говном висит перед героем лицом к оператору, а не стоит палкой вертикально.
     // Корпус и ноги при этом проседают и отводят вес назад (см. carryK ниже)
     carry: avPoseG(0.06, 0.10, -0.27, -0.42, 0.64, -0.64, 0.55, 0.60, 0.57),
-    // Замах: черенок через правое плечо вверх-назад, штык над плечом
-    windup: avPoseG(0.15, 0.18, -0.33, 0.34, 0.86, 0.38, 1, 0.2, -0.2),
-    // Верх дуги: замах по диагонали, штык над головой, лицо штыка ещё смотрит на оператора
-    over: avPoseG(-0.05, 0.05, -0.18, -0.24, 0.86, -0.45, 0.94, 0.10, -0.32),
-    // Контакт: удар-пощёчина. Черенок идёт вперёд и чуть вниз, штык проносится слева
-    // направо-вниз-вперёд, а лицо штыка (нормаль) смотрит влево-вниз-вперёд, по ходу
-    // штыка: сталь бьёт по морде всей плоскостью, а не ребром. Оператор сзади-справа
-    // видит развёрнутую плоскость (camDot 0.65-0.73) и штык у морды в кадре 9:16
-    strike: avPoseG(-0.05, 0.00, -0.16, -0.02, 0.53, -0.85, -0.80, -0.52, -0.30),
-    // Проводка: плоскость остаётся развёрнутой по ходу штыка и не проворачивается ребром
-    follow: avPoseG(-0.05, 0.01, -0.20, -0.06, 0.44, -0.89, -0.73, -0.63, -0.26),
-    // Копание: обе руки на черенке, замах штыком вверх и тычок в песок
-    digUp: avPoseG(0.07, 0.26, -0.32, 0.0, 0.62, -0.78, 0.2, 0.8, 0.55),
-    digDown: avPoseG(0.05, 0.32, -0.26, 0.0, -0.60, -0.80, 0.2, 0.7, 0.65),
+    // Замах: обе руки у правого плеча, черенок занесён вверх-назад, штык над плечом
+    // плашмя (лицо смотрит вперёд-вверх). Дальше штык идёт строго в плоскости удара:
+    // нормаль считается из направления черенка (0, d.z, -d.y), без разворота по X
+    windup: avPoseG(0.16, 0.26, -0.06, 0.10, 0.68, 0.72, 0, 0.72, -0.68),
+    // Верх дуги: штык над головой, черенок почти вертикально, лицо штыка смотрит вперёд
+    over: avPoseG(0.12, 0.22, -0.17, 0.04, 0.93, -0.36, 0, -0.36, -0.93),
+    // Контакт: черенок выброшен вперёд-чуть вверх, штык бьёт плашмя сверху-вперёд
+    // по цели перед героем: лицо штыка смотрит вниз-вперёд, плоскостью по морде
+    strike: avPoseG(0.06, 0.28, -0.16, 0.03, 0.32, -0.947, 0, -0.947, -0.32),
+    // Проводка: штык дожимает вниз-вперёд, плоскость остаётся развёрнутой по ходу
+    follow: avPoseG(0.05, 0.16, -0.20, 0.02, -0.12, -0.99, 0, -0.99, 0.12),
+    // Копание: обе руки на черенке, корпус наклонён вперёд. Вверху штык с песком поднят
+    // перед героем лицом вверх, внизу черенок уходит вниз-вперёд и штык режет песок
+    digUp: avPoseG(0.07, 0.34, -0.18, 0.0, 0.08, -0.99, 0, 0.99, 0.08),
+    digDown: avPoseG(0.05, 0.26, -0.14, -0.03, -0.38, -0.92, 0, 0.92, -0.38),
     // Перелаз: лопата поднята в правой руке над плечом, штык выше головы и не цепляет забор
     climb: avPoseG(0.15, 0.34, -0.33, 0.02, 0.95, -0.25, 0.2, 0.2, -0.95),
-    // Бросок груза: дуга целиком в кадре оператора. Замах: штык с грузом поднят над правым
-    // плечом лицом к камере. Хлёст: штык проносится вперёд перед героем, лицо остаётся
-    // видно. Проводка: штык опускается вниз-вперёд перед героем, без разворота спиной
-    throwWind: avPoseG(0.12, 0.12, -0.29, 0.05, 0.96, 0.12, 0.85, 0.15, -0.50),
-    throwFling: avPoseG(0.08, 0.28, -0.30, -0.45, 0.25, -0.85, 0.55, 0.40, -0.70),
-    throwSnap: avPoseG(0.12, 0.22, -0.30, -0.20, -0.45, -0.87, 0.85, 0.25, -0.32),
-    throwFollow: avPoseG(0.08, 0.14, -0.28, -0.25, -0.68, -0.68, 0.80, 0.10, -0.40),
+    // Бросок груза: замах отводит лопату с грузом за правое плечо (штык над плечом),
+    // хлёст выбрасывает её вперёд-вверх и на 0.16 с груз сходит вперёд с лица штыка,
+    // доводка дожимает штык вниз-вперёд и возвращает лопату в стойку
+    throwWind: avPoseG(0.14, 0.20, -0.02, 0.30, 0.55, 0.78, 0.55, 0.72, 0.42),
+    throwFling: avPoseG(0.10, 0.30, -0.18, 0.05, 0.52, -0.85, 0, 0.85, 0.52),
+    throwSnap: avPoseG(0.05, 0.30, -0.22, 0.02, 0.20, -0.98, 0, 0.98, 0.20),
+    throwFollow: avPoseG(0.02, 0.26, -0.18, 0.0, -0.05, -1.0, 0, 1.0, -0.05),
     // Победа: лопата поднята высоко над головой, как кубок
     cheer: avPoseG(0.16, 0.48, -0.28, -0.05, 0.96, -0.27, 0.2, 0.2, -0.95),
     // Уворот вправо: герой уходит в бок и вскидывает лопату поперёк груди, штыком над левым плечом
@@ -109,6 +114,8 @@ export function createHeroAnimator(rig) {
   const _avAxis = new THREE.Vector3();
   const _avPos = new THREE.Vector3();
   const _avQuat = new THREE.Quaternion();
+  const _avPosB = new THREE.Vector3();
+  const _avQuatB = new THREE.Quaternion();
   const _avHand = new THREE.Vector3();
   const _avHandL = new THREE.Vector3();
   const _avIkS = new THREE.Quaternion();
@@ -124,6 +131,88 @@ export function createHeroAnimator(rig) {
   // Центр тяжести модели чуть выше таза: вокруг него крутим героя в полёте от укуса,
   // чтобы при кувырке он не уходил головой в песок
   const _avDeathOff = new THREE.Vector3();
+
+  // ------------------------------------------------------------
+  //  НОГИ НА IK: стопы стоят на песке, колени сгибаются сами
+  // ------------------------------------------------------------
+  // Бедро 0.38 и голень 0.32 (friend.js), щиколотка на высоте 0.115: подошва ровно на песке.
+  // Двухзвенный решатель в локальных координатах root: таз опускается на py, ноги сами
+  // подгибаются под него, а подошвы остаются на месте и не проваливаются и не скользят.
+  const LEG_L1 = 0.38;
+  const LEG_L2 = 0.32;
+  const ANKLE_Y = 0.115;
+  const _legHip = new THREE.Vector3();
+  const _legDir = new THREE.Vector3();
+  const _legPole = new THREE.Vector3();
+  const _legKnee = new THREE.Vector3();
+  const _legY = new THREE.Vector3();
+  const _legZ = new THREE.Vector3();
+  const _legX = new THREE.Vector3();
+  const _legShin = new THREE.Vector3();
+  const _legMat = new THREE.Matrix4();
+  const _legQHip = new THREE.Quaternion();
+  const _legQKnee = new THREE.Quaternion();
+  const _legQDes = new THREE.Quaternion();
+  const _legQTmp = new THREE.Quaternion();
+  const _legQE = new THREE.Euler();
+  const _legFootL = new THREE.Vector3();
+  const _legFootR = new THREE.Vector3();
+  const _legRootQ = new THREE.Quaternion();
+  const _legRootInv = new THREE.Quaternion();
+  const _legRootPos = new THREE.Vector3();
+  // target - точка щиколотки в локальных координатах root, w - вес IK (0..1)
+  const solveLegIK = (leg, sideSign, target, footYaw, w) => {
+    const hip = leg.hip;
+    _legHip.copy(hip.position);
+    _legDir.copy(target).sub(_legHip);
+    let d = _legDir.length();
+    if (d < 0.0001) {
+      _legDir.set(0, -1, 0);
+      d = 0.0001;
+    } else {
+      _legDir.multiplyScalar(1 / d);
+    }
+    const maxD = LEG_L1 + LEG_L2 - 0.006;
+    const minD = Math.abs(LEG_L1 - LEG_L2) + 0.04;
+    d = clamp(d, minD, maxD);
+    const a = (LEG_L1 * LEG_L1 - LEG_L2 * LEG_L2 + d * d) / (2 * d);
+    const h = Math.sqrt(Math.max(0, LEG_L1 * LEG_L1 - a * a));
+    // Полюс колена: вперёд (лицо героя -Z) и чуть наружу, чтобы колени не сходились в приседе
+    _legPole.set(0.2 * sideSign, 0, -1);
+    _legPole.addScaledVector(_legDir, -_legPole.dot(_legDir));
+    if (_legPole.lengthSq() < 1e-6) _legPole.set(0, 0, -1);
+    _legPole.normalize();
+    _legKnee.copy(_legHip).addScaledVector(_legDir, a).addScaledVector(_legPole, h);
+    // Ориентация бедра: локальная -Y идёт от таза к колену, +Z - назад
+    _legY.copy(_legHip).sub(_legKnee).normalize();
+    _legZ.set(0, 0, 1).addScaledVector(_legY, -_legY.z);
+    if (_legZ.lengthSq() < 1e-6) _legZ.set(0, -1, 0);
+    _legZ.normalize();
+    _legX.crossVectors(_legY, _legZ).normalize();
+    _legZ.crossVectors(_legX, _legY).normalize();
+    _legMat.makeBasis(_legX, _legY, _legZ);
+    _legQHip.setFromRotationMatrix(_legMat);
+    // Голень: угол сгиба колена вокруг локальной X
+    _legShin.copy(target).sub(_legKnee);
+    if (_legShin.lengthSq() < 1e-8) _legShin.set(0, -1, 0);
+    else _legShin.normalize();
+    _legQTmp.copy(_legQHip).invert();
+    _legShin.applyQuaternion(_legQTmp);
+    const kneeAngle = Math.atan2(-_legShin.z, -_legShin.y);
+    _legQKnee.setFromEuler(_legQE.set(kneeAngle, 0, 0, 'XYZ'));
+    // Стопа остаётся горизонтально на песке, с небольшим разворотом носка наружу
+    _legQDes.setFromEuler(_legQE.set(0, footYaw, 0, 'XYZ'));
+    _legQTmp.copy(_legQHip).multiply(_legQKnee).invert().multiply(_legQDes);
+    if (w >= 0.999) {
+      hip.quaternion.copy(_legQHip);
+      leg.knee.quaternion.copy(_legQKnee);
+      leg.foot.quaternion.copy(_legQTmp);
+    } else {
+      hip.quaternion.slerp(_legQHip, w);
+      leg.knee.quaternion.slerp(_legQKnee, w);
+      leg.foot.quaternion.slerp(_legQTmp, w);
+    }
+  };
 
   // Части тела, оторванные крокодилами: каждая становится самостоятельным объектом сцены
   // и по дуге летит в пасть тому, кто укусил, а затем уменьшается и исчезает в челюстях.
@@ -760,6 +849,9 @@ export function createHeroAnimator(rig) {
       readyCur = 0;
       cheerCur = 0;
       selfieCur = 0;
+      ikCur = 0;
+      digCur = 0;
+      throwCur = 0;
       // YXZ: сначала поворот по направлению героя, затем кувырок вокруг его поперечной оси
       root.rotation.order = 'YXZ';
       dmg1.visible = false;
@@ -940,9 +1032,19 @@ export function createHeroAnimator(rig) {
       if (Math.abs(climbCur - climbT) < 0.002) climbCur = climbT;
       const ck = climbCur;
       const crEff = climbing ? 0 : clamp(crT + 0.68 * dodgeK, 0, 1);
+      // Копание и бросок: плавные веса входа и выхода, чтобы корпус, ноги и лопата
+      // переходили в действие без рывка, а IK ног успевал подставить стопы
+      const digOn = !climbing && !hasQteDodge && st.digT >= 0;
+      const digT = digOn ? st.digT : 0;
+      const digBlend = digOn ? 0.5 - 0.5 * Math.cos(digT * 9.5) : 0;
+      digCur += ((digOn ? 1 : 0) - digCur) * (1 - Math.exp(-stepDt * 12));
+      if (digCur < 0.002) digCur = 0;
+      const throwing = !climbing && typeof st.throwT === 'number' && st.throwT >= 0;
+      throwCur += ((throwing ? 1 : 0) - throwCur) * (1 - Math.exp(-stepDt * 16));
+      if (throwCur < 0.002) throwCur = 0;
       // Несущая поза: пока на штыке груз (песок, говно, яйцо) или идёт замах перед броском,
       // герой ощутимо держит вес — проседает на ногах, отводит корпус назад-вправо и дрожит
-      const holdingThrow = typeof st.throwT === 'number' && st.throwT >= 0 && st.throwT < SAND.release;
+      const holdingThrow = throwing && st.throwT < SAND.release;
       const carryT = st.sandLoaded || st.sandLoad > 0.05 || st.poopLoaded || st.carriedEgg || holdingThrow ? 1 : 0;
       carryCurA += (carryT - carryCurA) * (1 - Math.exp(-stepDt * 10));
       const carryK = carryCurA;
@@ -970,6 +1072,7 @@ export function createHeroAnimator(rig) {
       let swingStep = 0;
       let swingDip = 0;
       let swingPush = 0;
+      let swingLunge = 0;
       const swingAmp = st.qteCounter ? 1.5 : 1;
       // На контратаке QTE герой и так делает свой выпад, поэтому шаг лопаты добавляем вполсилы
       const lungeAmp = st.qteCounter ? 0.45 : 1;
@@ -980,102 +1083,47 @@ export function createHeroAnimator(rig) {
         const tFollow = tHit + 0.09;
         if (t < tWind) {
           const w = easeOut(t / tWind);
-          swingLean = 0.10 * w;
+          swingLean = 0.12 * w;
           // Замах: корпус доворачивает правое плечо назад, под занесённую лопату
-          swingTwist = -0.28 * w;
-          swingStep = -0.07 * w;
-          swingPush = -0.25 * w;
-          swingDip = 0.035 * w;
+          swingTwist = -0.32 * w;
+          swingStep = -0.04 * w;
+          swingPush = -0.22 * w;
+          swingDip = 0.03 * w;
         } else if (t < tHit) {
           const k = (t - tWind) / (tHit - tWind);
-          swingLean = 0.10 - 0.40 * k * k;
+          swingLean = 0.12 - 0.50 * k * k;
           // Удар: плечи разворачиваются влево-вперёд, вкладывая вес корпуса в штык
-          swingTwist = -0.28 + 0.50 * k * k;
-          swingStep = -0.07 + 0.42 * k * k;
-          swingPush = -0.25 + 1.25 * k * k;
-          swingDip = 0.035 + 0.065 * k * k;
+          swingTwist = -0.32 + 0.52 * k * k;
+          swingStep = -0.04 + 0.27 * k * k;
+          swingPush = -0.22 + 1.22 * k * k;
+          swingDip = 0.03 + 0.08 * k * k;
+          swingLunge = k * k;
         } else if (t < tFollow) {
           const k = (t - tHit) / (tFollow - tHit);
-          swingLean = -0.30 * (1 - 0.3 * k);
-          swingTwist = 0.22 * (1 - 0.25 * k);
-          swingStep = 0.35 - 0.05 * k;
-          swingPush = 1 - 0.08 * k;
-          swingDip = 0.10 - 0.01 * k;
+          swingLean = -0.38 * (1 - 0.25 * k);
+          swingTwist = 0.20 * (1 - 0.2 * k);
+          swingStep = 0.23 - 0.02 * k;
+          swingPush = 1 - 0.06 * k;
+          swingDip = 0.11 - 0.01 * k;
+          swingLunge = 1;
         } else {
           const w = easeInOut(clamp((t - tFollow) / (SHOVEL.duration - tFollow), 0, 1));
-          swingLean = -0.21 * (1 - w);
-          swingTwist = 0.165 * (1 - w);
-          swingStep = 0.30 * (1 - w);
-          swingPush = 0.92 * (1 - w);
-          swingDip = 0.09 * (1 - w);
+          swingLean = -0.285 * (1 - w);
+          swingTwist = 0.16 * (1 - w);
+          swingStep = 0.21 * (1 - w);
+          swingPush = 0.94 * (1 - w);
+          swingDip = 0.10 * (1 - w);
+          swingLunge = 1 - w;
         }
         // Контратака бьёт шире и злее обычного взмаха: корпус вкладывается в удар всем весом
         swingLean *= swingAmp;
         swingTwist *= swingAmp;
       }
-      // Присед: бёдра вперёд, колени назад, корпус ниже. Под грузом на штыке колени пружинят.
-      const carrySag = crEff + 0.28 * carryK;
-      const hipBase = 0.95 * carrySag;
-      const kneeBase = -1.75 * carrySag;
-      const hipRSwing = st.swingT >= 0 && st.swingT < SHOVEL.hitTime ? 0.25 : stride;
-      // Перелаз: ноги поджимаются к груди над жердью (левая чуть выше), выпрямляются на соскок
-      // и пружинят на песке. Руки при этом на жерди и на лопате, никаких махов в пустоту.
-      const hipLClimb = -0.55 * cTrail + 1.9 * cTuck + 0.45 * cDrop + 0.55 * cLand;
-      const hipRClimb = -0.55 * cTrail + 1.76 * cTuck + 0.55 * cDrop + 0.6 * cLand;
-      // В покое герой мягко переносит вес с ноги на ногу: бёдра и колени живут в своём ритме
-      const shiftL = 0.05 * Math.sin(time * 1.05 + 0.4) * idle + 0.02 * Math.sin(time * 2.1) * fidget;
-      const shiftR = 0.05 * Math.sin(time * 1.05 + 0.4) * idle - 0.02 * Math.sin(time * 2.1) * fidget;
-      // Процедурная поза задаёт ногам только часть осей, поэтому после рэгдолла
-      // сбрасываем оставшиеся накрутки (рысканье бёдер, боковой выгиб колен и стоп):
-      // иначе герой встаёт с вывернутыми ногами, пока их не перезапишет другая поза.
-      legL.hip.rotation.y = 0;
-      legR.hip.rotation.y = 0;
-      legL.knee.rotation.y = 0;
-      legL.knee.rotation.z = 0;
-      legR.knee.rotation.y = 0;
-      legR.knee.rotation.z = 0;
-      legL.foot.rotation.y = 0;
-      legR.foot.rotation.y = 0;
-      legL.hip.rotation.x = hipBase - stride + hipLClimb + shiftL;
-      legR.hip.rotation.x = hipBase + hipRSwing + hipRClimb + shiftR;
-      const kneeClimbL = -0.3 * cTrail - 1.4 * cFold - 1.2 * cKnee - 0.6 * cDrop - 1.05 * cLand;
-      const kneeClimbR = -0.3 * cTrail - 1.4 * cFold - 1.02 * cKnee - 0.85 * cDrop - 1.0 * cLand;
-      // На бегу колено подгибается у ноги, которая уходит назад, а не у передней
-      const runBendL = -0.58 * Math.max(0, stride / 0.68) * moveK;
-      const runBendR = -0.58 * Math.max(0, -hipRSwing / 0.68) * moveK;
-      // В покое герой еле заметно постукивает носком: поза живая, но не дёргается
-      const tapL = 0.07 * Math.max(0, Math.sin(time * 1.9 + 0.5)) * fidget;
-      const tapR = 0.07 * Math.max(0, Math.sin(time * 1.9 + 2.1)) * fidget;
-      legL.knee.rotation.x = kneeBase + 0.5 * crEff + kneeClimbL + runBendL - tapL;
-      legR.knee.rotation.x = kneeBase + 0.5 * crEff + kneeClimbR + runBendR - tapR;
-      // Уворот: широкий боковой выпад — ноги расставлены, нога со стороны ухода
-      // подгибается под тело, противоположная выпрямляется и отталкивается.
-      const dodgeLeadL = dodgeDir < 0;
-      legL.hip.rotation.z = -0.14 * dodgeK;
-      legR.hip.rotation.z = 0.14 * dodgeK;
-      legL.knee.rotation.x += (dodgeLeadL ? -0.35 : 0.2) * dodgeK;
-      legR.knee.rotation.x += (dodgeLeadL ? 0.2 : -0.35) * dodgeK;
-      legL.hip.rotation.x += (dodgeLeadL ? 0.18 : -0.04) * dodgeK + 1.2 * dodgeTuck;
-      legR.hip.rotation.x += (dodgeLeadL ? -0.04 : 0.18) * dodgeK + 1.2 * dodgeTuck;
-      legL.knee.rotation.x -= 1.55 * dodgeTuck;
-      legR.knee.rotation.x -= 1.55 * dodgeTuck;
-
-      // Сочность удара: на спуске и проводке вес уходит в левую ногу-выпад (бедро вперёд,
-      // колено пружинит), правая нога отъезжает назад и служит опорой. На замахе вес,
-      // наоборот, откатывается на правую ногу, а левая чуть сгибается перед шагом.
-      {
-        const lungeLeg = swingPush * lungeAmp;
-        const pushPos = Math.max(0, lungeLeg);
-        const pushNeg = Math.max(0, -lungeLeg);
-        legL.hip.rotation.x += 0.46 * lungeLeg;
-        legL.knee.rotation.x -= 0.52 * pushPos + 0.14 * pushNeg;
-        legR.hip.rotation.x -= 0.34 * lungeLeg;
-        legR.knee.rotation.x -= 0.20 * pushPos + 0.22 * pushNeg;
-      }
 
       // Укус: удар отбрасывает героя спиной вперёд кубарем. Сначала резкий толчок с
       // поджатыми от боли ногами, затем высокий полёт с двумя оборотами назад,
-      // жёсткое приземление на корточки и подъём в стойку.
+      // жёсткое приземление на корточки и подъём в стойку. Скаляры считаются до ног
+      // и корня: от них зависят и подгиб ног, и поза root, и руки.
       let hitK = 0;
       let hitShake = 0;
       let painK = 0;
@@ -1102,6 +1150,170 @@ export function createHeroAnimator(rig) {
         hitArc = ka.y;
         landK = ka.air ? 0 : Math.sin(Math.PI * ka.rec);
       }
+
+      // Крен корпуса: уворот QTE в сторону шага (сильный) или короткий наклон p.leanT
+      let wantTilt;
+      if (hasQteDodge) {
+        wantTilt = -dodgeDir * 0.12 * dodgeK;
+      } else {
+        const oldDodge = st.dodgeT > 0 ? clamp(st.dodgeT / 0.22, 0, 1) : 0;
+        wantTilt = (st.dodgeSide || 1) * 0.38 * oldDodge;
+      }
+      tiltZ += (wantTilt - tiltZ) * (1 - Math.exp(-stepDt * 26));
+
+      // Вес IK ног: в наземных стойках (покой, присед, удар, копание, бросок, груз)
+      // стопы держатся на песке, а таз опускается под позу. В ходьбе, беге, перелазе,
+      // укусе и увороте ноги остаются процедурными.
+      const selfieActive = st.selfieK > 0.002;
+      const ikTarget =
+        !climbing && !hasQteDodge && !(st.hitT >= 0) && !st.dead && !selfieActive
+          ? 1 - sstep(0.12, 0.5, moveK)
+          : 0;
+      ikCur += (ikTarget - ikCur) * (1 - Math.exp(-stepDt * 14));
+      if (Math.abs(ikCur - ikTarget) < 0.002) ikCur = ikTarget;
+
+      // Стойка наготове и победный жест плавно проявляются и гаснут
+      const readyT = climbing ? 0 : clamp(st.ready || 0, 0, 1);
+      readyCur += (readyT - readyCur) * (1 - Math.exp(-stepDt * 12));
+      if (Math.abs(readyCur - readyT) < 0.002) readyCur = readyT;
+      const cheerT = climbing ? 0 : clamp(st.cheer || 0, 0, 1);
+      cheerCur += (cheerT - cheerCur) * (1 - Math.exp(-stepDt * 9));
+      if (Math.abs(cheerCur - cheerT) < 0.002) cheerCur = cheerT;
+      const rk = readyCur;
+      const vk = cheerCur;
+
+      // Корень тела: положение и повороты считаются до ног, чтобы IK мог поставить
+      // стопы точно на песок в мировых координатах героя (st.x, st.z, st.yaw)
+      let rootPx = st.x;
+      let rootPy = 0;
+      let rootPz = st.z;
+      let rootYaw = st.yaw;
+      let rootRoll = 0;
+      let rootPitch = 0;
+      if (!st.dead) {
+        armL.shoulder.position.copy(AV_BASE.armL);
+        armR.shoulder.position.copy(AV_BASE.armR);
+        legL.hip.position.copy(AV_BASE.legL);
+        legR.hip.position.copy(AV_BASE.legR);
+        head.position.copy(AV_BASE.head);
+        const bob = Math.abs(Math.sin(phase)) * 0.045 * moveK;
+        const lift = st.lift || 0;
+        const bx = Math.sin(st.yaw);
+        const bz = Math.cos(st.yaw);
+        // Сочность удара: замах откатывает вес назад, спуск швыряет корпус вперёд на шаг-выпад
+        rootPx -= bx * swingStep * lungeAmp;
+        rootPz -= bz * swingStep * lungeAmp;
+        // В боковом выпаде вес уходит в сторону уворота, а не только в крен
+        rootPx += Math.cos(st.yaw) * dodgeDir * 0.12 * dodgeK;
+        rootPz -= Math.sin(st.yaw) * dodgeDir * 0.12 * dodgeK;
+        // Контратака: короткий выпад к пасти на замахе и лёгкий дожим на проводке
+        if (qteCounter) {
+          const t = st.swingT;
+          const inK = clamp(t / SHOVEL.hitTime, 0, 1);
+          const outK = clamp((t - SHOVEL.hitTime) / Math.max(0.001, SHOVEL.duration - SHOVEL.hitTime), 0, 1);
+          const ctrStep = 0.62 * easeOut(inK) * (1 - 0.45 * easeInOut(outK));
+          const fy = st.yaw + qteAim;
+          rootPx -= Math.sin(fy) * ctrStep;
+          rootPz -= Math.cos(fy) * ctrStep;
+        }
+        const hop = Math.abs(hitShake) * 0.08;
+        // В боковом выпаде корпус заваливается, поэтому приподнимаем модель, чтобы нога не ушла в песок
+        const rollLift = 0.11 * Math.abs(Math.sin(tiltZ));
+        const crouchHit =
+          0.34 * crEff + 0.34 * 0.28 * carryK + 0.24 * hitK * (1 - 0.5 * flyK) + 0.34 * landK + rollLift +
+          swingDip * lungeAmp +
+          0.05 * Math.max(0, Math.sin(time * 1.15 + 0.4)) * idle;
+        const pyProc = -crouchHit + bob + lift + hop + climbDropY;
+        // IK: таз опускается ровно настолько, чтобы колени согнулись под позу,
+        // а подошвы остаются на песке. Базовая просадка 0.012 даёт ногам чуть согнуться.
+        const pyIK = -(
+          0.012 +
+          0.30 * crEff +
+          0.085 * carryK +
+          swingDip * lungeAmp * 0.85 +
+          (0.055 + 0.055 * digBlend) * digCur +
+          0.045 * throwCur +
+          0.012 * idle * (0.5 + 0.5 * Math.sin(time * 1.05)) +
+          0.03 * rk
+        );
+        rootPy = lerp(pyProc, pyIK, ikCur);
+        rootYaw = st.yaw + rootYawClimb + qteAim + 0.18 * hitShake + dodgeDir * 0.42 * dodgeK;
+        rootRoll = tiltZ + rootRollClimb + 0.2 * hitShake;
+        rootPitch = hitSpin;
+        if (st.hitT >= 0 && st.hitT < GETUP_T0) {
+          // Отлёт от укуса: центр тяжести идёт за игроком (st.x/st.z), а модель
+          // откидывается назад вокруг него по дуге, не уходя головой в песок.
+          const centerY = 0.9 + rootPy + hitArc;
+          root.rotation.set(rootPitch, rootYaw, rootRoll);
+          _avDeathOff.set(0, 0.9, 0).applyEuler(_avEuler.set(rootPitch, rootYaw, rootRoll, 'YXZ'));
+          root.position.set(rootPx - _avDeathOff.x, centerY - _avDeathOff.y, rootPz - _avDeathOff.z);
+        } else if (dodgeTuck > 0.001 || dodgeRollK > 0.001) {
+          // Кувырок в бок: вращение вокруг центра тяжести с подъёмом на середине оборота
+          const rollD = rootRoll + dodgeRoll;
+          const centerY = 0.9 + rootPy + 0.42 * dodgeTuck;
+          root.rotation.set(0, rootYaw, rollD);
+          _avDeathOff.set(0, 0.9, 0).applyEuler(_avEuler.set(0, rootYaw, rollD, 'YXZ'));
+          root.position.set(rootPx - _avDeathOff.x, centerY - _avDeathOff.y, rootPz - _avDeathOff.z);
+        } else {
+          root.position.set(rootPx, rootPy, rootPz);
+          root.rotation.set(rootPitch, rootYaw, rootRoll);
+        }
+      }
+      // Присед: бёдра вперёд, колени назад, корпус ниже. Под грузом на штыке колени пружинят.
+      const carrySag = crEff + 0.28 * carryK;
+      const hipBase = 0.95 * carrySag;
+      const kneeBase = -1.75 * carrySag;
+      const hipRSwing = st.swingT >= 0 && st.swingT < SHOVEL.hitTime ? 0.25 : stride;
+      // Перелаз: ноги поджимаются к груди над жердью (левая чуть выше), выпрямляются на соскок
+      // и пружинят на песке. Руки при этом на жерди и на лопате, никаких махов в пустоту.
+      const hipLClimb = -0.55 * cTrail + 1.9 * cTuck + 0.45 * cDrop + 0.55 * cLand;
+      const hipRClimb = -0.55 * cTrail + 1.76 * cTuck + 0.55 * cDrop + 0.6 * cLand;
+      // Процедурная поза задаёт ногам только часть осей, поэтому после рэгдолла
+      // сбрасываем оставшиеся накрутки (рысканье бёдер, боковой выгиб колен и стоп):
+      // иначе герой встаёт с вывернутыми ногами, пока их не перезапишет другая поза.
+      legL.hip.rotation.y = 0;
+      legR.hip.rotation.y = 0;
+      legL.knee.rotation.y = 0;
+      legL.knee.rotation.z = 0;
+      legR.knee.rotation.y = 0;
+      legR.knee.rotation.z = 0;
+      legL.foot.rotation.y = 0;
+      legR.foot.rotation.y = 0;
+      legL.hip.rotation.x = hipBase - stride + hipLClimb;
+      legR.hip.rotation.x = hipBase + hipRSwing + hipRClimb;
+      const kneeClimbL = -0.3 * cTrail - 1.4 * cFold - 1.2 * cKnee - 0.6 * cDrop - 1.05 * cLand;
+      const kneeClimbR = -0.3 * cTrail - 1.4 * cFold - 1.02 * cKnee - 0.85 * cDrop - 1.0 * cLand;
+      // На бегу колено подгибается у ноги, которая уходит назад, а не у передней
+      const runBendL = -0.58 * Math.max(0, stride / 0.68) * moveK;
+      const runBendR = -0.58 * Math.max(0, -hipRSwing / 0.68) * moveK;
+      legL.knee.rotation.x = kneeBase + 0.5 * crEff + kneeClimbL + runBendL;
+      legR.knee.rotation.x = kneeBase + 0.5 * crEff + kneeClimbR + runBendR;
+      // Уворот: широкий боковой выпад — ноги расставлены, нога со стороны ухода
+      // подгибается под тело, противоположная выпрямляется и отталкивается.
+      const dodgeLeadL = dodgeDir < 0;
+      legL.hip.rotation.z = -0.14 * dodgeK;
+      legR.hip.rotation.z = 0.14 * dodgeK;
+      legL.knee.rotation.x += (dodgeLeadL ? -0.35 : 0.2) * dodgeK;
+      legR.knee.rotation.x += (dodgeLeadL ? 0.2 : -0.35) * dodgeK;
+      legL.hip.rotation.x += (dodgeLeadL ? 0.18 : -0.04) * dodgeK + 1.2 * dodgeTuck;
+      legR.hip.rotation.x += (dodgeLeadL ? -0.04 : 0.18) * dodgeK + 1.2 * dodgeTuck;
+      legL.knee.rotation.x -= 1.55 * dodgeTuck;
+      legR.knee.rotation.x -= 1.55 * dodgeTuck;
+
+      // Сочность удара: на спуске и проводке вес уходит в левую ногу-выпад (бедро вперёд,
+      // колено пружинит), правая нога отъезжает назад и служит опорой. На замахе вес,
+      // наоборот, откатывается на правую ногу, а левая чуть сгибается перед шагом.
+      {
+        const lungeLeg = swingPush * lungeAmp;
+        const pushPos = Math.max(0, lungeLeg);
+        const pushNeg = Math.max(0, -lungeLeg);
+        legL.hip.rotation.x += 0.46 * lungeLeg;
+        legL.knee.rotation.x -= 0.52 * pushPos + 0.14 * pushNeg;
+        legR.hip.rotation.x -= 0.34 * lungeLeg;
+        legR.knee.rotation.x -= 0.20 * pushPos + 0.22 * pushNeg;
+      }
+
+
       // Колени в полёте подтягиваются к груди (чуть вразнобой), на приземлении глубокий сед
       const tuckHip = 1.28 * tuckK + 0.32 * painK + 0.95 * landK;
       const tuckKnee = -1.7 * tuckK - 0.6 * painK - 1.3 * landK;
@@ -1123,7 +1335,60 @@ export function createHeroAnimator(rig) {
       legL.foot.rotation.z = 0.15 * dodgeDir * dodgeK;
       legR.foot.rotation.z = 0.15 * dodgeDir * dodgeK;
 
-      // Бросок груза: короткий замах с поворотом плеч и хлёсткий выброс лопаты вперёд
+      // Стоячие позы: стопы на IK держатся на песке и не скользят, колени пружинят,
+      // а процедурные ноги остаются только в движении. Вес IK плавно входит и выходит.
+      if (!st.dead && ikCur > 0.002) {
+        _legRootQ.copy(root.quaternion);
+        _legRootInv.copy(_legRootQ).invert();
+        _legRootPos.copy(root.position);
+        const swL = clamp(swingLunge * lungeAmp, 0, 1.2);
+        // Цели стоп в координатах героя: x вправо, z назад (лицо смотрит в -Z)
+        let flx = -0.135;
+        let flz = -0.02;
+        let frx = 0.135;
+        let frz = 0.05;
+        // Присед: стойка шире, стопы чуть разнесены вперёд-назад
+        flx -= 0.025 * crEff;
+        frx += 0.025 * crEff;
+        flz -= 0.03 * crEff;
+        frz += 0.02 * crEff;
+        // Груз на штыке: опора шире, правая нога отставлена назад
+        flx -= 0.02 * carryK;
+        frx += 0.02 * carryK;
+        frz += 0.03 * carryK;
+        // Копание: левая нога впереди, правая сзади
+        flx -= 0.015 * digCur;
+        flz -= 0.08 * digCur;
+        frx += 0.015 * digCur;
+        frz += 0.05 * digCur;
+        // Бросок: вес на левой ноге, правая отставлена назад для опоры
+        flz -= 0.03 * throwCur;
+        frx += 0.02 * throwCur;
+        frz += 0.06 * throwCur;
+        // Удар: шаг-выпад левой ногой вперёд, правая остаётся опорой сзади
+        flz -= 0.30 * swL;
+        flx -= 0.015 * swL;
+        frz += 0.05 * swL;
+        // Левая нога на шаге-выпаде на миг приподнимается над песком
+        const liftStep = 0.06 * Math.sin(Math.PI * clamp(swL, 0, 1));
+        const cyF = Math.cos(st.yaw);
+        const syF = Math.sin(st.yaw);
+        // Мировые точки щиколоток на высоте ANKLE_Y и перевод в локальные координаты root
+        _legFootL
+          .set(st.x + cyF * flx + syF * flz, ANKLE_Y + liftStep, st.z - syF * flx + cyF * flz)
+          .sub(_legRootPos)
+          .applyQuaternion(_legRootInv);
+        _legFootR
+          .set(st.x + cyF * frx + syF * frz, ANKLE_Y, st.z - syF * frx + cyF * frz)
+          .sub(_legRootPos)
+          .applyQuaternion(_legRootInv);
+        solveLegIK(legL, -1, _legFootL, 0.12, ikCur);
+        solveLegIK(legR, 1, _legFootR, -0.12, ikCur);
+      }
+
+      // Бросок груза: короткий замах с поворотом плеч, хлёст вперёд, доводка и возврат.
+      // Корпус вкладывается в бросок: замах отводит правое плечо назад, хлёст разворачивает
+      // плечи вперёд и подаёт корпус, проводка плавно выпрямляет.
       let throwTwist = 0;
       let throwLean = 0;
       if (!climbing && typeof st.throwT === 'number' && st.throwT >= 0) {
@@ -1134,45 +1399,35 @@ export function createHeroAnimator(rig) {
         const tFol = SAND.throwFollow;
         const tEnd = SAND.throwDur;
         if (tt < tW) {
-          // Замах: корпус отводит правое плечо назад, но не разворачивается спиной к оператору
           const w = easeOut(clamp(tt / tW, 0, 1));
-          throwTwist = -0.35 * w;
-          throwLean = 0.05 * w;
+          throwTwist = -0.42 * w;
+          throwLean = 0.07 * w;
         } else if (tt < tF) {
           // Хлёст: плечи разворачиваются вперёд, корпус подаётся за броском
           const k = easeOut(clamp((tt - tW) / (tF - tW), 0, 1));
-          throwTwist = -0.35 + 0.7 * k;
-          throwLean = 0.05 - 0.27 * k;
+          throwTwist = -0.42 + 0.77 * k;
+          throwLean = 0.07 - 0.33 * k;
         } else if (tt < tS) {
-          // Доводка: корпус дожимает бросок и слегка наклоняется вперёд
+          // Доводка: корпус дожимает бросок и наклоняется вперёд
           const w = easeOut(clamp((tt - tF) / (tS - tF), 0, 1));
-          throwTwist = 0.35 - 0.05 * w;
-          throwLean = -0.22 - 0.05 * w;
+          throwTwist = 0.35 - 0.08 * w;
+          throwLean = -0.26 - 0.08 * w;
         } else if (tt < tFol) {
           // Проводка: корпус плавно выпрямляется, оставаясь вполоборота к цели
           const w = easeInOut(clamp((tt - tS) / (tFol - tS), 0, 1));
-          throwTwist = 0.30 - 0.15 * w;
-          throwLean = -0.27 + 0.09 * w;
+          throwTwist = 0.27 - 0.17 * w;
+          throwLean = -0.34 + 0.12 * w;
         } else {
           const w = easeInOut(clamp((tt - tFol) / (tEnd - tFol), 0, 1));
-          throwTwist = 0.15 * (1 - w);
-          throwLean = -0.18 * (1 - w);
+          throwTwist = 0.10 * (1 - w);
+          throwLean = -0.22 * (1 - w);
         }
       }
 
-      // Стойка наготове и победный жест плавно проявляются и гаснут
-      const readyT = climbing ? 0 : clamp(st.ready || 0, 0, 1);
-      readyCur += (readyT - readyCur) * (1 - Math.exp(-stepDt * 12));
-      if (Math.abs(readyCur - readyT) < 0.002) readyCur = readyT;
-      const cheerT = climbing ? 0 : clamp(st.cheer || 0, 0, 1);
-      cheerCur += (cheerT - cheerCur) * (1 - Math.exp(-stepDt * 9));
-      if (Math.abs(cheerCur - cheerT) < 0.002) cheerCur = cheerT;
-      const rk = readyCur;
-      const vk = cheerCur;
-
       // Корпус: наклон на бегу и в приседе, перелаз по фазам, уворот, удар, бросок и отшатывание
       upper.rotation.x =
-        -(0.08 * moveK + 0.3 * crEff) +
+        -(0.08 * moveK + 0.3 * crEff) -
+        (0.30 + 0.12 * digBlend) * digCur +
         swingLean +
         climbLean +
         throwLean +
@@ -1192,18 +1447,19 @@ export function createHeroAnimator(rig) {
         swingTwist + throwTwist + climbYawU + dodgeDir * 0.3 * dodgeK +
         0.34 * rk +
         0.09 * Math.sin(time * 2.7) * vk +
-        0.075 * Math.sin(time * 0.48) * idle -
+        0.04 * Math.sin(time * 0.48) * idle -
         0.11 * Math.sin(phase) * moveK +
         0.05 * carryK;
       upper.rotation.z =
         Math.sin(phase) * 0.04 * moveK +
         climbRollU +
-        Math.sin(time * 0.9) * 0.045 * idle + Math.sin(time * 1.7) * 0.014 * fidget -
+        Math.sin(time * 0.9) * 0.028 * idle + Math.sin(time * 1.7) * 0.012 * fidget -
         dodgeDir * 0.4 * dodgeK +
         hitShake * 0.3 -
         0.085 * carryK + 0.024 * Math.sin(time * 1.9 + 0.6) * carryK;
       head.rotation.x =
         0.06 * crEff - 0.04 * moveK + 0.3 * cTuck + 0.2 * cOver + 0.12 * cLand - 0.6 * swingLean +
+        0.28 * digCur +
         0.1 * dodgeK + 0.4 * dodgeTuck + 0.38 * painK - 0.5 * tuckK - 0.12 * landK - 0.25 * hitK + 0.07 * rk - 0.28 * vk +
         0.05 * Math.sin(time * 3.1) * vk + 0.04 * Math.sin(time * 1.3) * idle;
       // В покое герой оглядывается: медленный обзор по сторонам плюс быстрый любопытный доворот
@@ -1229,6 +1485,8 @@ export function createHeroAnimator(rig) {
       // черенок в них. Иначе при повороте штыка через горизонталь хват уезжает за спину,
       // руки вытягиваются в пустоту и лопата «отрывается» от героя.
       let gripBlend = false;
+      // Вход и выход из копания: 0..1, чтобы лопата не прыгала из позы в позу
+      let digMix = 0;
       if (ck > 0.02) {
         poseA = AV.rest;
         poseB = AV.climb;
@@ -1270,8 +1528,9 @@ export function createHeroAnimator(rig) {
           poseB = AV.rest;
           blend = easeInOut(clamp((t - tFollow) / (SHOVEL.duration - tFollow), 0, 1));
         }
-      } else if (typeof st.throwT === 'number' && st.throwT >= 0) {
-        // Бросок: замах с грузом у плеча, резкий смах влево-вперёд, доводка и возврат к покою
+      } else if (throwing) {
+        // Бросок: замах с грузом за плечом, хлёст вперёд, доводка и возврат к покою
+        gripBlend = true;
         const tt = st.throwT;
         const tW = SAND.release;
         const tF = SAND.throwFling;
@@ -1299,11 +1558,13 @@ export function createHeroAnimator(rig) {
           poseB = AV.rest;
           blend = easeInOut(clamp((tt - tFol) / (tEnd - tFol), 0, 1));
         }
-      } else if (st.digT >= 0) {
+      } else if (digCur > 0.002) {
         // Копание: штык ритмично черпает песок перед собой
+        gripBlend = true;
+        digMix = digCur;
         poseA = AV.digUp;
         poseB = AV.digDown;
-        blend = 0.5 - 0.5 * Math.cos(st.digT * 9.5);
+        blend = digBlend;
       } else {
         poseA = AV.rest;
         poseB = AV.carry;
@@ -1320,6 +1581,13 @@ export function createHeroAnimator(rig) {
       } else {
         _avPos.lerpVectors(poseA.pos, poseB.pos, blend);
         _avQuat.slerpQuaternions(poseA.quat, poseB.quat, blend);
+      }
+      if (digMix > 0) {
+        // Вход и выход из копания: лопата плавно переходит от стойки/груза к черпанию
+        _avPosB.lerpVectors(AV.rest.pos, AV.carry.pos, carryCurA);
+        _avQuatB.slerpQuaternions(AV.rest.quat, AV.carry.quat, carryCurA);
+        _avPos.lerp(_avPosB, 1 - digMix);
+        _avQuat.slerp(_avQuatB, 1 - digMix);
       }
       // «Готовь лопату»: заносит её над плечом в боевую стойку. «Победа»: вскидывает над головой.
       if (rk > 0.002) {
@@ -1444,16 +1712,6 @@ export function createHeroAnimator(rig) {
       faceDmg.visible = dmg >= 1;
       dmg2.visible = dmg >= 2;
 
-      // Крен корпуса: уворот QTE в сторону шага (сильный) или короткий наклон p.leanT
-      let wantTilt;
-      if (hasQteDodge) {
-        wantTilt = -dodgeDir * 0.12 * dodgeK;
-      } else {
-        const oldDodge = st.dodgeT > 0 ? clamp(st.dodgeT / 0.22, 0, 1) : 0;
-        wantTilt = (st.dodgeSide || 1) * 0.38 * oldDodge;
-      }
-      tiltZ += (wantTilt - tiltZ) * (1 - Math.exp(-stepDt * 26));
-
       // Селфи-режим: герой позирует перед камерой у морды спящего крокодила.
       // Позы заданы таблицей SELFIE_POSES, лопаты в руках нет: она спрятана на всё время селфи,
       // а голова в каждой позе сама доворачивается в сторону объектива.
@@ -1530,64 +1788,6 @@ export function createHeroAnimator(rig) {
         bloodPool.scale.setScalar(0.35 + 0.85 * poolK + 0.75 * tear);
       } else {
         bloodPool.visible = false;
-        armL.shoulder.position.copy(AV_BASE.armL);
-        armR.shoulder.position.copy(AV_BASE.armR);
-        legL.hip.position.copy(AV_BASE.legL);
-        legR.hip.position.copy(AV_BASE.legR);
-        head.position.copy(AV_BASE.head);
-        const bob = Math.abs(Math.sin(phase)) * 0.045 * moveK;
-        const lift = st.lift || 0;
-        const bx = Math.sin(st.yaw);
-        const bz = Math.cos(st.yaw);
-        // Живое ожидание: перенос веса с ноги на ногу и маленькие шаги на месте
-        const sideStep = Math.sin(time * 0.72 + 0.3) * 0.055 * idle + Math.sin(time * 1.9) * 0.018 * fidget;
-        const fwdStep = Math.cos(time * 0.58) * 0.04 * idle;
-        let px = st.x + Math.cos(st.yaw) * sideStep - bx * fwdStep;
-        let pz = st.z - bx * sideStep - bz * fwdStep;
-        // Сочность удара: замах откатывает вес назад, спуск швыряет корпус вперёд на шаг-выпад
-        px -= bx * swingStep * lungeAmp;
-        pz -= bz * swingStep * lungeAmp;
-        // В боковом выпаде вес уходит в сторону уворота, а не только в крен
-        px += Math.cos(st.yaw) * dodgeDir * 0.12 * dodgeK;
-        pz -= Math.sin(st.yaw) * dodgeDir * 0.12 * dodgeK;
-        // Контратака: короткий выпад к пасти на замахе и лёгкий дожим на проводке
-        if (qteCounter) {
-          const t = st.swingT;
-          const inK = clamp(t / SHOVEL.hitTime, 0, 1);
-          const outK = clamp((t - SHOVEL.hitTime) / Math.max(0.001, SHOVEL.duration - SHOVEL.hitTime), 0, 1);
-          const ctrStep = 0.62 * easeOut(inK) * (1 - 0.45 * easeInOut(outK));
-          const fy = st.yaw + qteAim;
-          px -= Math.sin(fy) * ctrStep;
-          pz -= Math.cos(fy) * ctrStep;
-        }
-        const hop = Math.abs(hitShake) * 0.08 + Math.max(0, Math.sin(time * 2.3)) * 0.025 * fidget;
-        // В боковом выпаде корпус заваливается, поэтому приподнимаем модель, чтобы нога не ушла в песок
-        const rollLift = 0.11 * Math.abs(Math.sin(tiltZ));
-        const crouchHit =
-          0.34 * crEff + 0.34 * 0.28 * carryK + 0.24 * hitK * (1 - 0.5 * flyK) + 0.34 * landK + rollLift +
-          swingDip * lungeAmp +
-          0.05 * Math.max(0, Math.sin(time * 1.15 + 0.4)) * idle;
-        const pyBase = -crouchHit + bob + lift + hop + climbDropY;
-        const yawR = st.yaw + rootYawClimb + qteAim + 0.18 * hitShake + dodgeDir * 0.42 * dodgeK;
-        const rollR = tiltZ + rootRollClimb + 0.07 * Math.sin(time * 0.72 + 0.3) * idle + 0.2 * hitShake;
-        if (st.hitT >= 0 && st.hitT < GETUP_T0) {
-          // Отлёт от укуса: центр тяжести идёт за игроком (st.x/st.z), а модель
-          // откидывается назад вокруг него по дуге, не уходя головой в песок.
-          const centerY = 0.9 + pyBase + hitArc;
-          root.rotation.set(hitSpin, yawR, rollR);
-          _avDeathOff.set(0, 0.9, 0).applyEuler(_avEuler.set(hitSpin, yawR, rollR, 'YXZ'));
-          root.position.set(px - _avDeathOff.x, centerY - _avDeathOff.y, pz - _avDeathOff.z);
-        } else if (dodgeTuck > 0.001 || dodgeRollK > 0.001) {
-          // Кувырок в бок: вращение вокруг центра тяжести с подъёмом на середине оборота
-          const rollD = rollR + dodgeRoll;
-          const centerY = 0.9 + pyBase + 0.42 * dodgeTuck;
-          root.rotation.set(0, yawR, rollD);
-          _avDeathOff.set(0, 0.9, 0).applyEuler(_avEuler.set(0, yawR, rollD, 'YXZ'));
-          root.position.set(px - _avDeathOff.x, centerY - _avDeathOff.y, pz - _avDeathOff.z);
-        } else {
-          root.position.set(px, pyBase, pz);
-          root.rotation.set(hitSpin, yawR, rollR);
-        }
       }
       // Рэгдолл рисуется поверх процедурной позы: в полёте и на песке он главный,
       // после несмертельного укуса плавно уступает место стойке за RAG.getUp секунд.
