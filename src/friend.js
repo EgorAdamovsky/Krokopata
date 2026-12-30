@@ -23,6 +23,10 @@ const BEHIND_RIGHT = 5.0;
 const BEHIND_BACK = 5.6;
 // Радиус окружности вокруг героя, на которой стоит оператор (hypot(5.0, 5.6) ≈ 7.508 м).
 const BEHIND_RADIUS = Math.hypot(BEHIND_RIGHT, BEHIND_BACK);
+// Мёртвая зона «ленивого следа»: в этих пределах оператор просто повторяет движение
+// героя на текущем пеленге и не перебегает с места на место без нужды.
+const OP_HOLD_MIN = OP_MIN_DIST + 0.42;
+const OP_HOLD_MAX = OP_MIN_DIST + 1.25;
 // Угол сзади-справа от направления «за спину» (≈0.73 рад).
 const BEHIND_ANGLE = Math.atan2(BEHIND_RIGHT, BEHIND_BACK);
 // Оставлено для совместимости сигнатур (вперёд оператор больше не выходит).
@@ -35,7 +39,7 @@ const FRONT_LEAD = 0.1;
 // половина его силуэта (плечи с лопатой и рост), поэтому герой целиком остаётся в кадре.
 const HERO_HALF_W = 0.42;
 const HERO_HALF_H = 0.82;
-const HERO_FRAME_K = 0.84;
+const HERO_FRAME_K = 0.9;
 // Плавное время смены стороны (слева/справа от героя), секунд.
 const SIDE_SWITCH_T = 4.0;
 // На вступительном перелазе герой лезет через пролёт левее центрального столба,
@@ -429,15 +433,17 @@ function keepAwayFromPlayer(px, pz, x, z, out) {
   let bestX = null;
   let bestZ = null;
   let bestCost = Infinity;
-  for (let i = 0; i < 48; i++) {
+  // Шаг сканирования 1 градус: при упоре в забор страховка не переставляет оператора
+  // на соседний «луч» рывком в метр, а сдвигает его плавно (не больше ~0.15 м).
+  for (let i = 0; i < 360; i++) {
     const k = i === 0 ? 0 : (i % 2 ? 1 : -1) * Math.ceil(i / 2);
-    const ang = base + k * (Math.PI / 24);
+    const ang = base + k * (Math.PI / 180);
     for (let ring = 0; ring < 8; ring++) {
       const r = OP_SAFE_GAP + ring * 0.35;
       const cx = px + Math.cos(ang) * r;
       const cz = pz + Math.sin(ang) * r;
       if (!spotValid(cx, cz)) continue;
-      const cost = r + Math.abs(k) * 0.12;
+      const cost = r + Math.abs(k) * 0.02;
       if (cost < bestCost) {
         bestCost = cost;
         bestX = cx;
@@ -1129,47 +1135,31 @@ export function createFriend(scene) {
           if (!d.asleep && Math.hypot(d.x - p.x, d.z - p.z) < 5.5) crowdNear++;
         }
       }
+      // ЛЕНИВЫЙ СЛЕД: оператор держится на текущем пеленге от героя в «мёртвой зоне»
+      // дистанции [OP_HOLD_MIN, OP_HOLD_MAX] и повторяет движение героя, а не бегает
+      // за точкой «сзади-справа» при каждом повороте. У забора или бассейна он
+      // скользит вдоль границы, а не упирается в неё и не дёргается рывками.
+      const oxP = this.x - p.x;
+      const ozP = this.z - p.z;
+      const distP = Math.hypot(oxP, ozP) || 0.01;
+      const uxP = oxP / distP;
+      const uzP = ozP / distP;
+      const hvx = typeof info.vx === 'number' ? info.vx : 0;
+      const hvz = typeof info.vz === 'number' ? info.vz : 0;
       if (!follow) {
-        if (spotInfo) {
-          keepAwayFromPlayer(p.x, p.z, spotInfo.x, spotInfo.z, _spot);
-          if (!spotValid(_spot.x, _spot.z)) clampToArena(_spot.x, _spot.z, _spot);
+        if (this.sideCooldown > 0) this.sideCooldown = Math.max(0, this.sideCooldown - stepDt);
+        if (dangers) {
+          // Близость крокодилов: оператор по-прежнему держится от них подальше
+          for (let i = 0; i < dangers.length; i++) {
+            const d = dangers[i];
+            const need = d.asleep ? OP_ASLEEP_NEAR : OP_AWAKE_NEAR;
+            if (Math.hypot(this.x - d.x, this.z - d.z) < need + 0.4) evading = true;
+          }
+          this.prevSafeX = this.x;
+          this.prevSafeZ = this.z;
         } else {
-          if (this.sideCooldown > 0) this.sideCooldown = Math.max(0, this.sideCooldown - stepDt);
-          // Сторона меняется плавно: оператор обходит героя по дуге той же окружности, а не прыгает сквозь него
-          const sideStep = stepDt / SIDE_SWITCH_T;
-          this.sideK += clamp(this.side - this.sideK, -sideStep, sideStep);
-          targetSpot(p.x, p.z, p.yaw, this.sideK, _spot);
-          if (!spotValid(_spot.x, _spot.z)) {
-            // На этой стороне места нет (забор или бассейн): разворачиваемся на другую
-            if (this.sideCooldown <= 0) {
-              targetSpot(p.x, p.z, p.yaw, -this.side, _spotTry);
-              if (spotFreeForOp(_spotTry.x, _spotTry.z, p.x, p.z)) {
-                this.side = -this.side;
-                this.sideCooldown = 3.2;
-              }
-            }
-            targetSpot(p.x, p.z, p.yaw, this.sideK, _spot);
-            if (!spotValid(_spot.x, _spot.z)) clampToArena(_spot.x, _spot.z, _spot);
-          }
-          if (dangers) {
-            const bx = _spot.x;
-            const bz = _spot.z;
-            pickSafeSpot(bx, bz, p.x, p.z, dangers, this.x, this.z, this.prevSafeX, this.prevSafeZ, crowdNear, _spot);
-            // Страховка: выбранная точка тоже не ближе OP_MIN_DIST к герою
-            keepAwayFromPlayer(p.x, p.z, _spot.x, _spot.z, _spot);
-            if (Math.hypot(_spot.x - bx, _spot.z - bz) > 1.0) evading = true;
-            this.prevSafeX = _spot.x;
-            this.prevSafeZ = _spot.z;
-            for (let i = 0; i < dangers.length; i++) {
-              const d = dangers[i];
-              const need = d.asleep ? OP_ASLEEP_NEAR : OP_AWAKE_NEAR;
-              if (Math.hypot(this.x - d.x, this.z - d.z) < need + 0.4) evading = true;
-              if (Math.hypot(_spot.x - d.x, _spot.z - d.z) < need + 0.2) evading = true;
-            }
-          } else {
-            this.prevSafeX = null;
-            this.prevSafeZ = null;
-          }
+          this.prevSafeX = null;
+          this.prevSafeZ = null;
         }
       }
 
@@ -1182,22 +1172,62 @@ export function createFriend(scene) {
           this.z = follow.z;
         }
       } else if (moveDt > 0) {
-        const dx = _spot.x - this.x;
-        const dz = _spot.z - this.z;
-        const dist = Math.hypot(dx, dz);
-        // Спокойный шаг, когда выходит вперёд за селфи или возвращается назад;
-        // в остальное время скорость подстраивается под шаг героя: при беге (4.6 м/с)
-        // оператор догоняет без рывков, а при остановке плавно замедляется
-        const frontMove = this.frontK > 0.08;
-        const maxSpeed = evading ? 5.0 : frontMove ? 3.2 : 5.4;
-        const want = clamp(dist * (evading ? 2.6 : frontMove ? 1.35 : 2.4), 0, maxSpeed);
         let dvx = 0;
         let dvz = 0;
-        if (dist > 0.04 && want > 0.05) {
-          dvx = (dx / dist) * want;
-          dvz = (dz / dist) * want;
+        let corr = 0;
+        const maxSpeed = evading ? 5.2 : 5.5;
+        if (spotInfo) {
+          // Явная точка от игры (сейчас не используется, оставлено на будущее)
+          keepAwayFromPlayer(p.x, p.z, spotInfo.x, spotInfo.z, _spot);
+          if (!spotValid(_spot.x, _spot.z)) clampToArena(_spot.x, _spot.z, _spot);
+          const dx = _spot.x - this.x;
+          const dz = _spot.z - this.z;
+          const dist = Math.hypot(dx, dz);
+          const want = clamp(dist * 2.4, 0, maxSpeed);
+          if (dist > 0.04 && want > 0.05) {
+            dvx = (dx / dist) * want;
+            dvz = (dz / dist) * want;
+          }
+        } else {
+          // Радиальная поправка к дистанции: отходим, если герой подошёл ближе
+          // OP_HOLD_MIN, и подтягиваемся, если отстали дальше OP_HOLD_MAX. В самой
+          // мёртвой зоне поправка нулевая — оператор просто идёт вместе с героем.
+          if (distP < OP_HOLD_MIN) {
+            corr = Math.min(4.8, (OP_HOLD_MIN - distP) * 3.4 + 0.3);
+            if (distP < OP_MIN_DIST + 0.1) corr = 4.8;
+          } else if (distP > OP_HOLD_MAX) {
+            corr = -Math.min(4.6, (distP - OP_HOLD_MAX) * 2.2 + 0.35);
+          }
+          // Желаемая скорость = скорость героя + поправка вдоль пеленга. Вектор
+          // раскладываем на радиальную и касательную части, чтобы при ограничении
+          // скорости приоритет была у радиальной (безопасность дистанции).
+          const hr = hvx * uxP + hvz * uzP;
+          const txP = -uzP;
+          const tzP = uxP;
+          const ht = hvx * txP + hvz * tzP;
+          let vr = hr + corr;
+          let vt = ht;
+          // СТРОГИЙ ЗАПРЕТ: относительную скорость сближения ограничиваем так, чтобы
+          // за этот кадр не пересечь OP_MIN_DIST + 0.05 (учитываем и скорость героя).
+          const room = Math.max(0, distP - (OP_MIN_DIST + 0.05));
+          const maxIn = room / moveDt;
+          if (vr - hr < -maxIn) vr = hr - maxIn;
+          if (vr > maxSpeed) vr = maxSpeed;
+          let mag = Math.hypot(vr, vt);
+          if (mag > maxSpeed) {
+            const maxT = Math.sqrt(Math.max(0, maxSpeed * maxSpeed - vr * vr));
+            vt = Math.sign(vt) * Math.min(Math.abs(vt), maxT);
+            mag = Math.hypot(vr, vt);
+            if (mag > maxSpeed) {
+              const k = maxSpeed / mag;
+              vr *= k;
+              vt *= k;
+            }
+          }
+          dvx = uxP * vr + txP * vt;
+          dvz = uzP * vr + tzP * vt;
         }
-        // Отталкивание от крокодилов: даже по пути к цели оператор обходит их стороной
+        // Отталкивание от крокодилов: даже по пути оператор обходит их стороной
         if (dangers) {
           let pushed = 0;
           for (let i = 0; i < dangers.length; i++) {
@@ -1215,30 +1245,74 @@ export function createFriend(scene) {
           }
           if (pushed > 0.5) evading = true;
         }
-        // СТРОГИЙ ЗАПРЕТ: оператор никогда не приближается к герою. Внутреннюю скорость
-        // (к герою) ограничиваем так, чтобы за этот кадр не пересечь OP_MIN_DIST + 0.05.
-        // Если герой сам идёт на оператора, добавляем отход наружу.
-        {
-          const ox = this.x - p.x;
-          const oz = this.z - p.z;
-          const pd = Math.hypot(ox, oz) || 0.01;
-          const nx = ox / pd;
-          const nz = oz / pd;
-          const inSpd = -(dvx * nx + dvz * nz);
-          const room = Math.max(0, pd - (OP_MIN_DIST + 0.05));
-          const maxIn = moveDt > 0 ? room / moveDt : 0;
-          if (inSpd > maxIn) {
-            const cut = inSpd - maxIn;
-            dvx += nx * cut;
-            dvz += nz * cut;
+        // Граница арены/бассейна: если желаемое движение ведёт наружу, снимаем
+        // нормальную составляющую и скользим по касательной (без упора и рывков),
+        // подбирая скорость скольжения, чтобы герой не сократил дистанцию.
+        if (!spotInfo) {
+          const probe = 0.09;
+          const px0 = this.x + dvx * probe;
+          const pz0 = this.z + dvz * probe;
+          let nx = 0;
+          let nz = 0;
+          let hitB = false;
+          const rr0 = Math.hypot(px0, pz0);
+          if (rr0 > FRIEND_BOUND) {
+            nx += px0 / rr0;
+            nz += pz0 / rr0;
+            hitB = true;
           }
-          // Мягкий отход только когда герой реально подошёл ближе штатной точки (7.508 м):
-          // в покое оператор стоит на месте и лишний раз не двигается.
-          const soft = OP_MIN_DIST + 0.5;
-          if (pd < soft) {
-            const push = ((soft - pd) / soft) * 4.2;
-            dvx += nx * push;
-            dvz += nz * push;
+          const pdx = px0 - POOL.x;
+          const pdz = pz0 - POOL.z;
+          const pdr = Math.hypot(pdx, pdz) || 0.001;
+          if (pdr < POOL.r + 1.4) {
+            nx -= pdx / pdr;
+            nz -= pdz / pdr;
+            hitB = true;
+          }
+          if (hitB) {
+            const nl = Math.hypot(nx, nz) || 1;
+            nx /= nl;
+            nz /= nl;
+            const vn = dvx * nx + dvz * nz;
+            if (vn > 0) {
+              dvx -= nx * vn;
+              dvz -= nz * vn;
+            }
+            const needR = hvx * uxP + hvz * uzP + Math.max(0, corr);
+            const curR = dvx * uxP + dvz * uzP;
+            const def = needR - curR;
+            if (def > 0.05) {
+              const txB = -nz;
+              const tzB = nx;
+              const tu = txB * uxP + tzB * uzP;
+              let dir = 0;
+              if (Math.abs(tu) > 0.06) dir = Math.sign(tu);
+              else {
+                const hvt = hvx * txB + hvz * tzB;
+                if (Math.abs(hvt) > 0.3) dir = Math.sign(hvt);
+                else dir = this.side >= 0 ? 1 : -1;
+              }
+              if (dir !== 0) {
+                const mag0 = Math.hypot(dvx, dvz);
+                const add = Math.min(Math.max(0, maxSpeed - mag0), Math.abs(tu) > 0.06 ? def / Math.abs(tu) : Math.max(def, 2.2));
+                if (add > 0) {
+                  dvx += txB * dir * add;
+                  dvz += tzB * dir * add;
+                }
+              }
+            }
+          }
+        }
+        // После скольжения по границе и обхода крокодилов ещё раз проверяем, что
+        // оператор не сближается с героем быстрее допустимого (страховка от рывков).
+        if (!spotInfo) {
+          const room2 = Math.max(0, distP - (OP_MIN_DIST + 0.05));
+          const maxIn2 = room2 / moveDt;
+          const relR = (dvx - hvx) * uxP + (dvz - hvz) * uzP;
+          if (relR < -maxIn2) {
+            const addR = -maxIn2 - relR;
+            dvx += uxP * addR;
+            dvz += uzP * addR;
           }
         }
         const dmag = Math.hypot(dvx, dvz);
@@ -1246,7 +1320,7 @@ export function createFriend(scene) {
           dvx *= maxSpeed / dmag;
           dvz *= maxSpeed / dmag;
         }
-        const accel = 1 - Math.exp(-moveDt * 3.2);
+        const accel = 1 - Math.exp(-moveDt * 8.0);
         this.vx += (dvx - this.vx) * accel;
         this.vz += (dvz - this.vz) * accel;
         if (Math.abs(this.vx) < 0.01) this.vx = 0;
@@ -1585,11 +1659,9 @@ export function createFriend(scene) {
         const bagDist = Math.hypot(p.x - this.x, p.z - this.z);
         const eggFov = clamp(52 - Math.max(0, bagDist - 3) * 1.55, 27.4, 52);
         wantIdx = zoomStepFor(this.zoomIdx, eggFov);
-      } else if (aim && aimK > 0.8) {
-        // Ориентируемся на цель оператора (замах/выпад), а не на сглаженный aimK:
-        // иначе 1.5x включался бы уже после удара, когда крокодил уходит в recover
-        wantIdx = 2;
-      } else if (selfie > 0.5 || fear > 0.75) {
+      } else if (selfie > 0.5 || fear > 0.8) {
+        // 1.5x вне режима яиц убран: с 7.5 м он вырезает из кадра половину действия.
+        // В бою держим 1x (герой и крокодил влезают), а при испуге берём 0.8x.
         wantIdx = 0;
       }
       // Дебаунс: ступень меняется только после того, как выбранная цель стабильна

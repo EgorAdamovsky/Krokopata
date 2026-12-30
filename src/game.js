@@ -4196,7 +4196,19 @@ export class Game {
       // (бросок, замах, погоня), но сам остаётся сзади.
       let danger = null;
       let aim = null;
-      if (mode === 'playing' && !eggOps) {
+      if (mode === 'playing' && !eggOps && !(this.gameMode === 'selfie' && this.selfiePose)) {
+        const fwdX = -Math.sin(p.yaw);
+        const fwdZ = -Math.cos(p.yaw);
+        // Что герой делает прямо сейчас: удар лопатой, копание/подбор кучи, бросок песка.
+        // Камера должна снимать именно это действие, а не случайного «горячего» крокодила.
+        const swinging = this.swingT >= 0 || this.attackHeld;
+        const digging = p.digT >= 0 || p.poopDigT >= 0;
+        const loaded = !!(p.sandLoaded || this.pooped);
+        const throwing = this.throwT >= 0 || (loaded && p.sandCooldown <= 0);
+        const canAim = this.crocs && this.crocs.length && typeof this.crocs[0].isTargetable === 'function';
+        const aimedShovel = canAim && swinging ? this.getAimedCroc('shovel') : null;
+        const aimedSand = canAim && (throwing || loaded) ? this.getAimedCroc('sand') : null;
+        const aimedCroc = aimedShovel || aimedSand || null;
         let dangerDist = Infinity;
         let bestScore = 0;
         let bestCroc = null;
@@ -4206,15 +4218,15 @@ export class Game {
           if (c.inPool || (c.isSleeping && c.isSleeping())) continue;
           if (c.state === 'flee' || c.state === 'dive' || c.state === 'swim') continue;
           const dp = Math.hypot(c.x - p.x, c.z - p.z);
-          const df = this.friend ? Math.hypot(c.x - this.friend.x, c.z - this.friend.z) : 99;
-          const near = Math.min(dp, df);
           const st = c.state;
-          // Опасность для камеры: только реальная угроза (замах, выпад, погоня),
-          // а не просто спокойный сосед рядом — иначе камера постоянно дёргалась.
-          const threat = st === 'lunge' || st === 'windup' || st === 'chase';
-          const nearDanger = threat ? near < (st === 'chase' ? 6.5 : 9.0) : near < 3.6;
-          if (nearDanger && near < dangerDist) {
-            dangerDist = near;
+          const isThreat = st === 'lunge' || st === 'windup';
+          // Опасность для камеры считаем по близости к ГЕРОЮ, а не к оператору:
+          // крокодил, который замахнулся рядом с оператором в 7 м от героя, — забота
+          // оператора (он отходит), а не повод увести камеру с действия героя.
+          const threat = isThreat || st === 'chase';
+          const nearDanger = threat ? dp < (st === 'chase' ? 6.5 : 9.0) : dp < 3.6;
+          if (nearDanger && dp < dangerDist) {
+            dangerDist = dp;
             danger = { x: c.x, z: c.z };
           }
           // Интересный момент: чем горячее состояние и ближе к герою, тем выше приоритет.
@@ -4231,12 +4243,27 @@ export class Game {
             mouth = true;
           }
           else if (st === 'recover') { base = 21; tier = 0.72; mouth = true; }
-          else if (st === 'chase') { base = 19; tier = 0.62; }
-          else if (st === 'stir') { base = 12; tier = 0.45; }
+          else if (st === 'chase') { base = 17; tier = 0.62; }
+          else if (st === 'stir') { base = 11; tier = 0.45; }
           else if (st === 'patrol') { base = 6; tier = 0.32; }
           else if (st === 'idle') { base = 4; tier = 0.28; }
-          const score = base - dp * (base >= 19 ? 1.05 : 1.45);
-          if (dp < 15 && score > bestScore) {
+          // Приоритет действию героя: крокодил, по которому бьют/бросают, всегда первый;
+          // крокодил перед героем в пределах пары метров важнее дальнего «горячего».
+          let bias = 0;
+          let facing = 0;
+          if (dp > 0.05) facing = ((c.x - p.x) * fwdX + (c.z - p.z) * fwdZ) / dp;
+          if (c === aimedCroc) bias += 140;
+          else if (swinging && facing > 0.3 && dp < 7.0) bias += 36 - dp * 2.0;
+          else if ((throwing || loaded) && facing > 0.35 && dp < 11.0) bias += 28 - dp * 1.4;
+          else if (facing > 0.15 && dp < 3.2 && st !== 'flee') bias += 14;
+          // Крокодил за спиной героя не перетягивает камеру: он рядом с камерой/оператором
+          // (позади неё) и в кадр героя всё равно не попадёт, а взгляд уведёт с действия.
+          if (facing < -0.15 && !isThreat) bias -= st === 'chase' ? 30 : 24;
+          // Даже замах/выпад далеко за спиной героя не разворачивает камеру: это не действие героя.
+          else if (facing < -0.35 && isThreat && c !== aimedCroc && dp > 5.5) bias -= 30;
+          const maxDp = st === 'chase' || st === 'stir' ? 10.5 : 12.5;
+          const score = base - dp * (base >= 19 ? 1.05 : 1.45) + bias;
+          if (dp < maxDp && score > bestScore) {
             bestScore = score;
             bestCroc = c;
             bestTier = tier;
@@ -4255,6 +4282,11 @@ export class Game {
           if (bestTier >= 1 && !danger) {
             danger = { x: bestCroc.x, z: bestCroc.z };
           }
+        }
+        // Копание/подбор кучи без крокодила в прицеле: показываем землю перед героем,
+        // чтобы в кадре было само действие, а не пустой крокодил на горизонте.
+        if (digging && !aimedCroc) {
+          aim = { x: p.x + fwdX * 0.95, y: 0.38, z: p.z + fwdZ * 0.95, k: 0.66 };
         }
         // Селфи-цикл (выход вперёд раз в 24 с) удалён строгим запретом
       }
@@ -4307,6 +4339,8 @@ export class Game {
         x: p.x,
         z: p.z,
         yaw: p.yaw,
+        vx: p.vx || 0,
+        vz: p.vz || 0,
         crouch: p.crouch || 0,
         recording: ((mode === 'playing' || mode === 'climb' || !!ending) && !!this.recorder && this.recorder.recording) || posingSelfie,
         dead: mode === 'dying' || mode === 'gameover' || mode === 'clip',
