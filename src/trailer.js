@@ -426,52 +426,12 @@ export class Trailer {
     this._cueKey = '';
   }
 
-  /** Короткая «киношная» фанфара через WebAudio: труба, бас и тарелка. */
+  /** Короткая «киношная» фанфара: настоящие сэмплированные трубы (CC0), без синтеза. */
   _fanfare() {
     const snd = this.game.sound;
     if (!snd || snd.muted || !snd.unlocked) return;
-    const ctx = snd.ctx || snd._makeCtx?.();
-    if (!ctx) return;
     try {
-      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-      const now = ctx.currentTime + 0.03;
-      const notes = [
-        [0.0, 392.0, 0.16],
-        [0.17, 523.25, 0.16],
-        [0.34, 659.25, 0.16],
-        [0.51, 783.99, 0.5],
-      ];
-      for (const [at, freq, dur] of notes) {
-        for (const [mul, gain, type] of [
-          [1, 0.16, 'sawtooth'],
-          [0.5, 0.1, 'triangle'],
-        ]) {
-          const osc = ctx.createOscillator();
-          const g = ctx.createGain();
-          osc.type = type;
-          osc.frequency.setValueAtTime(freq * mul, now + at);
-          g.gain.setValueAtTime(0.0001, now + at);
-          g.gain.exponentialRampToValueAtTime(gain, now + at + 0.025);
-          g.gain.exponentialRampToValueAtTime(0.0001, now + at + dur + 0.12);
-          osc.connect(g).connect(ctx.destination);
-          osc.start(now + at);
-          osc.stop(now + at + dur + 0.15);
-        }
-      }
-      // Короткий шумовой акцент на финальном аккорде
-      const len = Math.floor(ctx.sampleRate * 0.35);
-      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-      const data = buf.getChannelData(0);
-      for (let i = 0; i < len; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 2;
-      const noise = ctx.createBufferSource();
-      noise.buffer = buf;
-      const hp = ctx.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.setValueAtTime(1800, now + 0.5);
-      const ng = ctx.createGain();
-      ng.gain.setValueAtTime(0.05, now + 0.5);
-      noise.connect(hp).connect(ng).connect(ctx.destination);
-      noise.start(now + 0.5);
+      snd.play('fanfare', { vol: 0.8, minGap: 0 });
     } catch {
       /* фанфара не повод срывать показ */
     }
