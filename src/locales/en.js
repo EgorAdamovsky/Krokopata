@@ -179,21 +179,25 @@ export default {
       name: 'Gennady Sergeyevich',
       trait: 'Heavyweight',
       text: 'Thick hide and a heavy jaw. Slow, but better not stand next to him.',
+      how_zahuyar: 'only sand or poop in the mouth works',
     },
     {
       name: 'Klavdia Ilyinichna',
       trait: 'Sprinter',
       text: 'The fastest in the enclosure: she lunges without thinking and gives you no break.',
+      how_zahuyar: 'nothing will help, you have to wipe out all her kids',
     },
     {
       name: 'Billy Ghaviallington',
       trait: 'Armadillo',
       text: 'Armor like concrete: regular bonks do nothing, but crits and sand work.',
+      how_zahuyar: 'bonks, sand and poop are useless, just dodge and counterattack',
     },
     {
       name: 'Zinaida Petrova',
       trait: 'Night Owl',
       text: 'A night butterfly: she does not sleep even in the dark and hears every step.',
+      how_zahuyar: 'run away until she falls asleep, then sneak up and bonk her from behind',
     },
     {
       name: 'Tolyan Storm',
