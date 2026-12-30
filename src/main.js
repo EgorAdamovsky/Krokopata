@@ -10,6 +10,7 @@ import { AudioManager } from './audio.js';
 import { Game } from './game.js';
 import { applyTexts } from './texts.js';
 import { initLangSwitch } from './i18n.js';
+import { Studio } from './studio.js';
 
 async function boot() {
   initLangSwitch(document);
@@ -69,6 +70,7 @@ async function boot() {
   const avatar = createAvatar(scene);
   const recorder = new ClipRecorder({ renderer, scene, camera, friend, avatar, viewmodel, sound, fx });
   const game = new Game({ scene, camera, renderer, world, fx, viewmodel, sound, friend, avatar, recorder });
+  const studio = new Studio(game);
   // Пространственный звук: в обычной игре слушатель — камера игрока,
   // в записи с оператора — камера друга-оператора (та, что пишется в клип)
   sound.setListenerSource(() => (
@@ -99,6 +101,7 @@ async function boot() {
   // Небольшой отладочный интерфейс: пригождается для проверки механик и скриншотов
   window.__krokopata = {
     game,
+    studio,
     // Прокрутить симуляцию вручную (например, в фоновой вкладке, где requestAnimationFrame спит)
     recorder,
     friend,
@@ -219,6 +222,11 @@ async function boot() {
     const dt = Math.min(rawDt, 0.05);
     last = now;
     elapsed += dt;
+    // Студия анимаций поверх игры: игра и запись стоят, рисует только студия
+    if (studio.open) {
+      studio.tick(dt);
+      return;
+    }
     adaptQuality(rawDt);
     game.frame(dt, elapsed);
     recorder.capture(dt);
