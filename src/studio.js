@@ -8,29 +8,90 @@ import { KNOCK, KNOCK_AIR, HIT_T, QTE_DODGE_T } from './anim/knock.js';
 import { AV_SELFIE_POSES } from './anim/selfiePoses.js';
 
 const SELFIE_TITLES = [
-  'Сикс-севен', 'Голова в пасть', 'Мир', 'Обнимашки', 'Двойной бицепс', 'Сладкий сон',
-  'Пистолетики', 'Сердечко', 'Козырёк', 'Супермен', 'Звезда', 'Рок-звезда',
-  'Лапки-царапки', 'Йога', 'Поклон', 'Самолётик',
+  'Королева', 'Голова в пасть', 'Сёрфинг', 'Обнимашки', 'Шлёп!', 'На боку',
+  'Кошечка', 'Сердечко', 'Козырёк', 'На шее', 'Цап за попу', 'У подножия',
+  'Шпагат', 'Йога', 'Поклон', 'На коленях',
+  'Твирк', 'Поцелуй', 'На морде', 'Щека к щеке', 'На спине',
+  'Верхом на морде', 'Задом к камере', 'Танец у морды', 'На хвосте', 'На животике',
 ];
 
 const SELFIE_DESC = {
-  'Сикс-севен': 'Вес на одну ногу, руки-весы на разной высоте.',
-  'Голова в пасть': 'Наклон вперёд, руки за спиной, взгляд в объектив.',
-  'Мир': 'Обе руки подняты знаком V, лёгкий крен.',
-  'Обнимашки': 'Щекой к морде, обе руки обнимают.',
-  'Двойной бицепс': 'Грудь колесом, локти вверх, ноги пошире.',
-  'Сладкий сон': 'Ладошки под щёку, голова набок, нога в отставку.',
-  'Пистолетики': 'Оба указательных ствола в объектив, корпус чуть назад.',
-  'Сердечко': 'Руки домиком над головой, одна нога поджата.',
-  'Козырёк': 'Правая рука у кепки, левая на поясе, спина прямая.',
-  'Супермен': 'Руки в боки, грудь вперёд, ноги на ширине плеч.',
-  'Звезда': 'Руки и ноги в стороны.',
-  'Рок-звезда': 'Козырные рожки вверх, корпус назад, нога вперёд.',
-  'Лапки-царапки': 'Наклон к камере, руки-когти у лица.',
-  'Йога': 'Поза дерева, ладони вместе над головой.',
-  'Поклон': 'Глубокий наклон вперёд, левая рука отведена назад.',
-  'Самолётик': 'Руки-крылья в стороны, корпус и голова с креном набок.',
+  'Королева': 'Сидит верхом-боком на голове крокодила, ноги заброшены на бок и болтают, корпус откинут с опорой на руку, бёдра крутят.',
+  'Голова в пасть': 'Сидит на корточках сбоку от морды, кладёт голову в раскрытую пасть и придерживает челюсти.',
+  'Сёрфинг': 'Стоит на спине крокодила широко расставив ноги, глубоко пружинит в приседе, крутит тазом, руки балансируют.',
+  'Обнимашки': 'Обнимает морду спящего, трётся щекой, пританцовывает и болтает ногой.',
+  'Шлёп!': 'Спиной к крокодилу, прогнулась и звонко шлёпает его по спине ладонью, попа виляет и подпрыгивает в такт.',
+  'На боку': 'Лежит на боку вдоль спины крокодила лицом к камере, голову подпирает ладонью, верхняя нога заброшена и покачивается.',
+  'Кошечка': 'На четвереньках на спине крокодила, прогибает спину, отклячивает и виляет попой, оборачивается через плечо.',
+  'Сердечко': 'Руки домиком, «сердце» толкают вперёд к камере, бёдра крутят восьмёрку.',
+  'Козырёк': 'Чеканит приветствие у кепки, рука на поясе, бёдра отводятся, ногой притопывает.',
+  'На шее': 'Сидит верхом на шее крокодила, ноги врозь обхватывают шею и болтают по бокам, руками опирается на голову и спину.',
+  'Цап за попу': 'Наклонилась к камере, попа в приоткрытой пасти крокодила, руками держится за морду и виляет.',
+  'У подножия': 'Сидит на песке, откинувшись спиной на бок крокодила, колени подняты, руки за головой, бёдра качаются.',
+  'Шпагат': 'Сидит на спине крокодила в широком поперечном шпагате, скользит руками по бёдрам, тянется корпусом.',
+  'Йога': 'Поза дерева, ладони тянутся вверх, вторая нога пружинит.',
+  'Поклон': 'Глубокий наклон попой к морде крокодила: попа покачивается перед носом, пятки пританцовывают.',
+  'На коленях': 'Стоит на коленях на спине крокодила, прогибается назад, руки за головой, бёдра толкаются вперёд.',
+  'Твирк': 'Вплотную к морде: таз отставлен к носу крокодила, руки на бёдрах, попа быстро и размашисто пружинит в такт.',
+  'Поцелуй': 'Взасос чмокает крокодила в нос, обнимает морду, нога задирается назад в такт поцелуям.',
+  'На морде': 'Опирается локтем на голову крокодила, гладит его по голове, ноги крест-накрест пританцовывают.',
+  'Щека к щеке': 'На корточках у головы, трётся щекой о череп, рука на голове, «мир» качается в такт.',
+  'На спине': 'Сидит верхом на спине спящего, «едет» бёдрами вперёд-назад, ноги болтают, машет в объектив.',
+  'Верхом на морде': 'Оседлала морду спящего, откинулась на его череп и ритмично трётся об нос бёдрами.',
+  'Задом к камере': 'Развернулась спиной, наклонилась попой к объективу, опираясь на морду, и быстро виляет.',
+  'Танец у морды': 'Стоит вплотную к морде крокодила спиной к его носу, руки за головой, бёдра толкаются вперёд в такт.',
+  'На хвосте': 'Сидит верхом на основании хвоста спиной к камере, опирается руками на спину, попа виляет.',
+  'На животике': 'Лежит на животе вдоль спины крокодила, подбородок на ладонях, ноги болтают в воздухе.',
 };
+
+// Индивидуальные ракурсы студии для поз, где герой смещается к крокодилу или ложится на него
+const SELFIE_VIEWS = {
+  0: { r: 4.6, ty: 1.0, tx: 1.1, tz: -0.3, pitch: 0.22 },
+  1: { r: 3.5, ty: 0.68, tx: 0.55, tz: -0.16, pitch: 0.22 },
+  2: { r: 5.0, ty: 1.05, tx: 1.9, tz: -0.4, pitch: 0.28 },
+  4: { r: 4.6, ty: 0.95, tx: 1.7, tz: -0.55, pitch: 0.28 },
+  5: { r: 5.2, ty: 0.95, tx: 1.6, tz: -0.35, pitch: 0.38 },
+  6: { r: 4.8, ty: 0.88, tx: 1.95, tz: -0.45, pitch: 0.34 },
+  9: { r: 4.4, ty: 0.95, tx: 1.0, tz: -0.3, pitch: 0.26 },
+  10: { r: 4.8, ty: 0.85, tx: 0.78, tz: -0.45, pitch: 0.26 },
+  11: { r: 5.0, ty: 0.72, tx: 1.15, tz: -0.9, pitch: 0.28 },
+  12: { r: 5.0, ty: 0.95, tx: 1.55, tz: -0.35, pitch: 0.3 },
+  15: { r: 4.9, ty: 0.98, tx: 1.6, tz: -0.35, pitch: 0.26 },
+  16: { tx: 0.5, ty: 0.8, tz: -0.14 },
+  17: { tx: 0.58, ty: 0.76, tz: -0.16 },
+  20: { r: 5.0, ty: 0.95, tx: 1.25, tz: -0.2 },
+  21: { r: 4.2, ty: 0.82, tx: 0.68, tz: -0.2 },
+  22: { tx: 0.45, ty: 0.85, tz: -0.1 },
+  23: { r: 4.2, ty: 0.8, tx: 0.62, tz: -0.16 },
+  24: { r: 5.2, ty: 0.92, tx: 2.15, tz: -0.4, pitch: 0.32 },
+  25: { r: 5.2, ty: 0.92, tx: 1.5, tz: -0.3, pitch: 0.38 },
+};
+
+// Спящий крокодил на сцене селфи-поз: лежит справа от героя, мордой к камере.
+// Позиция и разворот подобраны так, чтобы герой в нулевой точке стоял у пасти,
+// как в игре при standOff = 0.74 (ось «центр крокодила -> морда» смотрит на героя).
+const SELFIE_CROC = { x: 2.158, z: -0.512, yaw: -1.338 };
+// Какие позы приоткрывают пасть спящего (засовывает голову / целует в нос)
+const SELFIE_MOUTH = { 1: 0.88, 10: 0.55 };
+
+function selfieCroc(c, pose) {
+  const o = c.croc;
+  o.root.position.set(SELFIE_CROC.x, 0, SELFIE_CROC.z);
+  o.root.rotation.set(0, SELFIE_CROC.yaw, 0);
+  o.state = 'idle';
+  o.stateTime = 0;
+  o.moving = false;
+  o.inPool = false;
+  o.patrol = false;
+  o.sleepy = true;
+  o.baskOpen = false;
+  if (SELFIE_MOUTH[pose] !== undefined) {
+    o.mouthOverride = SELFIE_MOUTH[pose];
+  } else {
+    o.mouthOverride = undefined;
+    o.mouthTarget = 0.02;
+  }
+}
 
 /** Пройденный назад путь при отлёте от укуса (как в игре: сопротивление гасит скорость в воздухе). */
 function knockBack(t) {
@@ -461,13 +522,15 @@ export class Studio {
 
     // Ракурс по умолчанию для клипа
     const front = clip.kind === 'croc' ? Math.PI : 0;
-    const viewName = clip.view || (clip.kind === 'croc' ? 'side' : clip.kind === 'selfie' ? 'front' : 'three');
-    const yaw = this.#viewYaw(viewName, front);
+    const selfie = clip.kind === 'selfie';
+    const viewName = clip.view || (clip.kind === 'croc' ? 'side' : selfie ? 'front' : 'three');
+    const yaw = selfie ? -0.17 : this.#viewYaw(viewName, front);
     this.orbit.yaw = yaw + (clip.yawOffset || 0);
-    this.orbit.pitch = clip.pitch !== undefined ? clip.pitch : 0.22;
-    this.orbit.radius = clip.radius !== undefined ? clip.radius : clip.kind === 'selfie' ? 3.3 : clip.kind === 'croc' ? 5.2 : 4.2;
-    this.orbit.targetY = clip.targetY !== undefined ? clip.targetY : clip.kind === 'selfie' ? 1.08 : 0.95;
+    this.orbit.pitch = clip.pitch !== undefined ? clip.pitch : selfie ? 0.24 : 0.22;
+    this.orbit.radius = clip.radius !== undefined ? clip.radius : selfie ? 4.3 : clip.kind === 'croc' ? 5.2 : 4.2;
+    this.orbit.targetY = clip.targetY !== undefined ? clip.targetY : selfie ? 0.82 : 0.95;
     this.frontAngle = front;
+    if (selfie) selfieCroc(this, 0);
 
     // Сброс разового состояния клипа (первый вызов после выбора)
     if (clip.reset) clip.reset(this);
@@ -485,6 +548,12 @@ export class Studio {
   setView(name) {
     if (!this.current) return;
     if (this.current.kind === 'fps') return;
+    if (this.current.kind === 'selfie') {
+      // Базовый ракурс селфи-сцены чуть слева от оси камеры: морда в профиль, герой рядом
+      const base = -0.17;
+      this.orbit.yaw = name === 'back' ? base + Math.PI : name === 'side' ? base - Math.PI / 2 : name === 'three' ? base + 0.52 : base;
+      return;
+    }
     const front = this.current.kind === 'croc' ? Math.PI : 0;
     this.orbit.yaw = this.#viewYaw(name, front);
   }
@@ -588,16 +657,22 @@ export class Studio {
       this.camera.updateProjectionMatrix();
       return;
     }
-    if (this.camera.fov !== 45) {
-      this.camera.fov = 45;
+    const wantFov = kind === 'selfie' ? 50 : 45;
+    if (this.camera.fov !== wantFov) {
+      this.camera.fov = wantFov;
       this.camera.updateProjectionMatrix();
     }
     let tx = 0, ty = this.orbit.targetY, tz = 0;
-    if (kind === 'hero' || kind === 'selfie') {
+    if (kind === 'hero') {
       tx = this.avatar.group.position.x;
       tz = this.avatar.group.position.z;
       // Высоту героя ведём мягко: в полёте и в рэгдолле корпус не должен уплывать из кадра
       ty = this.orbit.targetY + clamp(this.avatar.group.position.y * 0.4, -0.25, 0.55);
+    } else if (kind === 'selfie') {
+      // Сцена селфи статична: герой и спящий крокодил. Камера смотрит на пару, а не на
+      // смещённый корень героя (в позах сидя/лёжа на крокодиле он уезжает в сторону).
+      tx = clip.targetX !== undefined ? clip.targetX : 0.58;
+      tz = clip.targetZ !== undefined ? clip.targetZ : -0.15;
     } else if (kind === 'croc') {
       tx = this.croc.root.position.x;
       tz = this.croc.root.position.z;
@@ -627,7 +702,7 @@ export class Studio {
     const kind = clip.kind;
     this.fpsProps.visible = kind === 'fps' || !!clip.showProps;
     this.avatar.group.visible = kind === 'hero' || kind === 'selfie';
-    this.croc.root.visible = kind === 'croc';
+    this.croc.root.visible = kind === 'croc' || kind === 'selfie';
     this.viewmodel.setVisible(kind === 'fps');
     this.water.visible = false;
     this.rail.visible = false;
@@ -651,11 +726,23 @@ export class Studio {
     });
     const selfie = (i) => {
       const name = SELFIE_TITLES[i];
+      // Позы на спине/лёжа кадрируем шире и с центром на крокодиле
+      const view = SELFIE_VIEWS[i] || {};
       list.push({
         id: `selfie_${i}`, group: 'Селфи-позы', kind: 'selfie', title: `${i}. ${name}`,
-        desc: SELFIE_DESC[name] || 'Селфи-поза.', dur: 3.2, view: 'front', pitch: 0.08, radius: 3.4, targetY: 1.1,
+        desc: SELFIE_DESC[name] || 'Селфи-поза.', dur: 3.2, pitch: view.pitch !== undefined ? view.pitch : 0.24,
+        radius: view.r !== undefined ? view.r : 4.3,
+        targetY: view.ty !== undefined ? view.ty : 0.82,
+        targetX: view.tx !== undefined ? view.tx : 0.58,
+        targetZ: view.tz !== undefined ? view.tz : -0.15,
         apply(c, t, dt) {
-          heroUpdate(c, dt, { selfieMode: true, selfieK: 1, selfiePose: i, lookAt: c.camera.position });
+          // Спящий крокодил лежит рядом с героем, как в селфи-режиме игры
+          selfieCroc(c, i);
+          heroUpdate(c, dt, {
+            selfieMode: true, selfieK: 1, selfiePose: i, selfieT: t, lookAt: c.camera.position,
+          });
+          c.croc.animate(dt);
+          c.croc.root.updateMatrixWorld(true);
         },
       });
     };

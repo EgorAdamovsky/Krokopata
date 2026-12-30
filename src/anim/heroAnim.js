@@ -3,7 +3,7 @@ import { ARENA, clamp, lerp, easeInOut, easeOutCubic, SHOVEL, SAND } from '../co
 import {
   QTE_DODGE_T, KNOCK, KNOCK_AIR, HIT_T, knockAt, RAG, GETUP_T0, GETUP_DUR, RAG_REST, RAG_LINKS,
 } from './knock.js';
-import { AV_SELFIE_POSES, SELFIE_POSES } from './selfiePoses.js';
+import { AV_SELFIE_POSES, SELFIE_POSES, mirrorSelfiePose } from './selfiePoses.js';
 
 const sstep = (a, b, x) => {
   const t = clamp((x - a) / (b - a), 0, 1);
@@ -42,6 +42,13 @@ export function createHeroAnimator(rig) {
   let cheerCur = 0;
   // Селфи-режим: плавный вход в позу у спящего крокодила
   let selfieCur = 0;
+  const _sfTarget = new THREE.Vector3();
+  const _sfInv = new THREE.Quaternion();
+  const _sfQuat = new THREE.Quaternion();
+  const _sfHeadPos = new THREE.Vector3();
+  const _sfHeadQ = new THREE.Quaternion();
+  const _sfDir = new THREE.Vector3();
+  const _sfZero = [0, 0, 0];
   // Веса ног на IK, копания и броска: плавный вход/выход без рывков
   let ikCur = 0;
   let digCur = 0;
@@ -58,6 +65,10 @@ export function createHeroAnimator(rig) {
   // направлением черенка к штыку (D) и нормалью лица штыка (N). Так лопата ставится
   // точно в кисти: обе руки в пределах досягаемости, черенок и штык не проходят через
   // голову и грудь, а левая кисть держится за черенок в 0.1265 м выше правой.
+  // Хват во всех позах вынесен вперёд за грудь (z <= -0.22): тогда запястье (оно
+  // отводится от ладони к плечу на 0.115 м) не заходит внутрь корпуса, а черенок
+  // обходит торс и голову сбоку/спереди. При правке поз проверять пересечения с телом
+  // (торс y 0..0.58, полуширина 0.215..0.25, полуглубина 0.135..0.145; голова/кепка выше).
   const AV_GRIP = new THREE.Vector3(0, -1.03, 0);
   const AV_GRIP_L = new THREE.Vector3(0, -0.80, 0);
   const avPoseG = (gx, gy, gz, dx, dy, dz, nx, ny, nz) => {
@@ -75,36 +86,37 @@ export function createHeroAnimator(rig) {
     // или говном висит перед героем лицом к оператору, а не стоит палкой вертикально.
     // Корпус и ноги при этом проседают и отводят вес назад (см. carryK ниже)
     carry: avPoseG(0.06, 0.10, -0.27, -0.42, 0.64, -0.64, 0.55, 0.60, 0.57),
-    // Замах: обе руки у правого плеча, черенок занесён вверх-назад, штык над плечом
-    // плашмя (лицо смотрит вперёд-вверх). Дальше штык идёт строго в плоскости удара:
-    // нормаль считается из направления черенка (0, d.z, -d.y), без разворота по X
-    windup: avPoseG(0.16, 0.26, -0.06, 0.10, 0.68, 0.72, 0, 0.72, -0.68),
+    // Замах: обе руки перед грудью, черенок занесён вверх-вправо-назад, штык над правым
+    // плечом плашмя (лицо смотрит вперёд-вверх). Дальше штык идёт строго в плоскости удара:
+    // нормаль считается из направления черенка (0, d.z, -d.y), без разворота по X.
+    // Раньше хват стоял в груди (z -0.06) и черенок с кистями проходили сквозь корпус
+    windup: avPoseG(0.07, 0.22, -0.33, 0.24, 0.87, 0.40, 0, 0.40, -0.87),
     // Верх дуги: штык над головой, черенок почти вертикально, лицо штыка смотрит вперёд
-    over: avPoseG(0.12, 0.22, -0.17, 0.04, 0.93, -0.36, 0, -0.36, -0.93),
-    // Контакт: черенок выброшен вперёд-чуть вверх, штык бьёт плашмя сверху-вперёд
-    // по цели перед героем: лицо штыка смотрит вниз-вперёд, плоскостью по морде
-    strike: avPoseG(0.06, 0.28, -0.16, 0.03, 0.32, -0.947, 0, -0.947, -0.32),
-    // Проводка: штык дожимает вниз-вперёд, плоскость остаётся развёрнутой по ходу
-    follow: avPoseG(0.05, 0.16, -0.20, 0.02, -0.12, -0.99, 0, -0.99, 0.12),
+    over: avPoseG(0.12, 0.22, -0.24, 0.04, 0.93, -0.36, 0, -0.36, -0.93),
+    // Контакт: черенок выброшен вперёд-вниз, штык падает сверху плашмя на цель перед героем
+    // (как молот, а не тычок копьём): лицо штыка смотрит вниз-вперёд, плоскостью по морде
+    strike: avPoseG(0.06, 0.26, -0.25, 0.04, -0.32, -0.946, 0, -0.946, 0.32),
+    // Проводка: штык дожимает вниз-вперёд до песка, плоскость остаётся развёрнутой по ходу
+    follow: avPoseG(0.05, 0.16, -0.23, 0.02, -0.42, -0.907, 0, -0.907, 0.42),
     // Копание: обе руки на черенке, корпус наклонён вперёд. Вверху штык с песком поднят
-    // перед героем лицом вверх, внизу черенок уходит вниз-вперёд и штык режет песок
-    digUp: avPoseG(0.07, 0.34, -0.18, 0.0, 0.08, -0.99, 0, 0.99, 0.08),
-    digDown: avPoseG(0.05, 0.26, -0.14, -0.03, -0.38, -0.92, 0, 0.92, -0.38),
+    // перед героем на уровне пояса лицом вверх, внизу черенок уходит вниз-вперёд и штык режет песок
+    digUp: avPoseG(0.07, 0.31, -0.25, 0.02, 0.0, -1.0, 0, 1, 0),
+    digDown: avPoseG(0.05, 0.26, -0.25, -0.03, -0.38, -0.92, 0, 0.92, -0.38),
     // Перелаз: лопата поднята в правой руке над плечом, штык выше головы и не цепляет забор
     climb: avPoseG(0.15, 0.34, -0.33, 0.02, 0.95, -0.25, 0.2, 0.2, -0.95),
     // Бросок груза: замах отводит лопату с грузом за правое плечо (штык над плечом),
     // хлёст выбрасывает её вперёд-вверх и на 0.16 с груз сходит вперёд с лица штыка,
     // доводка дожимает штык вниз-вперёд и возвращает лопату в стойку
-    throwWind: avPoseG(0.14, 0.20, -0.02, 0.30, 0.55, 0.78, 0.55, 0.72, 0.42),
-    throwFling: avPoseG(0.10, 0.30, -0.18, 0.05, 0.52, -0.85, 0, 0.85, 0.52),
-    throwSnap: avPoseG(0.05, 0.30, -0.22, 0.02, 0.20, -0.98, 0, 0.98, 0.20),
-    throwFollow: avPoseG(0.02, 0.26, -0.18, 0.0, -0.05, -1.0, 0, 1.0, -0.05),
+    throwWind: avPoseG(0.05, 0.24, -0.30, 0.36, 0.87, 0.30, 0.35, 0.75, 0.25),
+    throwFling: avPoseG(0.10, 0.30, -0.26, 0.05, 0.52, -0.85, 0, 0.85, 0.52),
+    throwSnap: avPoseG(0.05, 0.30, -0.26, 0.02, 0.20, -0.98, 0, 0.98, 0.20),
+    throwFollow: avPoseG(0.02, 0.26, -0.24, 0.0, -0.05, -1.0, 0, 1.0, -0.05),
     // Победа: лопата поднята высоко над головой, как кубок
     cheer: avPoseG(0.16, 0.48, -0.28, -0.05, 0.96, -0.27, 0.2, 0.2, -0.95),
     // Уворот вправо: герой уходит в бок и вскидывает лопату поперёк груди, штыком над левым плечом
-    dodge: avPoseG(0.06, 0.2, -0.27, -0.42, 0.84, 0.3, 0.45, 0.35, -0.82),
+    dodge: avPoseG(0.06, 0.2, -0.32, -0.42, 0.84, 0.3, 0.45, 0.35, -0.82),
     // Уворот влево: лопата остаётся справа и задирается вверх для противовеса
-    dodgeL: avPoseG(0.15, 0.16, -0.28, 0.42, 0.86, 0.12, -0.5, 0.3, -0.8),
+    dodgeL: avPoseG(0.10, 0.16, -0.30, 0.34, 0.88, 0.14, -0.5, 0.3, -0.8),
   };
   // Боевая стойка и рубящий удар идут по тем же позам: замах, верх дуги, контакт, проводка
   const AV_SW = { windup: AV.windup, over: AV.over, strike: AV.strike, follow: AV.follow };
@@ -116,6 +128,18 @@ export function createHeroAnimator(rig) {
   const _avQuat = new THREE.Quaternion();
   const _avPosB = new THREE.Vector3();
   const _avQuatB = new THREE.Quaternion();
+  // Довести текущую позу лопаты до pose на долю tt по хвату: хват едет по прямой между
+  // старым и новым положением правой ладони, кватернион доворачивается slerp-ом, а начало
+  // черенка пересчитывается из хвата. При обычном lerp(pos) начало черенка (оно на 0.57 м
+  // ниже хвата) описывает дугу и проезжает через корпус.
+  const avGripTo = (pose, tt) => {
+    _avGripA.copy(AV_GRIP).multiplyScalar(SHOVEL_K).applyQuaternion(_avQuat).add(_avPos);
+    _avGripB.copy(AV_GRIP).multiplyScalar(SHOVEL_K).applyQuaternion(pose.quat).add(pose.pos);
+    _avGripA.lerp(_avGripB, tt);
+    _avQuat.slerp(pose.quat, tt);
+    _avAxis.set(0, 1, 0).applyQuaternion(_avQuat);
+    _avPos.copy(_avGripA).addScaledVector(_avAxis, -AV_GRIP.y * SHOVEL_K);
+  };
   const _avHand = new THREE.Vector3();
   const _avHandL = new THREE.Vector3();
   const _avIkS = new THREE.Quaternion();
@@ -183,19 +207,22 @@ export function createHeroAnimator(rig) {
     if (_legPole.lengthSq() < 1e-6) _legPole.set(0, 0, -1);
     _legPole.normalize();
     _legKnee.copy(_legHip).addScaledVector(_legDir, a).addScaledVector(_legPole, h);
-    // Ориентация бедра: локальная -Y идёт от таза к колену, +Z - назад
-    _legY.copy(_legHip).sub(_legKnee).normalize();
-    _legZ.set(0, 0, 1).addScaledVector(_legY, -_legY.z);
-    if (_legZ.lengthSq() < 1e-6) _legZ.set(0, -1, 0);
-    _legZ.normalize();
-    _legX.crossVectors(_legY, _legZ).normalize();
-    _legZ.crossVectors(_legX, _legY).normalize();
-    _legMat.makeBasis(_legX, _legY, _legZ);
-    _legQHip.setFromRotationMatrix(_legMat);
-    // Голень: угол сгиба колена вокруг локальной X
+    // Голень: направление от колена к цели. Колено - шарнир вокруг локальной X, поэтому
+    // базу бедра строим так, чтобы плоскость сгиба (таз - колено - цель) была её плоскостью YZ:
+    // иначе цель сбоку от бедра недостижима и стопа промахивается мимо песка.
     _legShin.copy(target).sub(_legKnee);
     if (_legShin.lengthSq() < 1e-8) _legShin.set(0, -1, 0);
     else _legShin.normalize();
+    _legY.copy(_legHip).sub(_legKnee).normalize();
+    // Ось шарнира: перпендикуляр к плоскости сгиба (от таза к цели и от колена к цели)
+    _legX.crossVectors(_legDir, _legShin);
+    if (_legX.lengthSq() < 1e-8) _legX.crossVectors(_legY, _legPole);
+    if (_legX.lengthSq() < 1e-8) _legX.set(1, 0, 0);
+    _legX.normalize();
+    _legZ.crossVectors(_legX, _legY).normalize();
+    _legMat.makeBasis(_legX, _legY, _legZ);
+    _legQHip.setFromRotationMatrix(_legMat);
+    // Голень в системе бедра: угол сгиба колена вокруг локальной X
     _legQTmp.copy(_legQHip).invert();
     _legShin.applyQuaternion(_legQTmp);
     const kneeAngle = Math.atan2(-_legShin.z, -_legShin.y);
@@ -849,7 +876,8 @@ export function createHeroAnimator(rig) {
       readyCur = 0;
       cheerCur = 0;
       selfieCur = 0;
-      ikCur = 0;
+      // Новый забег/клип начинается со стойки: ноги сразу на IK, без кадра с провалившимися в песок ступнями
+      ikCur = 1;
       digCur = 0;
       throwCur = 0;
       // YXZ: сначала поворот по направлению героя, затем кувырок вокруг его поперечной оси
@@ -1190,6 +1218,8 @@ export function createHeroAnimator(rig) {
       let rootYaw = st.yaw;
       let rootRoll = 0;
       let rootPitch = 0;
+      // Смещение корпуса на шаге-выпаде контратаки (м): по нему же переставляются стопы на IK
+      let ctrStepCur = 0;
       if (!st.dead) {
         armL.shoulder.position.copy(AV_BASE.armL);
         armR.shoulder.position.copy(AV_BASE.armR);
@@ -1206,15 +1236,14 @@ export function createHeroAnimator(rig) {
         // В боковом выпаде вес уходит в сторону уворота, а не только в крен
         rootPx += Math.cos(st.yaw) * dodgeDir * 0.12 * dodgeK;
         rootPz -= Math.sin(st.yaw) * dodgeDir * 0.12 * dodgeK;
-        // Контратака: короткий выпад к пасти на замахе и лёгкий дожим на проводке
+        // Контратака: выпад к пасти на замахе. Обратно корпус не откатывается: на удержании
+        // кадра герой стоит в боевой стойке на месте удара, а после QTE модель уже скрыта.
         if (qteCounter) {
-          const t = st.swingT;
-          const inK = clamp(t / SHOVEL.hitTime, 0, 1);
-          const outK = clamp((t - SHOVEL.hitTime) / Math.max(0.001, SHOVEL.duration - SHOVEL.hitTime), 0, 1);
-          const ctrStep = 0.62 * easeOut(inK) * (1 - 0.45 * easeInOut(outK));
+          const inK = clamp(st.swingT / SHOVEL.hitTime, 0, 1);
+          ctrStepCur = 0.62 * easeOut(inK);
           const fy = st.yaw + qteAim;
-          rootPx -= Math.sin(fy) * ctrStep;
-          rootPz -= Math.cos(fy) * ctrStep;
+          rootPx -= Math.sin(fy) * ctrStepCur;
+          rootPz -= Math.cos(fy) * ctrStepCur;
         }
         const hop = Math.abs(hitShake) * 0.08;
         // В боковом выпаде корпус заваливается, поэтому приподнимаем модель, чтобы нога не ушла в песок
@@ -1226,11 +1255,13 @@ export function createHeroAnimator(rig) {
         const pyProc = -crouchHit + bob + lift + hop + climbDropY;
         // IK: таз опускается ровно настолько, чтобы колени согнулись под позу,
         // а подошвы остаются на песке. Базовая просадка 0.012 даёт ногам чуть согнуться.
+        // В выпаде контратаки таз дополнительно проседает, чтобы задняя нога-опора доставала песок.
         const pyIK = -(
           0.012 +
           0.30 * crEff +
           0.085 * carryK +
           swingDip * lungeAmp * 0.85 +
+          0.09 * clamp(ctrStepCur / 0.62, 0, 1) +
           (0.055 + 0.055 * digBlend) * digCur +
           0.045 * throwCur +
           0.012 * idle * (0.5 + 0.5 * Math.sin(time * 1.05)) +
@@ -1371,15 +1402,25 @@ export function createHeroAnimator(rig) {
         frz += 0.05 * swL;
         // Левая нога на шаге-выпаде на миг приподнимается над песком
         const liftStep = 0.06 * Math.sin(Math.PI * clamp(swL, 0, 1));
-        const cyF = Math.cos(st.yaw);
-        const syF = Math.sin(st.yaw);
+        // Контратака: шаг-выпад вперёд вместе с корпусом. Передняя нога уходит на всю длину
+        // выпада с подъёмом над песком, задняя подтягивается следом вполсилы и остаётся опорой.
+        const ctrK = clamp(ctrStepCur / 0.62, 0, 1);
+        const ctrLiftL = 0.11 * Math.sin(Math.PI * clamp(ctrK / 0.85, 0, 1));
+        const ctrLiftR = 0.06 * Math.sin(Math.PI * clamp((ctrK - 0.06) / 0.8, 0, 1));
+        // Стопы разворачиваются вместе с корпусом на доворот к пасти (qteAim)
+        const fyF = st.yaw + qteAim;
+        const cyF = Math.cos(fyF);
+        const syF = Math.sin(fyF);
+        // Смещение выпада в мировых координатах (лицо героя смотрит в -Z)
+        const stepWx = -syF * ctrStepCur;
+        const stepWz = -cyF * ctrStepCur;
         // Мировые точки щиколоток на высоте ANKLE_Y и перевод в локальные координаты root
         _legFootL
-          .set(st.x + cyF * flx + syF * flz, ANKLE_Y + liftStep, st.z - syF * flx + cyF * flz)
+          .set(st.x + stepWx + cyF * flx + syF * flz, ANKLE_Y + liftStep + ctrLiftL, st.z + stepWz - syF * flx + cyF * flz)
           .sub(_legRootPos)
           .applyQuaternion(_legRootInv);
         _legFootR
-          .set(st.x + cyF * frx + syF * frz, ANKLE_Y, st.z - syF * frx + cyF * frz)
+          .set(st.x + 0.5 * stepWx + cyF * frx + syF * frz, ANKLE_Y + ctrLiftR, st.z + 0.5 * stepWz - syF * frx + cyF * frz)
           .sub(_legRootPos)
           .applyQuaternion(_legRootInv);
         solveLegIK(legL, -1, _legFootL, 0.12, ikCur);
@@ -1524,9 +1565,11 @@ export function createHeroAnimator(rig) {
           poseB = AV_SW.follow;
           blend = easeOut(clamp((t - tHit) / (tFollow - tHit), 0, 1));
         } else {
+          // Возврат: быстро выдёргиваем штык из песка и мягко доставляем в стойку,
+          // чтобы горизонталь проходилась коротко и не читалась вторым тычком
           poseA = AV_SW.follow;
           poseB = AV.rest;
-          blend = easeInOut(clamp((t - tFollow) / (SHOVEL.duration - tFollow), 0, 1));
+          blend = easeOut(clamp((t - tFollow) / (SHOVEL.duration - tFollow), 0, 1));
         }
       } else if (throwing) {
         // Бросок: замах с грузом за плечом, хлёст вперёд, доводка и возврат к покою
@@ -1566,6 +1609,9 @@ export function createHeroAnimator(rig) {
         poseB = AV.digDown;
         blend = digBlend;
       } else {
+        // Покой <-> груз на штыке: тоже по хвату, иначе начало черенка на наклоне
+        // проходит через корпус, а руки съезжают с черенка
+        gripBlend = true;
         poseA = AV.rest;
         poseB = AV.carry;
         blend = carryCurA;
@@ -1584,20 +1630,22 @@ export function createHeroAnimator(rig) {
       }
       if (digMix > 0) {
         // Вход и выход из копания: лопата плавно переходит от стойки/груза к черпанию
-        _avPosB.lerpVectors(AV.rest.pos, AV.carry.pos, carryCurA);
+        // по хвату, чтобы на переходе черенок не проходил сквозь корпус
+        _avGripA.copy(AV_GRIP).multiplyScalar(SHOVEL_K).applyQuaternion(_avQuat).add(_avPos);
         _avQuatB.slerpQuaternions(AV.rest.quat, AV.carry.quat, carryCurA);
-        _avPos.lerp(_avPosB, 1 - digMix);
+        _avGripB.copy(AV_GRIP).multiplyScalar(SHOVEL_K).applyQuaternion(AV.rest.quat).add(AV.rest.pos);
+        _avGripM.copy(AV_GRIP).multiplyScalar(SHOVEL_K).applyQuaternion(AV.carry.quat).add(AV.carry.pos);
+        _avGripB.lerp(_avGripM, carryCurA);
+        _avGripA.lerp(_avGripB, 1 - digMix);
         _avQuat.slerp(_avQuatB, 1 - digMix);
+        _avAxis.set(0, 1, 0).applyQuaternion(_avQuat);
+        _avPos.copy(_avGripA).addScaledVector(_avAxis, -AV_GRIP.y * SHOVEL_K);
       }
       // «Готовь лопату»: заносит её над плечом в боевую стойку. «Победа»: вскидывает над головой.
-      if (rk > 0.002) {
-        _avPos.lerp(AV_SW.windup.pos, rk * 0.82);
-        _avQuat.slerp(AV_SW.windup.quat, rk * 0.82);
-      }
-      if (vk > 0.002) {
-        _avPos.lerp(AV.cheer.pos, vk);
-        _avQuat.slerp(AV.cheer.quat, vk);
-      }
+      // Обе доводки идут по хвату (см. avGripTo): при lerp(pos) черенок в готовности
+      // на всё время стойки проходил сквозь грудь.
+      if (rk > 0.002) avGripTo(AV_SW.windup, rk * 0.82);
+      if (vk > 0.002) avGripTo(AV.cheer, vk);
       // Под грузом лопата проседает и подрагивает, как будто тяжело удерживать равновесие
       _avPos.y += -0.03 * carryK * (0.7 + 0.3 * Math.sin(time * 2.3));
       _avPos.x += -0.015 * carryK;
@@ -1629,12 +1677,14 @@ export function createHeroAnimator(rig) {
       // Ось черенка и точки хвата — уже с учётом покачивания лопаты
       _avAxis.set(0, 1, 0).applyQuaternion(shovel.quaternion);
       // Правая рука держит D-рукоять: ладонь обхватывает черенок вдоль оси, локоть сам сгибается
+      // Полюса локтей смотрят наружу-вперёд-вниз: с прежним z=+0.25 локти уводило
+      // за спину и предплечья с локтями проходили сквозь торс
       _avHand.copy(AV_GRIP).multiplyScalar(SHOVEL_K).applyQuaternion(shovel.quaternion).add(_avPos);
-      solveArm(armR, _avHand, 1.0, -0.65, 0.25, _avAxis);
+      solveArm(armR, _avHand, 1.0, -0.5, -0.5, _avAxis);
 
       // Левая рука на земле тоже на черенке, выше правой: удар двуручный и в кадре друга
       _avHandL.copy(AV_GRIP_L).multiplyScalar(SHOVEL_K).applyQuaternion(shovel.quaternion).add(_avPos);
-      solveArm(armL, _avHandL, -1.0, -0.65, 0.25, _avAxis);
+      solveArm(armL, _avHandL, -0.5, -0.3, -0.85, _avAxis);
       _avIkS.copy(armL.shoulder.quaternion);
       _avIkE.copy(armL.elbow.quaternion);
       _avIkW.copy(armL.wrist.quaternion);
@@ -1712,9 +1762,11 @@ export function createHeroAnimator(rig) {
       faceDmg.visible = dmg >= 1;
       dmg2.visible = dmg >= 2;
 
-      // Селфи-режим: герой позирует перед камерой у морды спящего крокодила.
-      // Позы заданы таблицей SELFIE_POSES, лопаты в руках нет: она спрятана на всё время селфи,
-      // а голова в каждой позе сама доворачивается в сторону объектива.
+      // Селфи-режим: герой позирует перед камерой у спящего крокодила.
+      // Позы заданы таблицей SELFIE_POSES в координатах героя (x вправо, лицо в -Z):
+      // корпус и голова - Euler, кисти - через IK рук (solveArm), ноги - Euler с бёдрами,
+      // стопами и разносом коленей, всё тело может смещаться (сидя на крокодиле и т.п.).
+      // Лопаты в руках нет: она спрятана на всё время селфи, а голова сама смотрит в объектив.
       const selfieTgt = st.selfieK ? clamp(st.selfieK, 0, 1) : 0;
       selfieCur += (selfieTgt - selfieCur) * (1 - Math.exp(-stepDt * 9));
       if (Math.abs(selfieCur - selfieTgt) < 0.002) selfieCur = selfieTgt;
@@ -1724,52 +1776,76 @@ export function createHeroAnimator(rig) {
         const look = 0.5 - 0.5 * Math.cos(time * 2.2);
         const sway = Math.sin(time * 2.1) * 0.05;
         const lerpA = (a, b, k) => a + (b - a) * k;
-        const pd = SELFIE_POSES[sp](look, sway);
+        let pd = SELFIE_POSES[sp](look, sway, st.selfieT !== undefined ? st.selfieT : time);
+        if (st.selfieMirror) pd = mirrorSelfiePose(pd);
+        // Смещение всего тела: сидя на спине крокодила, лёжа/наклоняясь к его морде.
+        // Высоту таза в позе задаём жёстко (off[1]), гася процедурное «дыхание» корня:
+        // иначе герой в позе плавает вверх-вниз и отрывается от песка.
+        const off = pd.off || _sfZero;
+        root.position.x += (off[0] * Math.cos(st.yaw) + off[2] * Math.sin(st.yaw)) * sk;
+        root.position.z += (-off[0] * Math.sin(st.yaw) + off[2] * Math.cos(st.yaw)) * sk;
+        root.position.y += (off[1] - rootPy) * sk;
+        // Разворот/наклон всего тела (спиной к камере, лёжа на крокодиле)
+        if (pd.yaw || pd.pitch || pd.roll) {
+          root.rotation.set((pd.pitch || 0) * sk, rootYaw + (pd.yaw || 0) * sk, rootRoll + (pd.roll || 0) * sk);
+        }
         upper.rotation.x = lerpA(upper.rotation.x, pd.u[0], sk);
         upper.rotation.y = lerpA(upper.rotation.y, pd.u[1], sk);
         upper.rotation.z = lerpA(upper.rotation.z, pd.u[2], sk);
         head.rotation.x = lerpA(head.rotation.x, pd.h[0], sk);
         head.rotation.y = lerpA(head.rotation.y, pd.h[1], sk);
         head.rotation.z = lerpA(head.rotation.z, pd.h[2], sk);
-        legL.hip.rotation.x = lerpA(legL.hip.rotation.x, pd.ll[0], sk);
-        legL.hip.rotation.z = lerpA(legL.hip.rotation.z, pd.ll[1], sk);
-        legL.knee.rotation.x = lerpA(legL.knee.rotation.x, pd.ll[2], sk);
-        legR.hip.rotation.x = lerpA(legR.hip.rotation.x, pd.lr[0], sk);
-        legR.hip.rotation.z = lerpA(legR.hip.rotation.z, pd.lr[1], sk);
-        legR.knee.rotation.x = lerpA(legR.knee.rotation.x, pd.lr[2], sk);
-        _avEuler.set(pd.ls[0], pd.ls[1], pd.ls[2], 'XYZ');
-        _avProcS.setFromEuler(_avEuler);
-        _avEuler.set(pd.le, 0, 0, 'XYZ');
-        _avProcE.setFromEuler(_avEuler);
-        armL.shoulder.quaternion.slerp(_avProcS, sk);
-        armL.elbow.quaternion.slerp(_avProcE, sk);
-        armL.wrist.quaternion.slerp(_avIdQ, sk);
-        if (!pd.keepR) {
-          _avEuler.set(pd.rs[0], pd.rs[1], pd.rs[2], 'XYZ');
-          _avProcS.setFromEuler(_avEuler);
-          _avEuler.set(pd.re, 0, 0, 'XYZ');
-          _avProcE.setFromEuler(_avEuler);
-          armR.shoulder.quaternion.slerp(_avProcS, sk);
-          armR.elbow.quaternion.slerp(_avProcE, sk);
-          armR.wrist.quaternion.slerp(_avIdQ, sk);
-        }
+        // Ноги: [бедро x, бедро z, колено x, бёдро y?, стопа x?, стопа z?]
+        const sfLeg = (leg, l, baseY) => {
+          if (!l) return;
+          leg.hip.position.y = baseY;
+          leg.hip.rotation.x = lerpA(leg.hip.rotation.x, l[0], sk);
+          leg.hip.rotation.z = lerpA(leg.hip.rotation.z, l[1], sk);
+          leg.hip.rotation.y = lerpA(leg.hip.rotation.y, l[3] || 0, sk);
+          leg.knee.rotation.x = lerpA(leg.knee.rotation.x, l[2], sk);
+          const fx = l[4] !== undefined ? l[4] : clamp(-(l[0] + l[2]) * 0.85, -0.65, 0.42);
+          leg.foot.rotation.x = lerpA(leg.foot.rotation.x, fx, sk);
+          leg.foot.rotation.z = lerpA(leg.foot.rotation.z, l[5] || 0, sk);
+        };
+        sfLeg(legL, pd.LL, AV_BASE.legL.y);
+        sfLeg(legR, pd.LR, AV_BASE.legR.y);
+        // Руки: цель кисти в координатах героя переводим в систему корпуса и решаем IK.
+        // Кулак приходит точно в цель, локоть уходит в сторону полюса, рукава не ломаются.
+        _sfInv.copy(upper.quaternion).invert();
+        const sfArm = (arm, target, pole, defPole) => {
+          if (!target) return;
+          _sfTarget.set(target[0], target[1] - 0.82, target[2]).applyQuaternion(_sfInv);
+          const p = pole || defPole;
+          solveArm(arm, _sfTarget, p[0], p[1], p[2]);
+          _avIkS.copy(arm.shoulder.quaternion);
+          _avIkE.copy(arm.elbow.quaternion);
+          _avIkW.copy(arm.wrist.quaternion);
+          arm.shoulder.quaternion.slerp(_avIkS, sk);
+          arm.elbow.quaternion.slerp(_avIkE, sk);
+          // Кисть без хвата смотрит вдоль предплечья: slerp к identity даёт расслабленную ладонь
+          arm.wrist.quaternion.slerp(_avIdQ, sk);
+        };
+        sfArm(armL, pd.lh, pd.lp, [-0.45, -0.55, 0.5]);
+        sfArm(armR, pd.rh, pd.rp, [0.45, -0.55, 0.5]);
         // В селфи-режиме лопату убираем из рук: герой позирует без неё
         shovel.visible = false;
-        // Герой смотрит в камеру: голова доворачивается в сторону объектива
+        // Герой смотрит в камеру: голова доворачивается в сторону объектива.
+        // Направление считаем по фактическому положению головы в мире (корпус может быть
+        // наклонён, а тело смещено), затем переводим в систему корпуса.
         if (st.lookAt) {
           const la = st.lookAt;
-          const dx = la.x - st.x;
-          const dy = la.y - 1.45;
-          const dz = la.z - st.z;
-          const cy = Math.cos(st.yaw);
-          const sy = Math.sin(st.yaw);
-          const xl = dx * cy - dz * sy;
-          const zl = dx * sy + dz * cy;
-          const yawTo = clamp(Math.atan2(-xl, -zl), -1.2, 1.2);
-          const pitchTo = clamp(Math.atan2(dy, Math.hypot(xl, zl) || 1), -0.6, 0.85);
+          root.updateMatrixWorld(true);
+          upper.getWorldQuaternion(_sfQuat);
+          head.getWorldPosition(_sfHeadPos);
+          head.getWorldQuaternion(_sfHeadQ);
+          _sfHeadPos.add(_sfDir.set(0, 0.16, 0).applyQuaternion(_sfHeadQ));
+          _sfDir.set(la.x - _sfHeadPos.x, la.y - _sfHeadPos.y, la.z - _sfHeadPos.z);
+          _sfDir.applyQuaternion(_sfQuat.invert());
+          const yawTo = clamp(Math.atan2(-_sfDir.x, -_sfDir.z), -1.2, 1.2);
+          const pitchTo = clamp(Math.atan2(_sfDir.y, Math.hypot(_sfDir.x, _sfDir.z) || 1), -0.6, 0.85);
           const lk = sk * (pd.lookK === undefined ? 1 : pd.lookK);
-          head.rotation.y = lerpA(head.rotation.y, clamp(yawTo - upper.rotation.y, -1.15, 1.15), lk);
-          head.rotation.x = lerpA(head.rotation.x, clamp(pitchTo - upper.rotation.x * 0.8, -0.65, 0.85), lk);
+          head.rotation.y = lerpA(head.rotation.y, yawTo, lk);
+          head.rotation.x = lerpA(head.rotation.x, pitchTo, lk);
         }
       }
 
