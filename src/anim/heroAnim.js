@@ -1867,9 +1867,12 @@ export function createHeroAnimator(rig) {
         if (pd.yaw || pd.pitch || pd.roll) {
           root.rotation.set((pd.pitch || 0) * sk, rootYaw + (pd.yaw || 0) * sk, rootRoll + (pd.roll || 0) * sk);
         }
-        upper.rotation.x = lerpA(upper.rotation.x, pd.u[0], sk);
-        upper.rotation.y = lerpA(upper.rotation.y, pd.u[1], sk);
-        upper.rotation.z = lerpA(upper.rotation.z, pd.u[2], sk);
+        // Корпус входит в наклон чуть раньше рук (1-(1-sk)²): голова успевает занять место в позе,
+        // пока руки ещё поднимаются, и локоть не проходит сквозь неё по пути к челюсти
+        const skU = 1 - (1 - sk) * (1 - sk) * (1 - sk) * (1 - sk);
+        upper.rotation.x = lerpA(upper.rotation.x, pd.u[0], skU);
+        upper.rotation.y = lerpA(upper.rotation.y, pd.u[1], skU);
+        upper.rotation.z = lerpA(upper.rotation.z, pd.u[2], skU);
         head.rotation.x = lerpA(head.rotation.x, pd.h[0], sk);
         head.rotation.y = lerpA(head.rotation.y, pd.h[1], sk);
         head.rotation.z = lerpA(head.rotation.z, pd.h[2], sk);
@@ -1898,10 +1901,12 @@ export function createHeroAnimator(rig) {
           _avIkS.copy(arm.shoulder.quaternion);
           _avIkE.copy(arm.elbow.quaternion);
           _avIkW.copy(arm.wrist.quaternion);
-          arm.shoulder.quaternion.slerp(_avIkS, sk);
-          arm.elbow.quaternion.slerp(_avIkE, sk);
+          // Руки входят в позу чуть позже корпуса (sk²): голова уже на месте, когда кисти поднимаются
+          const skA = sk * sk;
+          arm.shoulder.quaternion.slerp(_avIkS, skA);
+          arm.elbow.quaternion.slerp(_avIkE, skA);
           // Кисть без хвата смотрит вдоль предплечья: slerp к identity даёт расслабленную ладонь
-          arm.wrist.quaternion.slerp(_avIdQ, sk);
+          arm.wrist.quaternion.slerp(_avIdQ, skA);
         };
         sfArm(armL, pd.lh, pd.lp, [-0.45, -0.55, 0.5]);
         sfArm(armR, pd.rh, pd.rp, [0.45, -0.55, 0.5]);
