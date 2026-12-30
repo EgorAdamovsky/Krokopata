@@ -5,6 +5,7 @@ import { DEATH, HIT_T, QTE_DODGE_T, KNOCK, KNOCK_AIR, KNOCK_HOPS, knockAt } from
 import { Trailer } from './trailer.js';
 import { TEXTS, SHOVEL_ICO } from './texts.js';
 import { speechLang, getLang } from './i18n.js';
+import { operatorLinePlan } from './opRecorded.js';
 import {
   ARENA,
   SHIFT_NAMES,
@@ -4230,47 +4231,71 @@ export class Game {
       let aim = null;
       let selfie = false;
       if (mode === 'playing' && !eggOps) {
-        let dMin = 7.4;
+        let dangerDist = Infinity;
         let bestScore = 0;
         let bestCroc = null;
+        let bestTier = 0.3;
+        let bestMouth = true;
         for (const c of this.crocs) {
           if (c.inPool || (c.isSleeping && c.isSleeping())) continue;
-          if (c.state === 'flee' || c.state === 'dive') continue;
+          if (c.state === 'flee' || c.state === 'dive' || c.state === 'swim') continue;
           const dp = Math.hypot(c.x - p.x, c.z - p.z);
           const df = this.friend ? Math.hypot(c.x - this.friend.x, c.z - this.friend.z) : 99;
           const near = Math.min(dp, df);
-          if (near < dMin) {
-            dMin = near;
+          const st = c.state;
+          // Опасность для камеры: только реальная угроза (замах, выпад, погоня),
+          // а не просто спокойный сосед рядом — иначе камера постоянно дёргалась.
+          const threat = st === 'lunge' || st === 'windup' || st === 'chase';
+          const nearDanger = threat ? near < (st === 'chase' ? 6.5 : 9.0) : near < 3.6;
+          if (nearDanger && near < dangerDist) {
+            dangerDist = near;
             danger = { x: c.x, z: c.z };
           }
-          const base = c.state === 'lunge' ? 30 : c.state === 'windup' ? 26 : c.state === 'chase' ? 16 : 6;
-          const score = base - dp * 1.25;
-          if (dp < 13 && score > bestScore) {
+          // Интересный момент: чем горячее состояние и ближе к герою, тем выше приоритет.
+          // Спокойные и спящие крокодилы вдали камеру не трогают.
+          const stink = (c.stinkTime || 0) > 0 || !!c.stunOpen;
+          let base = 5;
+          let tier = 0.3;
+          let mouth = false;
+          if (st === 'lunge') { base = 44; tier = 1.0; mouth = true; }
+          else if (st === 'windup') { base = 38; tier = 1.0; mouth = true; }
+          else if (st === 'stunned') {
+            if (stink || c.defeated) { base = 31; tier = 0.92; }
+            else { base = 24; tier = 0.84; }
+            mouth = true;
+          }
+          else if (st === 'recover') { base = 21; tier = 0.72; mouth = true; }
+          else if (st === 'chase') { base = 19; tier = 0.62; }
+          else if (st === 'stir') { base = 12; tier = 0.45; }
+          else if (st === 'patrol') { base = 6; tier = 0.32; }
+          else if (st === 'idle') { base = 4; tier = 0.28; }
+          const score = base - dp * (base >= 19 ? 1.05 : 1.45);
+          if (dp < 15 && score > bestScore) {
             bestScore = score;
             bestCroc = c;
+            bestTier = tier;
+            bestMouth = mouth;
           }
         }
         if (bestCroc) {
-          const st = bestCroc.state;
-          const hotCroc = st === 'lunge' || st === 'windup';
-          const pt = hotCroc ? bestCroc.getMouthWorld(_opAim) : bestCroc.getCoreWorld(_opAim);
+          const pt = bestMouth ? bestCroc.getMouthWorld(_opAim) : bestCroc.getCoreWorld(_opAim);
           aim = {
             x: pt.x,
-            y: lerp(1.05, pt.y, 0.6),
+            y: lerp(1.05, pt.y, bestTier >= 0.8 ? 0.7 : 0.55),
             z: pt.z,
-            k: hotCroc ? 1 : st === 'chase' ? 0.72 : 0.42,
+            k: bestTier,
           };
           // Если крокодил уже летит на героя, камера считает это опасностью, даже если он не рядом с оператором
-          if (hotCroc && dMin > 5) {
+          if (bestTier >= 1 && !danger) {
             danger = { x: bestCroc.x, z: bestCroc.z };
           }
         }
-        // Селфи раз в 15 с: оператор заранее, за 2 с, неспешно уходит вперёд, в окно
-        // 2.6-5.0 с снимает крупный план, потом возвращается за спину. Всё остальное время
-        // он держится сзади, поэтому камера не мечется вокруг героя.
-        const cyc = time % 15;
-        selfie = calmFront && cyc >= 2.6 && cyc < 5.0;
-        front = calmFront && cyc >= 0.6 && cyc < 5.0;
+        // Селфи раз в 24 с: оператор заранее, неспешно уходит вперёд, в короткое окно
+        // снимает крупный план, потом возвращается за спину. Остальное время он сзади,
+        // поэтому камера не мечется вокруг героя.
+        const cyc = time % 24;
+        selfie = calmFront && cyc >= 2.4 && cyc < 4.0;
+        front = calmFront && cyc >= 0.8 && cyc < 4.3;
       }
       // Селфи-режим: пока герой позирует у спящего, оператор сам выбирает ракурс —
       // бежит встать сбоку от пары так, чтобы попасть в боковой кадр, и снимает с поднятого телефона
@@ -7041,14 +7066,18 @@ export class Game {
         return false;
       }
     }
-    let idx = Math.floor(Math.random() * lines.length);
-    if (lines.length > 1 && this._opPick[kind] === idx) idx = (idx + 1) % lines.length;
+    // Текст и озвучка подбираются парой: записанные файлы могли отстать от текущего
+    // списка реплик, поэтому operatorLinePlan даёт строку и номер файла, где она реально звучит
+    const plan = operatorLinePlan(kind, lines, getLang());
+    let idx = Math.floor(Math.random() * plan.length);
+    if (plan.length > 1 && this._opPick[kind] === idx) idx = (idx + 1) % plan.length;
     this._opPick[kind] = idx;
-    const line = lines[idx];
+    const pick = plan[idx];
+    const line = pick.text;
     this._opLast = now;
     this._opKindAt[kind] = now;
     this.pushChat(line, false, TEXTS.tiktok.operatorName);
-    this._operatorSpeak(line, kind, idx);
+    this._operatorSpeak(line, kind, pick.idx);
     return true;
   }
 

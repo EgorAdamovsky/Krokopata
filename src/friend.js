@@ -14,23 +14,23 @@ import { createShovelModel } from './shovelModel.js';
 const POOL = ARENA.pool;
 // В бою и на бегу оператор держится сзади-справа на почтительном расстоянии, чтобы не лезть
 // под руку и не толкаться в кадре, а в покое изредка выходит вперёд-справа и снимает крупным планом.
-const BEHIND_RIGHT = 4.1;
-const BEHIND_BACK = 4.6;
-const FRONT_DIST = 4.9;
+const BEHIND_RIGHT = 5.0;
+const BEHIND_BACK = 5.6;
+const FRONT_DIST = 6.0;
 const FRONT_ANGLE = 0.58;
 // Куда смотрит камера друга относительно игрока: чуть вперёд по взгляду,
 // но не настолько, чтобы герой уезжал к краю узкого кадра 9:16.
-const BEHIND_LEAD = 0.24;
+const BEHIND_LEAD = 0.28;
 const FRONT_LEAD = 0.1;
 // Оператор не перебегает сквозь героя: обходит его на таком расстоянии.
-const OP_PLAYER_CLEAR = 2.0;
+const OP_PLAYER_CLEAR = 2.4;
 // Запас в кадре: взгляд не уводится от героя дальше, чем на половину кадра минус
 // половина его силуэта (плечи с лопатой и рост), поэтому герой целиком остаётся в кадре.
 const HERO_HALF_W = 0.42;
 const HERO_HALF_H = 0.82;
 const HERO_FRAME_K = 0.84;
 // Плавное время смены стороны (слева/справа от героя), секунд.
-const SIDE_SWITCH_T = 2.6;
+const SIDE_SWITCH_T = 4.0;
 // На вступительном перелазе герой лезет через пролёт левее центрального столба,
 // а оператор бежит следом за ним и забирается в вольер тем же пролётом (см. beginClimb в game.js).
 const FRIEND_BOUND = ARENA.playerBound + 0.5;
@@ -46,10 +46,10 @@ const FRIEND_ZOOM = [
 const FRIEND_ZOOM_BASE = 1;
 const FRIEND_ZOOM_HYST = 1.0;
 // Минимальная пауза между переключениями ступеней: камера не дёргается на границе
-const FRIEND_ZOOM_HOLD = 4.2;
+const FRIEND_ZOOM_HOLD = 3.2;
 // Новая ступень должна продержаться столько секунд, прежде чем телефон её примет:
 // короткие всплески прицела и опасности не дёргают зум
-const FRIEND_ZOOM_DELAY = 1.1;
+const FRIEND_ZOOM_DELAY = 0.9;
 // В режиме яиц ступени идут за героем у сумки: переключение чуть быстрее и пауза короче
 const FRIEND_BAG_ZOOM_DELAY = 0.45;
 const FRIEND_BAG_ZOOM_HOLD = 0.8;
@@ -80,8 +80,8 @@ const FRIEND_AWB_AE = {
   storm: [0.66, 1.24],
 };
 // Пружина зуму: телефон плавно доводит ступень за ~0.4 с почти без перелёта
-const ZOOM_SPRING_K = 110;
-const ZOOM_SPRING_C = 21.0;
+const ZOOM_SPRING_K = 78;
+const ZOOM_SPRING_C = 18.5;
 // Гибель героя в записи: друг пятится, ругается по чату, бежит к забору, а если
 // за ним погнался крокодил, оборачивается и получает укус. Телефон падает на песок.
 export const DEATH = {
@@ -391,9 +391,9 @@ function clampToArena(x, z, out) {
 }
 
 // Безопасные дистанции оператора до крокодилов: бодрствующий опаснее спящего
-const OP_AWAKE_NEAR = 4.2;
-const OP_ASLEEP_NEAR = 2.4;
-const OP_TOUCH = 1.5;
+const OP_AWAKE_NEAR = 4.8;
+const OP_ASLEEP_NEAR = 3.0;
+const OP_TOUCH = 2.2;
 const SAFE_RINGS = [1.6, 2.6, 3.5];
 const SAFE_DIRS = 8;
 
@@ -415,12 +415,12 @@ function pickSafeSpot(bx, bz, px, pz, dangers, curX, curZ, prevX, prevZ, crowd, 
       if (!spotValid(cx0, cz0)) continue;
       let cost = radius * 0.55;
       const dh = Math.hypot(cx0 - px, cz0 - pz);
-      if (dh > 7.5) cost += (dh - 7.5) * 0.9;
-      if (dh < 3.2) cost += (3.2 - dh) * 1.6;
+      if (dh > 9.0) cost += (dh - 9.0) * 0.9;
+      if (dh < 4.0) cost += (4.0 - dh) * 1.6;
       // Сильная привязка к прошлой точке: оператор не перебегает с места на место
       // из-за каждого шевеления крокодила, а камера не дёргается
-      if (prevX !== null) cost += Math.hypot(cx0 - prevX, cz0 - prevZ) * 0.55;
-      cost += Math.hypot(cx0 - curX, cz0 - curZ) * 0.14;
+      if (prevX !== null) cost += Math.hypot(cx0 - prevX, cz0 - prevZ) * 1.0;
+      cost += Math.hypot(cx0 - curX, cz0 - curZ) * 0.06;
       for (let j = 0; j < dangers.length; j++) {
         const d = dangers[j];
         const need = (d.asleep ? OP_ASLEEP_NEAR : OP_AWAKE_NEAR) + awakeExtra + (d.hot ? 0.6 : 0);
@@ -1030,7 +1030,7 @@ export function createFriend(scene) {
       // На паузе и в отчёте остаётся там, где его застали.
       if (!info.frozen) {
         const wantFront = info.front ? 1 : 0;
-        const fkRate = wantFront > this.frontK ? 1.6 : 1.9;
+        const fkRate = wantFront > this.frontK ? 1.0 : 1.25;
         this.frontK += (wantFront - this.frontK) * (1 - Math.exp(-stepDt * fkRate));
         if (Math.abs(this.frontK - wantFront) < 0.004) this.frontK = wantFront;
       }
@@ -1074,7 +1074,7 @@ export function createFriend(scene) {
               targetSpot(p.x, p.z, p.yaw, -this.side, fkUse, frontAngle, _spotTry);
               if (spotValid(_spotTry.x, _spotTry.z)) {
                 this.side = -this.side;
-                this.sideCooldown = 1.6;
+                this.sideCooldown = 3.2;
               }
             }
             targetSpot(p.x, p.z, p.yaw, this.sideK, fkUse, frontAngle, _spot);
@@ -1112,8 +1112,12 @@ export function createFriend(scene) {
         const dx = _spot.x - this.x;
         const dz = _spot.z - this.z;
         const dist = Math.hypot(dx, dz);
-        const maxSpeed = evading ? 6.2 : dist > 7.0 ? 6.4 : 4.0;
-        const want = clamp(dist * (evading ? 3.0 : 2.2), 0, maxSpeed);
+        // Спокойный шаг, когда выходит вперёд за селфи или возвращается назад;
+        // в остальное время скорость подстраивается под шаг героя: при беге (4.6 м/с)
+        // оператор догоняет без рывков, а при остановке плавно замедляется
+        const frontMove = this.frontK > 0.08;
+        const maxSpeed = evading ? 5.0 : frontMove ? 3.2 : 5.4;
+        const want = clamp(dist * (evading ? 2.6 : frontMove ? 1.35 : 2.4), 0, maxSpeed);
         let dvx = 0;
         let dvz = 0;
         if (dist > 0.04 && want > 0.05) {
@@ -1125,12 +1129,12 @@ export function createFriend(scene) {
           let pushed = 0;
           for (let i = 0; i < dangers.length; i++) {
             const d = dangers[i];
-            const need = (d.asleep ? 2.1 : 3.1) + (crowdNear >= 2 && !d.asleep ? 0.5 : 0);
+            const need = (d.asleep ? 2.7 : 3.7) + (crowdNear >= 2 && !d.asleep ? 0.5 : 0);
             const ox = this.x - d.x;
             const oz = this.z - d.z;
             const pd = Math.hypot(ox, oz) || 0.01;
             if (pd < need) {
-              const push = ((need - pd) / need) * (evading ? 5.4 : 3.6);
+              const push = ((need - pd) / need) * (evading ? 4.4 : 2.8);
               dvx += (ox / pd) * push;
               dvz += (oz / pd) * push;
               pushed = Math.max(pushed, push);
@@ -1145,7 +1149,7 @@ export function createFriend(scene) {
           const pd = Math.hypot(ox, oz) || 0.01;
           const soft = OP_PLAYER_CLEAR + 0.55;
           if (pd < soft) {
-            const push = ((soft - pd) / soft) * 4.6;
+            const push = ((soft - pd) / soft) * 3.4;
             dvx += (ox / pd) * push;
             dvz += (oz / pd) * push;
           }
@@ -1155,7 +1159,7 @@ export function createFriend(scene) {
           dvx *= maxSpeed / dmag;
           dvz *= maxSpeed / dmag;
         }
-        const accel = 1 - Math.exp(-moveDt * 4.6);
+        const accel = 1 - Math.exp(-moveDt * 3.2);
         this.vx += (dvx - this.vx) * accel;
         this.vz += (dvz - this.vz) * accel;
         if (Math.abs(this.vx) < 0.01) this.vx = 0;
@@ -1193,7 +1197,7 @@ export function createFriend(scene) {
         ? follow.yaw
         : yawPlayer + wrapAngle(yawMove - yawPlayer) * runK * 0.45;
       const prevYaw = this.yaw;
-      this.yaw += wrapAngle(wantYaw - this.yaw) * (1 - Math.exp(-stepDt * (follow ? 14 : 9)));
+      this.yaw += wrapAngle(wantYaw - this.yaw) * (1 - Math.exp(-stepDt * (follow ? 14 : 6.5)));
       const turnRate = stepDt > 0 ? wrapAngle(this.yaw - prevYaw) / stepDt : 0;
 
       // Перелаз оператора следом за героем: те же фазы, что у героя, но без лопаты
@@ -1369,7 +1373,7 @@ export function createFriend(scene) {
       // Селфи: в покое оператор время от времени вытягивает палку подальше и берёт в кадр себя
       const selfieWant = !follow && info.selfie ? 1 : 0;
       if (!info.frozen) {
-        this.selfieK += (selfieWant - this.selfieK) * (1 - Math.exp(-stepDt * 2.6));
+        this.selfieK += (selfieWant - this.selfieK) * (1 - Math.exp(-stepDt * 2.0));
         if (Math.abs(this.selfieK - selfieWant) < 0.003) this.selfieK = selfieWant;
       }
       const selfie = this.selfieK;
@@ -1377,8 +1381,8 @@ export function createFriend(scene) {
       const aim = !follow ? info.aim || null : null;
       const aimK = aim ? clamp(aim.k || 0, 0, 1) : 0;
       const dangerNear = !follow && info.danger && !info.front ? 1 : 0;
-      this.aimK += (aimK - this.aimK) * (1 - Math.exp(-stepDt * 4.2));
-      this.fearK += (dangerNear - this.fearK) * (1 - Math.exp(-stepDt * 3.2));
+      this.aimK += (aimK - this.aimK) * (1 - Math.exp(-stepDt * 3.2));
+      this.fearK += (dangerNear - this.fearK) * (1 - Math.exp(-stepDt * 2.4));
       const ak = clamp(this.aimK, 0, 1);
       const fear = clamp(this.fearK, 0, 1);
       // Съёмка без внезапных ошибок: камера не теряет фокус, не перепановывает и не ныряет.
@@ -1387,14 +1391,14 @@ export function createFriend(scene) {
         !follow && !spotInfo && !info.frozen && !info.dead && !climbing &&
         info.mode === 'playing' && selfie < 0.05 && ak < 0.3 && aimK < 0.3 && !dangerNear && fear < 0.4;
       const calmWant = canCalm ? 1 : 0;
-      this.orbitK += (calmWant - this.orbitK) * (1 - Math.exp(-stepDt * 0.8));
+      this.orbitK += (calmWant - this.orbitK) * (1 - Math.exp(-stepDt * 0.6));
       const orbit = clamp(this.orbitK, 0, 1);
-      const swayX = Math.sin(time * 0.23) * 0.03 * orbit;
-      const swayZ = (Math.sin(time * 0.31 + 0.8) * 0.02 - 0.02) * orbit;
+      const swayX = Math.sin(time * 0.23) * 0.018 * orbit;
+      const swayZ = (Math.sin(time * 0.31 + 0.8) * 0.012 - 0.012) * orbit;
       // Дыхание зумом убрано: ступени зума на телефоне стоят на месте, пока оператор сам не переключит
 
       // Когда герой лезет наверх, оператор чуть поднимает телефон, чтобы видеть его поверх жерди
-      const bounce = Math.abs(Math.sin(this.phase)) * 0.012 * this.moveK;
+      const bounce = Math.abs(Math.sin(this.phase)) * 0.008 * this.moveK;
       camera.position.set(
         CAM_HOME.x + selfie * 0.12 + Math.sin(time * 0.9) * 0.004 + swayX,
         CAM_HOME.y + clamp(lift * 0.26, 0, 0.45) + selfie * 0.24 + bounce + Math.sin(time * 1.4) * 0.002,
@@ -1406,24 +1410,24 @@ export function createFriend(scene) {
           ? follow.lead
           : climbing ? 0.02 : BEHIND_LEAD + (FRONT_LEAD - BEHIND_LEAD) * fk;
       // Камера стабильнее: лёгкий дрейф в покое, дрожь усиливается только у пасти
-      const shake = 0.18 + ak * 0.45 + fear * 0.4;
+      const shake = 0.10 + ak * 0.30 + fear * 0.24;
       let lookX = p.x + fwdX * lead
-        + Math.sin(time * 1.1) * 0.007 + Math.sin(time * 2.7 + 1.3) * 0.003 * (0.4 + ak)
-        + Math.sin(time * 7.1) * 0.004 * shake + Math.sin(time * 12.7 + 1.3) * 0.0018 * shake
-        + Math.sin(time * 23.3 + 0.4) * 0.003 * ak
-        + clamp(this.vx, -6, 6) * 0.004;
+        + Math.sin(time * 1.1) * 0.005 + Math.sin(time * 2.7 + 1.3) * 0.002 * (0.4 + ak)
+        + Math.sin(time * 7.1) * 0.0025 * shake + Math.sin(time * 12.7 + 1.3) * 0.0010 * shake
+        + Math.sin(time * 23.3 + 0.4) * 0.002 * ak
+        + clamp(this.vx, -6, 6) * 0.0022;
       let lookY = 1.06 - cr * 0.38 + lift * 1.02
-        + Math.sin(time * 1.3 + 0.7) * 0.006 + Math.sin(time * 8.3 + 0.7) * 0.004 * shake + Math.sin(time * 15.1) * 0.0015 * shake;
+        + Math.sin(time * 1.3 + 0.7) * 0.004 + Math.sin(time * 8.3 + 0.7) * 0.0025 * shake + Math.sin(time * 15.1) * 0.0010 * shake;
       let lookZ = p.z + fwdZ * lead
-        + Math.sin(time * 1.4 + 2.1) * 0.007 + Math.sin(time * 2.9 + 2.1) * 0.003 * (0.4 + ak)
-        + Math.sin(time * 6.1 + 2.1) * 0.004 * shake + Math.sin(time * 24.7 + 1.9) * 0.003 * ak
-        + clamp(this.vz, -6, 6) * 0.004;
+        + Math.sin(time * 1.4 + 2.1) * 0.005 + Math.sin(time * 2.9 + 2.1) * 0.002 * (0.4 + ak)
+        + Math.sin(time * 6.1 + 2.1) * 0.0025 * shake + Math.sin(time * 24.7 + 1.9) * 0.002 * ak
+        + clamp(this.vz, -6, 6) * 0.0022;
       if (aim && ak > 0.01) {
         // Наводится на крокодила, но не больше чем наполовину: герой остаётся в кадре
-        const aimMix = ak * 0.6;
-        lookX = mix(lookX, aim.x + Math.sin(time * 21.1) * 0.018 * ak, aimMix);
-        lookY = mix(lookY, aim.y + Math.sin(time * 18.3 + 0.6) * 0.012 * ak, aimMix);
-        lookZ = mix(lookZ, aim.z + Math.sin(time * 19.7 + 1.2) * 0.018 * ak, aimMix);
+        const aimMix = ak * 0.62;
+        lookX = mix(lookX, aim.x + Math.sin(time * 21.1) * 0.010 * ak, aimMix);
+        lookY = mix(lookY, aim.y + Math.sin(time * 18.3 + 0.6) * 0.007 * ak, aimMix);
+        lookZ = mix(lookZ, aim.z + Math.sin(time * 19.7 + 1.2) * 0.010 * ak, aimMix);
       }
       if (selfie > 0.01) {
         // Селфи: взгляд уходит между лицом оператора и героем, оба в кадре
@@ -1475,7 +1479,7 @@ export function createFriend(scene) {
         this.camOY = _lookC.y - anchorY;
         this.camOZ = _lookC.z - p.z;
       } else {
-        const followK = 1 - Math.exp(-stepDt * (4.8 + ak * 1.2 + selfie * 0.8));
+        const followK = 1 - Math.exp(-stepDt * (4.2 + ak * 1.0 + selfie * 0.6));
         this.camOX += (_lookC.x - p.x - this.camOX) * followK;
         this.camOY += (_lookC.y - anchorY - this.camOY) * followK;
         this.camOZ += (_lookC.z - p.z - this.camOZ) * followK;
@@ -1488,12 +1492,12 @@ export function createFriend(scene) {
       camera.lookAt(this.camX, this.camY, this.camZ);
       // Наклон мягкий, сглаженный: без дрожи от каждого шага
       const wantRoll =
-        Math.sin(time * 1.1) * 0.004 * (1 + ak) +
-        Math.sin(this.phase) * 0.007 * this.moveK +
-        clamp(speed / 8, 0, 1) * 0.004 +
-        Math.sin(time * 13.1) * 0.002 * ak +
-        selfie * Math.sin(time * 1.6) * 0.014;
-      this.camRoll += (wantRoll - this.camRoll) * (1 - Math.exp(-stepDt * 3.0));
+        Math.sin(time * 1.1) * 0.0025 * (1 + ak) +
+        Math.sin(this.phase) * 0.004 * this.moveK +
+        clamp(speed / 8, 0, 1) * 0.002 +
+        Math.sin(time * 13.1) * 0.001 * ak +
+        selfie * Math.sin(time * 1.6) * 0.008;
+      this.camRoll += (wantRoll - this.camRoll) * (1 - Math.exp(-stepDt * 2.2));
       camera.rotateZ(this.camRoll);
       // Зум как на телефоне: оператор сам выбирает ступень по сцене, но переключает её,
       // только когда новая цель продержалась ~0.75 с, и держит ступень паузой после смены.
@@ -1506,7 +1510,9 @@ export function createFriend(scene) {
         const bagDist = Math.hypot(p.x - this.x, p.z - this.z);
         const eggFov = clamp(52 - Math.max(0, bagDist - 3) * 1.55, 27.4, 52);
         wantIdx = zoomStepFor(this.zoomIdx, eggFov);
-      } else if (aim && ak > 0.8) {
+      } else if (aim && aimK > 0.8) {
+        // Ориентируемся на цель оператора (замах/выпад), а не на сглаженный aimK:
+        // иначе 1.5x включался бы уже после удара, когда крокодил уходит в recover
         wantIdx = 2;
       } else if (selfie > 0.5 || fear > 0.75) {
         wantIdx = 0;
@@ -1529,9 +1535,11 @@ export function createFriend(scene) {
         this.zoomChanged += 1;
         refocusHit = true;
       }
-      if (refocusHit) this.refocusK = 1;
+      // Перефокус после смены ступени зуму: короткая «дымка» объектива (пик мягче,
+      // собирает резкость за ~0.4 с), иначе зум на замах/выпад приходит на весь удар размытым
+      if (refocusHit) this.refocusK = 0.45;
       else {
-        this.refocusK *= Math.exp(-stepDt * 2.8);
+        this.refocusK *= Math.exp(-stepDt * 6.5);
         if (this.refocusK < 0.008) this.refocusK = 0;
       }
       // Пружина зуму: быстрый довод до ступени с лёгким перелётом, как у объектива телефона.
