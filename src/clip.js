@@ -57,15 +57,6 @@ const STAMP_EMOJI = {
 
 const CONFETTI_COLORS = ['#ffe600', '#00f2ea', '#ff4d6d', '#50fa7b', '#ffffff', '#ff9f1c'];
 
-// Рабочие векторы камеры-реакции: лицо оператора в углу ролика
-const _facePos = new THREE.Vector3();
-const _faceQ = new THREE.Quaternion();
-const _faceFwd = new THREE.Vector3();
-const _faceUp = new THREE.Vector3();
-const _faceRight = new THREE.Vector3();
-const _faceLook = new THREE.Vector3();
-const _faceCamPos = new THREE.Vector3();
-
 /** Малый детерминированный генератор: монтаж должен выглядеть одинаково при повторном просмотре кадров. */
 function seeded(seed) {
   let a = seed >>> 0;
@@ -146,13 +137,6 @@ export class ClipRecorder {
     this.isNight = null;
     // Налобный фонарик: создаётся при первом ночном кадре в режиме 'head'
     this._headLamp = null;
-    // Камера-реакция: окошко с лицом оператора в углу ролика (кадр, буфер и мягкая подсветка лица).
-    // Само лицо перерисовываем реже ролика, ~10 раз в секунду: оно двигается медленно,
-    // а второй рендер сцены на каждом кадре записи заметно дороже
-    this._faceCam = null;
-    this._faceLight = null;
-    this._faceCv = null;
-    this._faceT = 1;
 
     this.supported =
       typeof MediaRecorder !== 'undefined' &&
@@ -201,9 +185,6 @@ export class ClipRecorder {
 
   /** Сброс всего монтажного состояния: импульсы, стикеры, мемы, конфетти, глитч. */
   _resetEdit() {
-    // Окошко лица оператора: сбрасываем буфер, чтобы новая запись не началась с кадра прошлой
-    this._faceCv = null;
-    this._faceT = 1;
     this._pulse = 0;
     this._pulseColor = '#ffe600';
     this._fxT = 0;
@@ -226,9 +207,10 @@ export class ClipRecorder {
     this._tmpA = null;
     this._tmpB = null;
     this._tmpS = null;
-    // Зерно плёнки и сканлайны: тайл создаётся один раз
+    // Зерно плёнки и сканлайны: тайл и готовая картинка полос создаются один раз
     this._grainTile = null;
     this._grainPat = null;
+    this._scanCv = null;
     // Вспышка затвора на селфи-кадре
     this._selfieFlash = 0;
   }
@@ -618,7 +600,7 @@ export class ClipRecorder {
     const hint = Number(durHint);
     const dur =
       hint > 0
-        ? Math.min(5.2, Math.max(0.9, hint))
+        ? Math.max(0.9, hint)
         : Math.min(2.9, Math.max(1.5, 0.78 + words.length * 0.24));
     const style = LINE_STYLES[this._lineSeq % LINE_STYLES.length];
     this._lineSeq += 1;
@@ -633,7 +615,38 @@ export class ClipRecorder {
       }
     }
     if (keyIdx < 0) keyIdx = 0;
-    this._line = { text: s, words, keyIdx, t: 0, dur, style };
+    // Моменты появления слов: по слогам и с паузой на знаках препинания, а не поровну.
+    // Так подсветка «звучащего» слова ближе к живой речи, темп которой зависит от длины слов.
+    const units = words.map((word) => {
+      const vowels = word.toLowerCase().match(/[аеёиоуыэюяіўaeiouy]+/g);
+      const syl = Math.max(1, vowels ? vowels.length : 1);
+      const tail = /[.!?…]$/.test(word) ? 2.2 : /[,;:—–-]$/.test(word) ? 1.3 : 0;
+      return 1.1 + syl * 0.62 + Math.min(4, word.length) * 0.07 + tail;
+    });
+    const total = units.reduce((a, b) => a + b, 0) || 1;
+    const span = dur * 0.9;
+    const at = [];
+    let acc = 0;
+    for (const u of units) {
+      at.push((acc / total) * span);
+      acc += u;
+    }
+    // Время субтитра идёт по стенным часам, как и звук в WebAudio: кадры записи могут
+    // запаздывать, а речь нет, поэтому привязанный к кадрам таймер уплывал от голоса.
+    this._line = { text: s, words, keyIdx, t: 0, t0: performance.now(), dur, style, at, lay: null };
+  }
+
+  /** Сколько секунд прошло с показа текущего субтитра (по стенным часам). */
+  _lineTime(line = this._line) {
+    if (!line) return 0;
+    return Math.max(0, (performance.now() - line.t0) / 1000);
+  }
+
+  /** Сколько ещё держится текущий субтитр ролика, с (для voiceTail и дожидания конца записи). */
+  lineLeft() {
+    const line = this._line;
+    if (!line) return 0;
+    return Math.max(0, line.dur - this._lineTime(line));
   }
 
   /** Убрать субтитр с кадра (при сбросе записи). */
@@ -791,6 +804,8 @@ export class ClipRecorder {
     this._frame += 1;
     this._hitT += usedDt;
     const line = this._line;
+    // Субтитр живёт по стенным часам: обновляем его время перед расчётом входных эффектов
+    if (line) line.t = this._lineTime(line);
     const entryK = line && line.t < 0.34 ? Math.exp(-line.t * 8.5) : 0;
     this._pulse = Math.max(0, (this._pulse || 0) * Math.exp(-usedDt * 6.2));
     const pulse = this._pulse || 0;
@@ -927,9 +942,6 @@ export class ClipRecorder {
       ctx.restore();
     }
 
-    // Реакция оператора: в углу ролика маленькое окошко с его лицом, которое комментирует происходящее
-    if (!headMode) this._drawFaceCam(ctx, w, h, usedDt, entryK);
-
     // Плёночное зерно и сканлайны поверх картинки: кадр выглядит как живая съёмка с камеры
     this._drawGrain(ctx, w, h);
 
@@ -947,7 +959,7 @@ export class ClipRecorder {
       ctx.fillRect(0, 0, w, h);
       ctx.restore();
     }
-    this._drawLine(ctx, w, h, usedDt);
+    this._drawLine(ctx, w, h);
 
     // Адаптивная частота: если кадр ролика с рендером и текстом занял слишком много, снижаем FPS записи
     const cost = (typeof performance !== 'undefined' ? performance.now() : 0) - t0;
@@ -956,148 +968,6 @@ export class ClipRecorder {
     } else if (cost < 5) {
       this.capInterval = Math.max(CAPTURE_STEP, interval * 0.94);
     }
-  }
-
-  /**
-   * Реакция оператора в углу ролика: второй мини-рендер сцены с камеры перед его лицом
-   * и вклейка квадратного окошка в левый верхний угол кадра. Когда оператор говорит,
-   * рамка окошка вспыхивает цветом акцента и чуть дёргается на входе реплики.
-   */
-  _drawFaceCam(ctx, w, h, dt, entryK) {
-    const { renderer, scene, friend, avatar, viewmodel } = this;
-    if (!renderer || !scene || !friend || !friend.group || !friend.head || !avatar || !viewmodel) return;
-    const gl = renderer.domElement;
-    const sw = gl.width;
-    const sh = gl.height;
-    if (!sw || !sh) return;
-    // Лицо обновляем ~10 раз в секунду: между обновлениями показываем прошлый кадр,
-    // а рамка и субтитры при этом продолжают жить с частотой ролика (метод зовётся каждый кадр)
-    const needFace = !this._faceCv || !this._faceCam || (this._faceT += dt) >= 0.1;
-    if (needFace) this._faceT = 0;
-    // Окошко чуть меньше трети ширины кадра, как вставка-реакция в коротких видео
-    const side = Math.max(48, Math.round(w * 0.3));
-    if (needFace) {
-    const scale = Math.min(1, sw / w, sh / h);
-    const fs = Math.max(40, Math.round(side * scale));
-    const pr = renderer.getPixelRatio() || 1;
-    // Свободное место в GL-буфере: справа от основного кадра или над ним.
-    // Если экран совсем маленький, рисуем поверх: основной кадр уже скопирован в 2D-канвас
-    const rw = Math.max(1, Math.floor(w * scale));
-    const rh = Math.max(1, Math.floor(h * scale));
-    let gx = 0;
-    let gy = 0;
-    if (sw - rw >= fs) gx = sw - fs;
-    else if (sh - rh >= fs) gy = rh;
-
-    if (!this._faceCam) {
-      this._faceCam = new THREE.PerspectiveCamera(34, 1, 0.05, 60);
-      // Мягкая подсветка лица: в сумерках и ночью оператора иначе почти не видно
-      this._faceLight = new THREE.PointLight(0xffe2c4, 1.7, 4.5, 2);
-      this._faceLight.position.set(0.12, 0.16, 0.12);
-      this._faceCam.add(this._faceLight);
-      this._faceLight.visible = false;
-    }
-    const fc = this._faceCam;
-    const faceLight = this._faceLight;
-
-    // Камера ставится перед лицом по направлению головы оператора: куда он смотрит,
-    // туда и снимает, поэтому в окошке всегда его лицо, а не затылок
-    const head = friend.head;
-    head.updateWorldMatrix(true, false);
-    _facePos.setFromMatrixPosition(head.matrixWorld);
-    _faceQ.setFromRotationMatrix(head.matrixWorld);
-    _faceFwd.set(0, 0, -1).applyQuaternion(_faceQ).normalize();
-    _faceUp.set(0, 1, 0).applyQuaternion(_faceQ).normalize();
-    _faceRight.set(1, 0, 0).applyQuaternion(_faceQ).normalize();
-    // Глаза и нос находятся чуть выше основания головы: смотрим на центр лица
-    _faceLook.copy(_facePos).addScaledVector(_faceUp, 0.15).addScaledVector(_faceFwd, 0.04);
-    _faceCamPos.copy(_facePos)
-      .addScaledVector(_faceUp, 0.17)
-      .addScaledVector(_faceFwd, 1.02)
-      .addScaledVector(_faceRight, -0.05);
-    fc.position.copy(_faceCamPos);
-    fc.up.copy(_faceUp);
-    fc.lookAt(_faceLook);
-    fc.updateMatrixWorld(true);
-
-    // На время мини-рендера: оператор и герой видны, лопата от первого лица скрыта.
-    // Карта теней уже посчитана основным кадром, поэтому второй раз её не пересчитываем
-    const vmWas = viewmodel.root.visible;
-    const frWas = friend.group.visible;
-    const avWas = avatar.group.visible;
-    viewmodel.root.visible = false;
-    friend.group.visible = true;
-    avatar.group.visible = true;
-    const scissorWas = renderer.getScissorTest();
-    const shadowAuto = renderer.shadowMap.autoUpdate;
-    renderer.shadowMap.autoUpdate = false;
-    renderer.setScissorTest(true);
-    renderer.setViewport(gx / pr, gy / pr, fs / pr, fs / pr);
-    renderer.setScissor(gx / pr, gy / pr, fs / pr, fs / pr);
-    faceLight.visible = true;
-    renderer.render(scene, fc);
-    faceLight.visible = false;
-    renderer.setScissorTest(scissorWas);
-    renderer.setViewport(0, 0, sw / pr, sh / pr);
-    renderer.shadowMap.autoUpdate = shadowAuto;
-    viewmodel.root.visible = vmWas;
-    friend.group.visible = frWas;
-    avatar.group.visible = avWas;
-
-    // Кадр из GL-буфера копируем в маленький 2D-канвас, чтобы вклеить в ролик
-    let fcv = this._faceCv;
-    if (!fcv || fcv.width !== fs || fcv.height !== fs) {
-      fcv = document.createElement('canvas');
-      fcv.width = fs;
-      fcv.height = fs;
-      this._faceCv = fcv;
-    }
-    const fctx = fcv.getContext('2d');
-    if (!fctx) return;
-    fctx.globalCompositeOperation = 'copy';
-    try {
-      fctx.drawImage(gl, gx, sh - gy - fs, fs, fs, 0, 0, fs, fs);
-    } catch {
-      return;
-    }
-    }
-    if (!this._faceCv) return;
-
-    // Вклейка в левый верхний угол: скруглённая рамка, тень, вспышка рамки на реплике оператора
-    const line = this._line;
-    const speaking = !!line && line.t > 0.02 && line.t < line.dur - 0.06;
-    const k = w / 540;
-    const margin = Math.round(w * 0.03);
-    const rad = side * 0.14;
-    const pop = 1 + 0.05 * clamp(entryK, 0, 1);
-    const ds = side * pop;
-    const dx = margin + (side - ds) / 2;
-    const dy = margin + (side - ds) / 2;
-    const accent = line ? line.style.accent : '#00f2ea';
-    ctx.save();
-    // Мягкая тень под окошком, чтобы оно читалось на любом фоне
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
-    ctx.shadowBlur = 14 * k;
-    ctx.shadowOffsetY = 4 * k;
-    ctx.fillStyle = '#0b0b10';
-    roundRect(ctx, dx, dy, ds, ds, rad * pop);
-    ctx.fill();
-    ctx.shadowColor = 'transparent';
-    ctx.shadowBlur = 0;
-    ctx.shadowOffsetY = 0;
-    ctx.save();
-    roundRect(ctx, dx, dy, ds, ds, rad * pop);
-    ctx.clip();
-    ctx.drawImage(this._faceCv, dx, dy, ds, ds);
-    ctx.restore();
-    // Рамка: белая в покое, в цвет акцента и с лёгкой пульсацией, пока оператор говорит
-    ctx.lineJoin = 'round';
-    ctx.lineWidth = Math.max(2, side * (speaking ? 0.026 : 0.018));
-    ctx.strokeStyle = speaking ? accent : 'rgba(255, 255, 255, 0.82)';
-    if (speaking) ctx.globalAlpha = 0.82 + 0.18 * Math.sin((this._fxT || 0) * 9);
-    roundRect(ctx, dx, dy, ds, ds, rad * pop);
-    ctx.stroke();
-    ctx.restore();
   }
 
   /** Тёплый блик налобного фонарика в ночном кадре с камеры на лбу героя. */
@@ -1576,10 +1446,12 @@ export class ClipRecorder {
    * звучащее сейчас слово подсвечено караоке-плашкой, ключевое выделено цветом и росчерком.
    * Без подписи «оператор»: голос за кадром читается сам по себе, как в коротких видео.
    */
-  _drawLine(ctx, w, h, dt = CAPTURE_STEP) {
+  _drawLine(ctx, w, h) {
     const line = this._line;
     if (!line) return;
-    line.t += dt;
+    // Время субтитра идёт по стенным часам, как и звук в WebAudio: даже если кадры записи
+    // запаздывают или идут реже 20 раз в секунду, слова не отстают от голоса.
+    line.t = this._lineTime(line);
     if (line.t >= line.dur) {
       this._line = null;
       return;
@@ -1607,48 +1479,59 @@ export class ClipRecorder {
       ctx.restore();
     }
 
-    // Крупный жирный шрифт, как в современном монтаже: короткие фразы заметно больше длинных
-    const maxW = w - S(64);
-    let fontSize = S(words.length <= 2 ? 54 : words.length <= 4 ? 46 : 38);
-    let lines = [];
-    for (let pass = 0; pass < 8; pass += 1) {
-      ctx.font = `900 ${fontSize}px ${family}`;
-      lines = [];
-      let cur = [];
-      let curW = 0;
-      // Между словами запас на пружинку и увеличение ключевого слова: иначе соседние слова наскакивают друг на друга
-      const sp = ctx.measureText(' ').width * 1.18;
-      for (let i = 0; i < words.length; i += 1) {
-        const ww = ctx.measureText(words[i]).width;
-        const slot = ww * (i === line.keyIdx ? 1.17 : 1.08);
-        const gap = cur.length ? sp : 0;
-        const add = gap + slot;
-        if (cur.length && curW + add > maxW) {
-          lines.push(cur);
-          cur = [];
-          curW = 0;
+    // Раскладка строк считается один раз на реплику и ширину кадра: measureText и перебор
+    // шрифтов каждый кадр записи заметно нагружали процессор
+    let lay = line.lay;
+    if (!lay || lay.w !== w) {
+      const maxW = w - S(64);
+      let fontSize = S(words.length <= 2 ? 54 : words.length <= 4 ? 46 : 38);
+      let lines = [];
+      for (let pass = 0; pass < 8; pass += 1) {
+        ctx.font = `900 ${fontSize}px ${family}`;
+        lines = [];
+        let cur = [];
+        let curW = 0;
+        // Между словами запас на пружинку и увеличение ключевого слова: иначе соседние слова наскакивают друг на друга
+        const sp = ctx.measureText(' ').width * 1.18;
+        for (let i = 0; i < words.length; i += 1) {
+          const ww = ctx.measureText(words[i]).width;
+          const slot = ww * (i === line.keyIdx ? 1.17 : 1.08);
+          const gap = cur.length ? sp : 0;
+          const add = gap + slot;
+          if (cur.length && curW + add > maxW) {
+            lines.push(cur);
+            cur = [];
+            curW = 0;
+          }
+          const x = curW + (cur.length ? sp : 0);
+          cur.push({ i, w: ww, slot, x });
+          curW = x + slot;
         }
-        const x = curW + (cur.length ? sp : 0);
-        cur.push({ i, w: ww, slot, x });
-        curW = x + slot;
+        if (cur.length) lines.push(cur);
+        const fits = lines.length <= 3 && lines.every((ln) => ln[ln.length - 1].x + ln[ln.length - 1].slot <= maxW);
+        if (fits) break;
+        fontSize *= 0.87;
       }
-      if (cur.length) lines.push(cur);
-      const fits = lines.length <= 3 && lines.every((ln) => ln[ln.length - 1].x + ln[ln.length - 1].slot <= maxW);
-      if (fits) break;
-      fontSize *= 0.87;
+      lay = line.lay = { w, fontSize, lines, lineH: fontSize * 1.06 };
     }
-
-    const lineH = fontSize * 1.06;
+    const fontSize = lay.fontSize;
+    const lines = lay.lines;
+    const lineH = lay.lineH;
     const blockH = lines.length * lineH;
     // Въезд снизу с пружинкой и плавный уход вверх в конце реплики
     const drop = (1 - easeOutBack(clamp(t / 0.2, 0, 1))) * S(22);
     const outLift = -(1 - fadeOut) * S(14);
     const by = h - S(112) - blockH + drop + outLift;
     // Автосубтитры в духе коротких видео: слова всплывают по мере речи, а то, что звучит сейчас,
-    // подсвечивается цветом и лёгким подскоком. Темп реплики распределён на 80% её длины
+    // подсвечивается цветом и лёгким подскоком. Моменты слов заданы по слогам реплики.
     const nWords = Math.max(1, words.length);
-    const slot = Math.max(0.16, (line.dur * 0.8) / nWords);
-    const activeIdx = Math.min(nWords - 1, Math.floor(t / slot));
+    const at = line.at && line.at.length === nWords ? line.at : null;
+    const wordAt = (i) => (at ? at[i] : (i * line.dur * 0.9) / nWords);
+    const wordEnd = (i) => (i + 1 < nWords ? wordAt(i + 1) : line.dur);
+    let activeIdx = 0;
+    for (let i = 0; i < nWords; i += 1) {
+      if (t >= wordAt(i)) activeIdx = i;
+    }
 
     ctx.save();
     ctx.textAlign = 'center';
@@ -1660,7 +1543,7 @@ export class ClipRecorder {
       const startX = (w - lineW) / 2;
       const cy = by + lineH * (li + 0.5);
       for (const wd of ln) {
-        const t0 = wd.i * slot;
+        const t0 = wordAt(wd.i);
         if (t < t0) continue;
         const local = (t - t0) / 0.17;
         const pop = clamp(local, 0, 1);
@@ -1670,8 +1553,9 @@ export class ClipRecorder {
         if (alpha <= 0.01) continue;
         // Ключевое слово после влёта ещё раз подпрыгивает, чтобы глаз зацепился за смысл фразы
         const keyBounce = isKey ? 1 + 0.08 * Math.sin(clamp((t - t0 - 0.12) / 0.42, 0, 1) * Math.PI) : 1;
-        // Слово, которое звучит сейчас, слегка надувается и опускается к концу своего слота
-        const activePop = isActive ? 1 + 0.1 * Math.sin(clamp((t - t0) / slot, 0, 1) * Math.PI) : 1;
+        // Слово, которое звучит сейчас, слегка надувается и опускается к концу своего слога
+        const activeSpan = Math.max(0.08, wordEnd(wd.i) - t0);
+        const activePop = isActive ? 1 + 0.1 * Math.sin(clamp((t - t0) / activeSpan, 0, 1) * Math.PI) : 1;
         const sc = (0.52 + 0.48 * easeOutBack(pop) + (isKey ? 0.08 * pop : 0)) * keyBounce * activePop;
         // Короткий наклон при влёте и лёгкий наклон ключевого слова, как на монтаже
         const tilt = (1 - pop) * (wd.i % 2 ? -0.14 : 0.14) + (isKey ? -0.035 : 0);
@@ -1725,6 +1609,6 @@ export class ClipRecorder {
       }
     }
     ctx.restore();
-
   }
+
 }

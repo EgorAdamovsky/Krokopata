@@ -12,18 +12,25 @@ import { createShovelModel } from './shovelModel.js';
 // Друг бегает рядом с игроком и снимает его со стороны, а модель игрока видна
 // только в кадре камеры друга: в первом лице она всегда спрятана.
 const POOL = ARENA.pool;
-// В бою и на бегу оператор держится сзади-справа на почтительном расстоянии, чтобы не лезть
-// под руку и не толкаться в кадре, а в покое изредка выходит вперёд-справа и снимает крупным планом.
+// СТРОГИЙ ЗАПРЕТ: оператор никогда не приближается к герою ближе OP_MIN_DIST.
+// Он всегда держится сзади-справа на окружности радиуса BEHIND_RADIUS (≈7.5 м),
+// смена стороны идёт по дуге этой окружности, а если герой сам идёт на оператора —
+// оператор отступает. Ни в перелазе, ни в селфи, ни в финале дистанция не сокращается.
+export const OP_MIN_DIST = 7.0;
+// Небольшой запас, чтобы зазор не проседал на округлениях.
+const OP_SAFE_GAP = OP_MIN_DIST + 0.04;
 const BEHIND_RIGHT = 5.0;
 const BEHIND_BACK = 5.6;
-const FRONT_DIST = 6.0;
+// Радиус окружности вокруг героя, на которой стоит оператор (hypot(5.0, 5.6) ≈ 7.508 м).
+const BEHIND_RADIUS = Math.hypot(BEHIND_RIGHT, BEHIND_BACK);
+// Угол сзади-справа от направления «за спину» (≈0.73 рад).
+const BEHIND_ANGLE = Math.atan2(BEHIND_RIGHT, BEHIND_BACK);
+// Оставлено для совместимости сигнатур (вперёд оператор больше не выходит).
 const FRONT_ANGLE = 0.58;
 // Куда смотрит камера друга относительно игрока: чуть вперёд по взгляду,
 // но не настолько, чтобы герой уезжал к краю узкого кадра 9:16.
 const BEHIND_LEAD = 0.28;
 const FRONT_LEAD = 0.1;
-// Оператор не перебегает сквозь героя: обходит его на таком расстоянии.
-const OP_PLAYER_CLEAR = 2.4;
 // Запас в кадре: взгляд не уводится от героя дальше, чем на половину кадра минус
 // половина его силуэта (плечи с лопатой и рост), поэтому герой целиком остаётся в кадре.
 const HERO_HALF_W = 0.42;
@@ -343,19 +350,20 @@ function mergeRigidTree(root) {
   for (let i = groups.length - 1; i >= 0; i--) mergeRigid(groups[i]);
 }
 
-// fk = 0: сзади-справа, fk = 1: впереди-справа под углом frontAngle.
-// Между ними друг обходит игрока по дуге сбоку.
-function targetSpot(px, pz, yaw, side, fk, frontAngle, out) {
+// Оператор всегда на окружности BEHIND_RADIUS вокруг героя: side = 1 — сзади-справа,
+// side = -1 — сзади-слева, промежуточные значения — дуга смены стороны. Радиус постоянный,
+// поэтому ни смена стороны, ни любое другое движение не сокращают дистанцию до героя.
+function targetSpot(px, pz, yaw, side, out) {
+  const s = clamp(side, -1, 1);
+  const th = s * BEHIND_ANGLE;
+  const right = BEHIND_RADIUS * Math.sin(th);
+  const back = BEHIND_RADIUS * Math.cos(th);
   const fwdX = -Math.sin(yaw);
   const fwdZ = -Math.cos(yaw);
   const rgtX = Math.cos(yaw);
   const rgtZ = -Math.sin(yaw);
-  const fr = FRONT_DIST * Math.sin(frontAngle);
-  const ff = FRONT_DIST * Math.cos(frontAngle);
-  const right = BEHIND_RIGHT * (1 - fk) + fr * fk;
-  const fwd = -BEHIND_BACK * (1 - fk) + ff * fk;
-  out.x = px + rgtX * right * side + fwdX * fwd;
-  out.z = pz + rgtZ * right * side + fwdZ * fwd;
+  out.x = px + rgtX * right - fwdX * back;
+  out.z = pz + rgtZ * right - fwdZ * back;
   return out;
 }
 
@@ -390,6 +398,63 @@ function clampToArena(x, z, out) {
   return out;
 }
 
+// Допустима ли точка для оператора с учётом запрета приближаться к герою.
+function spotFreeForOp(x, z, px, pz, minDist = OP_MIN_DIST) {
+  if (!spotValid(x, z)) return false;
+  return Math.hypot(x - px, z - pz) >= minDist;
+}
+
+// Страховка строгого запрета: если оператор по любой причине оказался ближе OP_MIN_DIST
+// к герою, отодвигаем его на ближайшую допустимую точку окружности вокруг героя
+// (в пределах арены и вне бассейна). Сначала пробуем текущее направление от героя,
+// затем соседние — выбираем ближайшую по радиусу.
+function keepAwayFromPlayer(px, pz, x, z, out) {
+  const dx = x - px;
+  const dz = z - pz;
+  const rr = Math.hypot(dx, dz);
+  // Строго: любое значение меньше OP_MIN_DIST уже нарушение и отодвигается на OP_SAFE_GAP
+  if (rr >= OP_MIN_DIST) {
+    out.x = x;
+    out.z = z;
+    return out;
+  }
+  const base = rr > 1e-4 ? Math.atan2(dz, dx) : Math.PI * 0.5;
+  // Вне вольера (вступительный перелаз через забор): отодвигаем просто по лучу от героя,
+  // ограничение арены здесь не действует — забор ещё впереди.
+  if (Math.hypot(x, z) > FRIEND_BOUND + 1e-3) {
+    out.x = px + Math.cos(base) * OP_SAFE_GAP;
+    out.z = pz + Math.sin(base) * OP_SAFE_GAP;
+    return out;
+  }
+  let bestX = null;
+  let bestZ = null;
+  let bestCost = Infinity;
+  for (let i = 0; i < 48; i++) {
+    const k = i === 0 ? 0 : (i % 2 ? 1 : -1) * Math.ceil(i / 2);
+    const ang = base + k * (Math.PI / 24);
+    for (let ring = 0; ring < 8; ring++) {
+      const r = OP_SAFE_GAP + ring * 0.35;
+      const cx = px + Math.cos(ang) * r;
+      const cz = pz + Math.sin(ang) * r;
+      if (!spotValid(cx, cz)) continue;
+      const cost = r + Math.abs(k) * 0.12;
+      if (cost < bestCost) {
+        bestCost = cost;
+        bestX = cx;
+        bestZ = cz;
+      }
+      break;
+    }
+  }
+  if (bestX !== null) {
+    out.x = bestX;
+    out.z = bestZ;
+    return out;
+  }
+  clampToArena(px + Math.cos(base) * OP_SAFE_GAP, pz + Math.sin(base) * OP_SAFE_GAP, out);
+  return out;
+}
+
 // Безопасные дистанции оператора до крокодилов: бодрствующий опаснее спящего
 const OP_AWAKE_NEAR = 4.8;
 const OP_ASLEEP_NEAR = 3.0;
@@ -415,8 +480,9 @@ function pickSafeSpot(bx, bz, px, pz, dangers, curX, curZ, prevX, prevZ, crowd, 
       if (!spotValid(cx0, cz0)) continue;
       let cost = radius * 0.55;
       const dh = Math.hypot(cx0 - px, cz0 - pz);
+      // Строгий запрет: кандидат ближе OP_MIN_DIST к герою не рассматривается вовсе
+      if (dh < OP_MIN_DIST + 0.02) continue;
       if (dh > 9.0) cost += (dh - 9.0) * 0.9;
-      if (dh < 4.0) cost += (4.0 - dh) * 1.6;
       // Сильная привязка к прошлой точке: оператор не перебегает с места на место
       // из-за каждого шевеления крокодила, а камера не дёргается
       if (prevX !== null) cost += Math.hypot(cx0 - prevX, cz0 - prevZ) * 1.0;
@@ -688,26 +754,32 @@ export function createFriend(scene) {
       return bagMouth.getWorldPosition(out);
     },
 
-    // Поставить друга на место у игрока (старт ролика, возврат в меню)
+    // Поставить друга на место у игрока (старт ролика, возврат в меню).
+    // Вперёд оператор не выходит никогда: fk/frontAngle оставлены в сигнатуре только
+    // для старых вызовов и игнорируются, позиция всегда сзади на окружности BEHIND_RADIUS.
     snapTo(px, pz, yaw, fk = 0, frontAngle = FRONT_ANGLE, at = null) {
       if (at) {
         // Явная точка: например, место оператора на вступительном перелазе
         this.x = at.x;
         this.z = at.z;
       } else {
-        targetSpot(px, pz, yaw, this.side, fk, frontAngle, _spot);
+        targetSpot(px, pz, yaw, this.side, _spot);
         if (!spotValid(_spot.x, _spot.z)) {
-          targetSpot(px, pz, yaw, -this.side, fk, frontAngle, _spot);
+          targetSpot(px, pz, yaw, -this.side, _spot);
           if (spotValid(_spot.x, _spot.z)) this.side = -this.side;
           else {
             // Обе стороны вне арены: прижимаем к арене ту, что за спиной-справа изначально
-            targetSpot(px, pz, yaw, this.side, fk, frontAngle, _spot);
+            targetSpot(px, pz, yaw, this.side, _spot);
             clampToArena(_spot.x, _spot.z, _spot);
           }
         }
         this.x = _spot.x;
         this.z = _spot.z;
       }
+      // Строгий запрет: даже явная точка не может оказаться ближе OP_MIN_DIST к герою
+      keepAwayFromPlayer(px, pz, this.x, this.z, _spot);
+      this.x = _spot.x;
+      this.z = _spot.z;
       this.vx = 0;
       this.vz = 0;
       this.sideCooldown = 0;
@@ -715,7 +787,7 @@ export function createFriend(scene) {
       this.yaw = Math.atan2(-(px - this.x), -(pz - this.z));
       this.phase = 0;
       this.moveK = 0;
-      this.frontK = fk;
+      this.frontK = 0;
       this.selfieK = 0;
       this.aimK = 0;
       this.fearK = 0;
@@ -805,6 +877,10 @@ export function createFriend(scene) {
           clampToArena(this.x, this.z, _spot);
           this.x = _spot.x;
           this.z = _spot.z;
+          // Строгий запрет: пятится, но не приближается к упавшему герою
+          keepAwayFromPlayer(p.x, p.z, this.x, this.z, _spot);
+          this.x = _spot.x;
+          this.z = _spot.z;
           this.yaw = Math.atan2(-toX, -toZ);
         } else if (this._deathPhase === 'flee') {
           // Бежит к ближайшему забору; если крокодил подобрался, замирает и оборачивается
@@ -815,6 +891,10 @@ export function createFriend(scene) {
             this.z += (eZ / eD) * sp * stepDt;
           }
           clampToArena(this.x, this.z, _spot);
+          this.x = _spot.x;
+          this.z = _spot.z;
+          // Строгий запрет: бег к забору тоже не приближает к герою
+          keepAwayFromPlayer(p.x, p.z, this.x, this.z, _spot);
           this.x = _spot.x;
           this.z = _spot.z;
           if (eaten && thrD < DEATH.catchDist) setPhase('turn');
@@ -1026,15 +1106,9 @@ export function createFriend(scene) {
       if (Math.abs(this.wb - this.wbT) < 0.002) this.wb = this.wbT;
       if (Math.abs(this.ae - this.aeT) < 0.002) this.ae = this.aeT;
 
-      // В покое выбегает снимать лицо, при движении и опасности уходит за спину.
-      // На паузе и в отчёте остаётся там, где его застали.
-      if (!info.frozen) {
-        const wantFront = info.front ? 1 : 0;
-        const fkRate = wantFront > this.frontK ? 1.0 : 1.25;
-        this.frontK += (wantFront - this.frontK) * (1 - Math.exp(-stepDt * fkRate));
-        if (Math.abs(this.frontK - wantFront) < 0.004) this.frontK = wantFront;
-      }
-      const fk = this.frontK;
+      // Строгий запрет: вперёд к герою оператор не выходит никогда, даже в покое.
+      this.frontK = 0;
+      const fk = 0;
       // Скриптовое движение: оператор повторяет путь, заданный игрой (перелаз следом за героем,
       // финальное убегание). Тогда позицию, разворот и скорость берём как есть, без поиска точки.
       const follow = info.follow || null;
@@ -1057,33 +1131,32 @@ export function createFriend(scene) {
       }
       if (!follow) {
         if (spotInfo) {
-          _spot.x = spotInfo.x;
-          _spot.z = spotInfo.z;
+          keepAwayFromPlayer(p.x, p.z, spotInfo.x, spotInfo.z, _spot);
           if (!spotValid(_spot.x, _spot.z)) clampToArena(_spot.x, _spot.z, _spot);
         } else {
-          // В толпе (двое и больше рядом с героем) не выбегаем вперёд снимать лицо
-          const fkUse = crowdNear >= 2 ? 0 : fk;
           if (this.sideCooldown > 0) this.sideCooldown = Math.max(0, this.sideCooldown - stepDt);
-          // Сторона меняется плавно: оператор обходит героя по дуге, а не прыгает сквозь него
+          // Сторона меняется плавно: оператор обходит героя по дуге той же окружности, а не прыгает сквозь него
           const sideStep = stepDt / SIDE_SWITCH_T;
           this.sideK += clamp(this.side - this.sideK, -sideStep, sideStep);
-          targetSpot(p.x, p.z, p.yaw, this.sideK, fkUse, frontAngle, _spot);
+          targetSpot(p.x, p.z, p.yaw, this.sideK, _spot);
           if (!spotValid(_spot.x, _spot.z)) {
             // На этой стороне места нет (забор или бассейн): разворачиваемся на другую
             if (this.sideCooldown <= 0) {
-              targetSpot(p.x, p.z, p.yaw, -this.side, fkUse, frontAngle, _spotTry);
-              if (spotValid(_spotTry.x, _spotTry.z)) {
+              targetSpot(p.x, p.z, p.yaw, -this.side, _spotTry);
+              if (spotFreeForOp(_spotTry.x, _spotTry.z, p.x, p.z)) {
                 this.side = -this.side;
                 this.sideCooldown = 3.2;
               }
             }
-            targetSpot(p.x, p.z, p.yaw, this.sideK, fkUse, frontAngle, _spot);
+            targetSpot(p.x, p.z, p.yaw, this.sideK, _spot);
             if (!spotValid(_spot.x, _spot.z)) clampToArena(_spot.x, _spot.z, _spot);
           }
           if (dangers) {
             const bx = _spot.x;
             const bz = _spot.z;
             pickSafeSpot(bx, bz, p.x, p.z, dangers, this.x, this.z, this.prevSafeX, this.prevSafeZ, crowdNear, _spot);
+            // Страховка: выбранная точка тоже не ближе OP_MIN_DIST к герою
+            keepAwayFromPlayer(p.x, p.z, _spot.x, _spot.z, _spot);
             if (Math.hypot(_spot.x - bx, _spot.z - bz) > 1.0) evading = true;
             this.prevSafeX = _spot.x;
             this.prevSafeZ = _spot.z;
@@ -1142,16 +1215,30 @@ export function createFriend(scene) {
           }
           if (pushed > 0.5) evading = true;
         }
-        // Герой: оператор обходит его стороной, а не перебегает сквозь
+        // СТРОГИЙ ЗАПРЕТ: оператор никогда не приближается к герою. Внутреннюю скорость
+        // (к герою) ограничиваем так, чтобы за этот кадр не пересечь OP_MIN_DIST + 0.05.
+        // Если герой сам идёт на оператора, добавляем отход наружу.
         {
           const ox = this.x - p.x;
           const oz = this.z - p.z;
           const pd = Math.hypot(ox, oz) || 0.01;
-          const soft = OP_PLAYER_CLEAR + 0.55;
+          const nx = ox / pd;
+          const nz = oz / pd;
+          const inSpd = -(dvx * nx + dvz * nz);
+          const room = Math.max(0, pd - (OP_MIN_DIST + 0.05));
+          const maxIn = moveDt > 0 ? room / moveDt : 0;
+          if (inSpd > maxIn) {
+            const cut = inSpd - maxIn;
+            dvx += nx * cut;
+            dvz += nz * cut;
+          }
+          // Мягкий отход только когда герой реально подошёл ближе штатной точки (7.508 м):
+          // в покое оператор стоит на месте и лишний раз не двигается.
+          const soft = OP_MIN_DIST + 0.5;
           if (pd < soft) {
-            const push = ((soft - pd) / soft) * 3.4;
-            dvx += (ox / pd) * push;
-            dvz += (oz / pd) * push;
+            const push = ((soft - pd) / soft) * 4.2;
+            dvx += nx * push;
+            dvz += nz * push;
           }
         }
         const dmag = Math.hypot(dvx, dvz);
@@ -1169,24 +1256,16 @@ export function createFriend(scene) {
         clampToArena(this.x, this.z, _spot);
         this.x = _spot.x;
         this.z = _spot.z;
-        // Жёсткий зазор от героя: сквозь него оператор не проходит даже на рывке
-        {
-          const ox = this.x - p.x;
-          const oz = this.z - p.z;
-          const pd = Math.hypot(ox, oz);
-          if (pd < OP_PLAYER_CLEAR) {
-            const k = OP_PLAYER_CLEAR / (pd || 0.001);
-            this.x = p.x + ox * k;
-            this.z = p.z + oz * k;
-            clampToArena(this.x, this.z, _spot);
-            this.x = _spot.x;
-            this.z = _spot.z;
-          }
-        }
       } else {
         this.vx = 0;
         this.vz = 0;
       }
+      // СТРОГИЙ ЗАПРЕТ (итоговая страховка для любого режима движения, включая
+      // скриптовый перелаз, финальный забег и режим яиц): оператор не ближе OP_MIN_DIST
+      // к герою ни в одном кадре.
+      keepAwayFromPlayer(p.x, p.z, this.x, this.z, _spot);
+      this.x = _spot.x;
+      this.z = _spot.z;
 
       // Смотрит на игрока, а на бегу чуть доворачивается по ходу движения
       const speed = Math.hypot(this.vx, this.vz);
@@ -1370,13 +1449,9 @@ export function createFriend(scene) {
       // На вступлении (разбег, перелаз и забег в вольер) камера смотрит прямо на героя:
       // в узком кадре 9:16 даже небольшой запас вперёд по взгляду уводит его к краю.
       const climbing = !follow && (info.mode === 'climb' || (typeof p.climb === 'number' ? p.climb >= 0 : lift > 0.02));
-      // Селфи: в покое оператор время от времени вытягивает палку подальше и берёт в кадр себя
-      const selfieWant = !follow && info.selfie ? 1 : 0;
-      if (!info.frozen) {
-        this.selfieK += (selfieWant - this.selfieK) * (1 - Math.exp(-stepDt * 2.0));
-        if (Math.abs(this.selfieK - selfieWant) < 0.003) this.selfieK = selfieWant;
-      }
-      const selfie = this.selfieK;
+      // Строгий запрет: оператор не вытягивает палку вперёд и не берёт себя в кадр
+      this.selfieK = 0;
+      const selfie = 0;
       // Цель-крокодил: на бросок и замах камера наводится резко и подъезжает ближе
       const aim = !follow ? info.aim || null : null;
       const aimK = aim ? clamp(aim.k || 0, 0, 1) : 0;

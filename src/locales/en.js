@@ -199,11 +199,6 @@ export default {
       text: 'A night butterfly: she does not sleep even in the dark and hears every step.',
       how_zahuyar: 'run away until she falls asleep, then sneak up and bonk her from behind',
     },
-    {
-      name: 'Tolyan Storm',
-      trait: 'Stormborn',
-      text: 'Master of the thunderstorm: in the rain he is the fastest of all and strikes like lightning.',
-    },
   ],
   controls: {
     aria: 'Controls',

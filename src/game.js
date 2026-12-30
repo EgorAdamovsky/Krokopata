@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Crocodile } from './crocodile.js';
 import { PoopPile } from './poop.js';
-import { DEATH, HIT_T, QTE_DODGE_T, KNOCK, KNOCK_AIR, KNOCK_HOPS, knockAt } from './friend.js';
+import { DEATH, HIT_T, QTE_DODGE_T, KNOCK, KNOCK_AIR, KNOCK_HOPS, knockAt, OP_MIN_DIST } from './friend.js';
 import { Trailer } from './trailer.js';
 import { TEXTS, SHOVEL_ICO } from './texts.js';
 import { speechLang, getLang } from './i18n.js';
@@ -3762,8 +3762,9 @@ export class Game {
     const d = this.dom;
     this.mode = 'climb';
     this.cutscene = null;
-    // Оператор стартует снаружи за спиной героя: сначала снимает разбег, потом лезет следом
-    const opStart = { x: CLIMB.laneX + 1.12, z: CLIMB.outZ + 1.05 };
+    // СТРОГИЙ ЗАПРЕТ: оператор стартует снаружи, но не ближе OP_MIN_DIST к герою:
+    // правее на 0.85 м и позади на OP_MIN_DIST + 0.3 м (дистанция hypot(0.85, 7.3) ≈ 7.35 м)
+    const opStart = { x: CLIMB.laneX + 0.85, z: CLIMB.outZ + OP_MIN_DIST + 0.3 };
     this.climb = {
       t: 0, lift: 0, climb: -1, footAcc: 0, climbSnd: 0, landed: false,
       opX: opStart.x, opZ: opStart.z, opLift: 0, opClimb: -1, opYaw: 0, opVx: 0, opVz: 0,
@@ -3906,58 +3907,34 @@ export class Game {
     c.lift = lift;
     c.climb = climb;
 
-    // Оператор лезет следом с небольшой задержкой: бег до забора, перелаз тем же пролётом, догон героя.
-    // В конце забега встаёт справа-сзади от героя, где и продолжает смену.
-    const oT = t - 0.34;
-    const oA = tA * 0.86;
-    const oC = CLIMB.climbT * 0.96;
-    const oStartX = CLIMB.laneX + 1.12;
-    const oStartZ = CLIMB.outZ + 1.05;
-    const oLandX = CLIMB.laneX + 0.72;
-    const oLandZ = CLIMB.landZ - 0.2;
-    const oEndX = ARENA.playerStart.x + 1.7;
-    const oEndZ = ARENA.playerStart.z + 2.6;
-    let oX = oStartX;
-    let oZ = oStartZ;
-    let oLift = 0;
-    let oClimb = -1;
-    let oYaw = Math.atan2(-(p.x - oStartX), -(p.z - oStartZ));
-    if (oT >= 0) {
-      if (oT < oA) {
-        // Подбегает к своему пролёту чуть правее героя и разворачивается лицом к жерди:
-        // так с первой доли секунды перелаза левая рука дотягивается до верхней жерди
-        const u = clamp(oT / oA, 0, 1);
-        const k = easeInOut(u) * 0.35 + u * 0.65;
-        oX = lerp(oStartX, oLandX, k);
-        // останавливается у забора там же, откуда начинает перелаз: без рывка на стыке фаз
-        oZ = lerp(oStartZ, CLIMB.wallZ, k);
-        oYaw = Math.atan2(-(oLandX - oX), -(CLIMB.wallZ - oZ));
-      } else if (oT < oA + oC) {
-        const u = clamp((oT - oA) / oC, 0, 1);
-        const k = easeInOut(u);
-        oX = oLandX;
-        oZ = lerp(CLIMB.wallZ, oLandZ, k);
-        oLift = CLIMB.lift * 0.96 * Math.sin(Math.PI * u);
-        oClimb = u;
-        // Пока перелезает через жердь, смотрит прямо перед собой (вдоль хода),
-        // а когда уже перевалил — разворачивается на героя
-        oYaw = u < 0.48
-          ? 0
-          : Math.atan2(-(p.x - oX), -(p.z - oZ));
-        if (!c.opClimbSnd && u >= 0.14) {
-          c.opClimbSnd = 1;
-          this.sound.synthClimb({ vol: 0.6 });
-        }
-        if (!c.opLanded && u >= 0.9) {
-          c.opLanded = 1;
-          this.sound.synthStep({ vol: 0.6, rate: 0.95, pos: { x: oX, z: oZ } });
-        }
-      } else {
-        const u = clamp((oT - oA - oC) / Math.max(0.2, tC - 0.34 - oA - oC), 0, 1);
-        const k = easeInOut(u) * 0.3 + u * 0.7;
-        oX = lerp(oLandX, oEndX, k);
-        oZ = lerp(oLandZ, oEndZ, k);
-        oYaw = Math.atan2(-(oEndX - oLandX), -(oEndZ - oLandZ));
+    // СТРОГИЙ ЗАПРЕТ: оператор не приближается к герою ни на перелазе, ни после него.
+    // Он идёт следом на постоянном отступе: +0.85 м правее и +7.3 м позади героя
+    // (дистанция hypot(0.85, 7.3) ≈ 7.35 м > OP_MIN_DIST = 7.0). Забор он перелезает
+    // своим ходом — когда его собственная координата z доходит до жерди, — а не
+    // вплотную за спиной героя, как раньше. Дистанция постоянна весь перелаз.
+    const oLagX = 0.85;
+    const oLagZ = OP_MIN_DIST + 0.3;
+    const oX = p.x + oLagX;
+    const oZ = p.z + oLagZ;
+    // Фаза перелаза оператора по его пересечению жерди (wallZ -> landZ)
+    const oSpan = CLIMB.wallZ - CLIMB.landZ;
+    const oU = clamp((CLIMB.wallZ - oZ) / oSpan, 0, 1);
+    const oOnFence = oU > 0 && oU < 1;
+    const oLift = oOnFence ? CLIMB.lift * 0.96 * Math.sin(Math.PI * oU) : 0;
+    const oClimb = oOnFence ? oU : -1;
+    // Пока перелезает через жердь, смотрит прямо перед собой (вдоль хода),
+    // а когда уже перевалил — разворачивается на героя; на бегу смотрит на героя
+    const oYaw = oOnFence && oU < 0.48
+      ? 0
+      : Math.atan2(-(p.x - oX), -(p.z - oZ));
+    if (oOnFence) {
+      if (!c.opClimbSnd && oU >= 0.14) {
+        c.opClimbSnd = 1;
+        this.sound.synthClimb({ vol: 0.6 });
+      }
+      if (!c.opLanded && oU >= 0.9) {
+        c.opLanded = 1;
+        this.sound.synthStep({ vol: 0.6, rate: 0.95, pos: { x: oX, z: oZ } });
       }
     }
     const oIdt = stepDt > 0.0001 ? 1 / stepDt : 0;
@@ -4006,8 +3983,10 @@ export class Game {
       ty = lerp(1.5, 1.2, k);
       tz = z - 0.35;
     }
-    // Взгляд смещается к оператору, чтобы в кадре были оба: и герой, и тот, кто лезет за ним
-    const opMix = 0.34 * clamp((oT + 0.25) / 0.6, 0, 1);
+    // Взгляд чуть смещается к оператору, пока он лезет следом у забора. Но теперь он
+    // держится на 7.35 м позади, поэтому на забеге в вольер камера смотрит только на
+    // героя (иначе он ушёл бы из кадра), а на разбеге/перелазе — лишь слегка в его сторону.
+    const opMix = t < tB ? 0.12 * clamp((t - tA + 0.25) / 0.6, 0, 1) : 0;
     if (opMix > 0) {
       tx = lerp(tx, oX, opMix);
       ty = lerp(ty, 1.0 + oLift * 0.95, opMix);
@@ -4072,9 +4051,11 @@ export class Game {
     if (this.gameMode === 'eggs' && this.friend) {
       const sp = this.eggOperatorSpot();
       this.friend.snapTo(p.x, p.z, p.yaw, 0, 0, sp);
-    } else if (this.friend && Math.hypot(this.friend.x - p.x, this.friend.z - p.z) > 5) {
-      // Друг уже бежит следом: если отстал, ставим его на место у плеча
-      this.friend.snapTo(p.x, p.z, p.yaw);
+    } else if (this.friend) {
+      // Строгий запрет: после перелаза оператор и так сзади на ≈7.35 м. SnapTo — только
+      // если дистанция вдруг оказалась меньше OP_MIN_DIST (нарушение недопустимо).
+      const fd = Math.hypot(this.friend.x - p.x, this.friend.z - p.z);
+      if (fd < OP_MIN_DIST) this.friend.snapTo(p.x, p.z, p.yaw);
     }
     // Если на эту смену назначена катсцена (босс или ночь), показываем её после перелаза
     if (this.climbCutscene) {
@@ -4126,17 +4107,34 @@ export class Game {
     h.speed = hu < 1 ? clamp((1 - hu) * 5, 0, 1) : 0;
     h.bob += hmv * 2.15;
 
-    // Оператор: обгоняет героя сбоку и пятится к забору, держа его в кадре
-    const ox1 = CLIMB.laneX + 0.6;
-    const oz1 = ARENA.fenceRadius - 0.62;
+    // СТРОГИЙ ЗАПРЕТ: в финальном забеге оператор тоже не приближается к герою.
+    // Раньше оба сходились в один пролёт (в конце ~1.3 м) — теперь оператор бежит рядом
+    // и заканчивает на той же дуге забора в 8 м от героя, а дистанция сохраняется весь забег:
+    // вектор «герой -> оператор» плавно поворачивается и растягивается до 8 м.
+    const oRim = ARENA.fenceRadius - 1.1;
+    const hAng = Math.atan2(hz1, hx1);
+    const oSide = Math.sign((o.sx - h.sx) * perpX + (o.sz - h.sz) * perpZ) || 1;
+    // Хорда 8.0 м на кольце радиуса oRim -> угол между героем и оператором у забора
+    const oDelta = 2 * Math.asin(Math.min(1, 8.0 / (2 * oRim)));
+    const oEndAng = hAng + oSide * oDelta;
+    const ox1 = Math.cos(oEndAng) * oRim;
+    const oz1 = Math.sin(oEndAng) * oRim;
     const ou = clamp(e.t / (e.dur * 0.8), 0, 1);
     const ok = 1 - Math.pow(1 - ou, 2);
-    const oSide = Math.sign((o.sx - h.sx) * perpX + (o.sz - h.sz) * perpZ) || 1;
-    const oArc = Math.sin(Math.PI * ou) * 1.3 * oSide;
     const ox0 = o.x;
     const oz0 = o.z;
-    o.x = lerp(o.sx, ox1, ok) + perpX * oArc;
-    o.z = lerp(o.sz, oz1, ok) + perpZ * oArc;
+    const oV0x = o.sx - h.sx;
+    const oV0z = o.sz - h.sz;
+    const oV1x = ox1 - hx1;
+    const oV1z = oz1 - hz1;
+    const oR0 = Math.max(OP_MIN_DIST + 0.02, Math.hypot(oV0x, oV0z));
+    const oR1 = Math.max(OP_MIN_DIST + 0.02, Math.hypot(oV1x, oV1z));
+    const oA0 = Math.atan2(oV0z, oV0x);
+    const oA1 = Math.atan2(oV1z, oV1x);
+    const oAng = oA0 + wrapAngle(oA1 - oA0) * ok;
+    const oRad = lerp(oR0, oR1, ok);
+    o.x = h.x + Math.cos(oAng) * oRad;
+    o.z = h.z + Math.sin(oAng) * oRad;
     const oid = step > 0.0001 ? 1 / step : 0;
     const ovk = 1 - Math.exp(-Math.max(step, 0.016) * 12);
     o.vx += (clamp((o.x - ox0) * oid, -9, 9) - o.vx) * ovk;
@@ -4192,44 +4190,12 @@ export class Game {
     // Режим яиц: оператор стоит у входа в вольер и снимает оттуда, а не бегает за героем
     const eggOps = mode === 'playing' && this.gameMode === 'eggs';
     if (this.friend) {
-      // В покое, когда рядом нет бодрствующих крокодилов, оператор изредка выходит вперёд
-      // снимать лицо. Угол выбирается по ширине экрана, чтобы он помещался в кадр и на телефоне.
-      let front = false;
-      let calmFront = false;
-      if (mode === 'playing' && !eggOps) {
-        const calm =
-          (p.speedFactor || 0) < 0.2 &&
-          this.swingT < 0 &&
-          !(p.digT >= 0) &&
-          !(p.poopDigT >= 0) &&
-          !(p.leanT > 0) &&
-          !this.attackHeld &&
-          !p.sandLoaded &&
-          !this.pooped &&
-          !this.qte;
-        if (calm) {
-          calmFront = true;
-          for (const c of this.crocs) {
-            if (c.inPool) continue;
-            if (c.state === 'flee' || c.state === 'dive') continue;
-            const dx = c.x - p.x;
-            const dz = c.z - p.z;
-            // К спящему крокодилу оператор вперёд не полезет: даже сонный зверь рядом с героем
-            // отменяет выход вперёд, а бодрствующий отменяет его издалека
-            const asleep = !!(c.isSleeping && c.isSleeping());
-            const near = asleep ? 4.2 : 6.0;
-            if (dx * dx + dz * dz < near * near) {
-              calmFront = false;
-              break;
-            }
-          }
-        }
-      }
+      // СТРОГИЙ ЗАПРЕТ: оператор никогда не выходит вперёд к герою (ни в покое, ни
+      // в «селфи-цикле») — он всегда сзади на дистанции не меньше OP_MIN_DIST.
       // Живой оператор: от опасного крокодила рядом отбегает, камеру наводит на самую горячую цель
-      // (бросок, замах, погоня), а в спокойной паузе время от времени переключается на селфи.
+      // (бросок, замах, погоня), но сам остаётся сзади.
       let danger = null;
       let aim = null;
-      let selfie = false;
       if (mode === 'playing' && !eggOps) {
         let dangerDist = Infinity;
         let bestScore = 0;
@@ -4290,40 +4256,12 @@ export class Game {
             danger = { x: bestCroc.x, z: bestCroc.z };
           }
         }
-        // Селфи раз в 24 с: оператор заранее, неспешно уходит вперёд, в короткое окно
-        // снимает крупный план, потом возвращается за спину. Остальное время он сзади,
-        // поэтому камера не мечется вокруг героя.
-        const cyc = time % 24;
-        selfie = calmFront && cyc >= 2.4 && cyc < 4.0;
-        front = calmFront && cyc >= 0.8 && cyc < 4.3;
+        // Селфи-цикл (выход вперёд раз в 24 с) удалён строгим запретом
       }
-      // Селфи-режим: пока герой позирует у спящего, оператор сам выбирает ракурс —
-      // бежит встать сбоку от пары так, чтобы попасть в боковой кадр, и снимает с поднятого телефона
+      // Селфи-режим: пока герой позирует у спящего, оператор остаётся сзади на общем
+      // запретном расстоянии и снимает оттуда — вперёд к паре он не бежит.
       const posingSelfie = mode === 'playing' && this.gameMode === 'selfie' && !!this.selfiePose;
-      let selfieOpSpot = null;
-      if (posingSelfie) {
-        const sp = this.selfiePose;
-        const shot = this.selfieShot(sp, time);
-        let ox = shot.opX;
-        let oz = shot.opZ;
-        const lim = ARENA.fenceRadius - 0.8;
-        const rr = Math.hypot(ox, oz);
-        if (rr > lim) {
-          ox *= lim / rr;
-          oz *= lim / rr;
-        }
-        const pdx = ox - ARENA.pool.x;
-        const pdz = oz - ARENA.pool.z;
-        const pdr = Math.hypot(pdx, pdz) || 0.001;
-        const pmin = ARENA.pool.r + 0.6;
-        if (pdr < pmin) {
-          ox = ARENA.pool.x + (pdx / pdr) * pmin;
-          oz = ARENA.pool.z + (pdz / pdr) * pmin;
-        }
-        _selfieSpot.x = ox;
-        _selfieSpot.z = oz;
-        selfieOpSpot = _selfieSpot;
-      }
+      const selfieOpSpot = null;
       // Все крокодилы поблизости для ИИ оператора: в толпу он не лезет, опасных обходит стороной
       let dangers = null;
       if (mode === 'playing' && !eggOps && !posingSelfie) {
@@ -4352,7 +4290,7 @@ export class Game {
       if (climb) {
         follow = {
           x: climb.opX, z: climb.opZ, yaw: climb.opYaw, vx: climb.opVx, vz: climb.opVz,
-          climb: climb.opClimb, lift: climb.opLift,
+          climb: climb.opClimb, lift: climb.opLift, lead: 0.05,
         };
       } else if (ending) {
         follow = {
@@ -4374,13 +4312,13 @@ export class Game {
         dead: mode === 'dying' || mode === 'gameover' || mode === 'clip',
         deathT: this.deathT,
         deathSide: this.deathRollSign,
-        front: posingSelfie ? false : front,
+        front: false,
         frontAngle,
         bag: !!eggOps,
         dangers,
         danger: posingSelfie ? null : danger,
         aim: posingSelfie ? null : aim,
-        selfie: posingSelfie ? false : selfie,
+        selfie: false,
         spot: selfieOpSpot,
         lift: climb ? climb.lift : 0,
         climb: climb ? climb.climb : -1,
