@@ -30,6 +30,7 @@ export function createHeroAnimator(rig) {
 
   let moveK = 0;
   let carryCurA = 0;
+  let sandHeapCur = 0;
   let armLZ = -0.1;
   let armLE = 0.45;
   let tiltZ = 0;
@@ -107,7 +108,9 @@ export function createHeroAnimator(rig) {
     // Бросок груза: замах отводит лопату с грузом за правое плечо (штык над плечом),
     // хлёст выбрасывает её вперёд-вверх и на 0.16 с груз сходит вперёд с лица штыка,
     // доводка дожимает штык вниз-вперёд и возвращает лопату в стойку
-    throwWind: avPoseG(0.05, 0.24, -0.30, 0.36, 0.87, 0.30, 0.35, 0.75, 0.25),
+    // Замах: нормаль лица выбрана хорошо обусловленной (не почти параллельна черенку),
+    // лицо штыка смотрит вверх-вперёд-влево на оператора, без крена и скоса штыка
+    throwWind: avPoseG(0.05, 0.24, -0.30, 0.36, 0.87, 0.30, -0.42, 0.45, -0.79),
     throwFling: avPoseG(0.10, 0.30, -0.26, 0.05, 0.52, -0.85, 0, 0.85, 0.52),
     throwSnap: avPoseG(0.05, 0.30, -0.26, 0.02, 0.20, -0.98, 0, 0.98, 0.20),
     throwFollow: avPoseG(0.02, 0.26, -0.24, 0.0, -0.05, -1.0, 0, 1.0, -0.05),
@@ -866,6 +869,7 @@ export function createHeroAnimator(rig) {
       root.scale.setScalar(1);
       moveK = 0;
       carryCurA = 0;
+      sandHeapCur = 0;
       armLZ = -0.1;
       armLE = 0.45;
       tiltZ = 0;
@@ -1745,8 +1749,33 @@ export function createHeroAnimator(rig) {
         clutchCur = 0;
       }
 
-      loadSand.visible = !!st.sandLoaded && !st.poopLoaded;
+      // Груз на штыке — та же куча, что и у вида от первого лица (src/shovelModel.js):
+      // масштаб 2.42 и лёгкое покачивание. На замахе песок ещё на штыке, после выпуска
+      // (SAND.release) он осыпается, поэтому цель плавно падает до нуля.
+      const sandBase = st.sandLoad !== undefined
+        ? clamp(st.sandLoad, 0, 1)
+        : (st.sandLoaded ? 1 : 0);
+      const postRelease = throwing && !holdingThrow;
+      const sandTarget = st.poopLoaded ? 0 : sandBase * (postRelease ? 0 : 1);
+      if (postRelease) sandHeapCur = 0;
+      else {
+        sandHeapCur += (sandTarget - sandHeapCur) * (1 - Math.exp(-stepDt * 14));
+        if (Math.abs(sandTarget - sandHeapCur) < 0.01) sandHeapCur = sandTarget;
+      }
+      loadSand.visible = sandHeapCur > 0.04;
+      if (loadSand.visible) {
+        const hs = sandHeapCur * 2.42;
+        loadSand.scale.set(hs, hs * (0.86 + 0.14 * sandHeapCur), hs);
+        loadSand.position.y = 1.1 + Math.sin(time * 2.2) * 0.004;
+        loadSand.rotation.z = 0.04 * Math.sin(time * 1.4);
+      }
       loadPoop.visible = !!st.poopLoaded;
+      if (loadPoop.visible) {
+        const bob = Math.sin(time * 2.4) * 0.007;
+        loadPoop.position.y = 1.03 + bob;
+        loadPoop.rotation.z = 0.05 * Math.sin(time * 1.8);
+        loadPoop.scale.setScalar(2.42 + 0.07 * Math.sin(time * 3.1));
+      }
       // Яйцо на штыке: едет по лезвию в сторону наклона, как на риге у камеры
       avatarEgg.visible = !!st.carriedEgg && !st.poopLoaded;
       if (avatarEgg.visible) {

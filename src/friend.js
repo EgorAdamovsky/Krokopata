@@ -5,6 +5,7 @@ import { QTE_DODGE_T, KNOCK, KNOCK_HOPS, KNOCK_AIR, HIT_T, HIT_LAND_AT, KNOCK_V,
 
 export { QTE_DODGE_T, KNOCK, KNOCK_HOPS, KNOCK_AIR, HIT_T, HIT_LAND_AT, KNOCK_V, KNOCK_DECEL, knockAt } from './anim/knock.js';
 import { mergeRigid } from './batch.js';
+import { createShovelModel } from './shovelModel.js';
 
 // Друг-оператор и модель самого тиктокера. Оба собраны из округлых форм
 // (капсулы, сферы, цилиндры) в том же стилизованном духе, что и крокодилы.
@@ -1578,9 +1579,6 @@ export function createAvatar(scene) {
   const dark = mat(0x15171d);
   const white = mat(0xf7f4ef, { roughness: 0.35 });
   const mouthMat = mat(0x8c2f2f);
-  const steel = mat(0x8a9099, { metalness: 0.55, roughness: 0.42 });
-  const wood = mat(0xa9743f);
-  const poopMat = mat(0x6b4a2b);
   // Повреждения после укусов: грязь, царапины, пластырь и бинт. Без жести
   const bloodMat = mat(0x9e1b16, { roughness: 0.55 });
   const mudMat = mat(0x5a4630, { roughness: 0.95 });
@@ -1744,69 +1742,12 @@ export function createAvatar(scene) {
     head: head.position.clone(),
   };
 
-  // Лопата героя: та же широкая сапёрная, что и у игрока от первого лица.
+  // Лопата героя: та же модель и материалы, что и у игрока от первого лица (src/shovelModel.js).
   // Отдельный узел в корпусе: начало координат на середине черенка, штык смотрит в +Y,
   // лицо штыка в +Z, D-рукоять на y = -1.04. Так её видно целиком и хватка не пляшет.
   const SHOVEL_K = 0.55;
-  const shovel = new THREE.Group();
+  const { shovel, sandHeap: loadSand, poopHeap: loadPoop } = createShovelModel({ scale: SHOVEL_K });
   shovel.name = 'avatarShovel';
-  shovel.scale.setScalar(SHOVEL_K);
-  // Черенок, тёмная обмотка и D-рукоять внизу
-  shovel.add(box(0.055, 1.5, 0.055, wood, 0, -0.08, 0));
-  shovel.add(box(0.078, 0.3, 0.078, dark, 0, -0.2, 0));
-  shovel.add(box(0.2, 0.055, 0.065, dark, 0, -0.94, 0));
-  shovel.add(box(0.06, 0.16, 0.06, dark, -0.075, -0.86, 0));
-  shovel.add(box(0.06, 0.16, 0.06, dark, 0.075, -0.86, 0));
-  // Стакан и широкие плечики
-  shovel.add(box(0.09, 0.24, 0.09, dark, 0, 0.74, 0));
-  shovel.add(box(0.72, 0.07, 0.095, steel, 0, 0.89, 0));
-  // Широкий штык с закруглённым носком: плоская стальная пластина
-  const avBlade = new THREE.Shape();
-  avBlade.moveTo(-0.25, 0);
-  avBlade.lineTo(0.25, 0);
-  avBlade.quadraticCurveTo(0.3, 0.06, 0.31, 0.18);
-  avBlade.quadraticCurveTo(0.33, 0.42, 0.21, 0.58);
-  avBlade.quadraticCurveTo(0.11, 0.7, 0, 0.78);
-  avBlade.quadraticCurveTo(-0.11, 0.7, -0.21, 0.58);
-  avBlade.quadraticCurveTo(-0.33, 0.42, -0.31, 0.18);
-  avBlade.quadraticCurveTo(-0.3, 0.06, -0.25, 0);
-  const avBladeGeo = new THREE.ExtrudeGeometry(avBlade, {
-    depth: 0.03,
-    bevelEnabled: true,
-    bevelThickness: 0.007,
-    bevelSize: 0.008,
-    bevelSegments: 1,
-    curveSegments: 8,
-  });
-  avBladeGeo.translate(0, 0.9, -0.015);
-  const avBladeRimGeo = avBladeGeo.clone();
-  avBladeRimGeo.translate(0, -1.29, 0);
-  avBladeRimGeo.scale(1.05, 1.03, 0.8);
-  avBladeRimGeo.translate(0, 1.29, -0.005);
-  // Тёмный штык, светлая кромка и заклёпки спереди
-  shovel.add(new THREE.Mesh(avBladeGeo, steel));
-  shovel.add(new THREE.Mesh(avBladeRimGeo, mat(0xd4d9e0, { metalness: 0.5, roughness: 0.32 })));
-  shovel.add(box(0.05, 0.28, 0.03, dark, 0, 1.04, 0.03));
-  for (const side of [-1, 1]) {
-    shovel.add(box(0.04, 0.04, 0.03, dark, side * 0.2, 0.99, 0.035));
-    shovel.add(box(0.035, 0.035, 0.03, dark, side * 0.25, 1.14, 0.035));
-  }
-  // Груз на штыке: песок или говно лежат на лице штыка
-  const sandMatHeaped = mat(0xf6d58f, { emissive: 0x3a2a0c, emissiveIntensity: 0.35 });
-  const sandMatTop = mat(0xfff0bd, { emissive: 0x45320f, emissiveIntensity: 0.35 });
-  const poopMatGloss = mat(0x7d4a1f, { emissive: 0x2a1608, emissiveIntensity: 0.4 });
-  const loadSand = new THREE.Group();
-  loadSand.add(box(0.68, 0.24, 0.24, sandMatHeaped, 0, 1.12, 0.16));
-  loadSand.add(box(0.54, 0.22, 0.24, sandMatTop, -0.07, 1.28, 0.16));
-  loadSand.add(box(0.42, 0.2, 0.22, sandMatTop, 0.1, 1.36, 0.155));
-  loadSand.add(box(0.28, 0.18, 0.2, sandMatTop, 0.01, 1.5, 0.15));
-  loadSand.add(box(0.16, 0.14, 0.16, sandMatTop, -0.05, 1.62, 0.14));
-  const loadPoop = new THREE.Group();
-  loadPoop.add(box(0.6, 0.24, 0.24, poopMatGloss, 0, 1.11, 0.16));
-  loadPoop.add(box(0.46, 0.22, 0.24, poopMat, -0.04, 1.27, 0.16));
-  loadPoop.add(box(0.34, 0.2, 0.22, poopMat, 0.04, 1.4, 0.155));
-  loadPoop.add(box(0.22, 0.18, 0.2, poopMat, 0.0, 1.54, 0.15));
-  loadPoop.add(box(0.14, 0.14, 0.16, poopMatGloss, 0.0, 1.66, 0.14));
   loadSand.visible = false;
   loadPoop.visible = false;
   // Яйцо на штыке: в режиме яиц герой несёт его перед собой, а в кадре записи
@@ -1838,7 +1779,6 @@ export function createAvatar(scene) {
   avatarEgg.position.set(0, 0.9, 0.25);
   avatarEgg.visible = false;
   shovel.add(avatarEgg);
-  shovel.add(loadSand, loadPoop);
   upper.add(shovel);
 
   shadowed(root);
