@@ -217,9 +217,12 @@ export function createHeroAnimator(rig) {
     if (_legShin.lengthSq() < 1e-8) _legShin.set(0, -1, 0);
     else _legShin.normalize();
     _legY.copy(_legHip).sub(_legKnee).normalize();
-    // Ось шарнира: перпендикуляр к плоскости сгиба (от таза к цели и от колена к цели)
-    _legX.crossVectors(_legDir, _legShin);
-    if (_legX.lengthSq() < 1e-8) _legX.crossVectors(_legY, _legPole);
+    // Ось шарнира: перпендикуляр к плоскости сгиба (от таза к цели и от колена к цели).
+    // Порядок векторов даёт +X (как у процедурного бедра): с прежним dir × shin фрейм
+    // был развёрнут на 180° вокруг Y, и при смешивании IK с процедурной позой (ikCur
+    // между 0 и 1) нога выкручивалась через бок, а стопа ныряла в песок.
+    _legX.crossVectors(_legShin, _legDir);
+    if (_legX.lengthSq() < 1e-8) _legX.crossVectors(_legPole, _legY);
     if (_legX.lengthSq() < 1e-8) _legX.set(1, 0, 0);
     _legX.normalize();
     _legZ.crossVectors(_legX, _legY).normalize();
@@ -1196,10 +1199,14 @@ export function createHeroAnimator(rig) {
       // Вес IK ног: в наземных стойках (покой, присед, удар, копание, бросок, груз)
       // стопы держатся на песке, а таз опускается под позу. В ходьбе, беге, перелазе,
       // укусе и увороте ноги остаются процедурными.
+      // Переключение по самой маленькой скорости: даже медленный шаг с грузом или
+      // крадучись (speedFactor 0.3-0.4) — это полноценная походка, а не стойка на IK.
+      // Раньше IK оставался включён частично до 0.5 и прижимал стопы к фиксированным
+      // точкам, пока бёдра шагали — ноги "шаркали" и скользили на месте.
       const selfieActive = st.selfieK > 0.002;
       const ikTarget =
         !climbing && !hasQteDodge && !(st.hitT >= 0) && !st.dead && !selfieActive
-          ? 1 - sstep(0.12, 0.5, moveK)
+          ? 1 - sstep(0.04, 0.18, moveK)
           : 0;
       ikCur += (ikTarget - ikCur) * (1 - Math.exp(-stepDt * 14));
       if (Math.abs(ikCur - ikTarget) < 0.002) ikCur = ikTarget;
@@ -1252,10 +1259,21 @@ export function createHeroAnimator(rig) {
         const hop = Math.abs(hitShake) * 0.08;
         // В боковом выпаде корпус заваливается, поэтому приподнимаем модель, чтобы нога не ушла в песок
         const rollLift = 0.11 * Math.abs(Math.sin(tiltZ));
+        // Просадка стойки на IK укорачивает ноги квадратично углу сгиба: при
+        // плавном входе/выходе веса IK берём ikCur^2, иначе таз опускается раньше,
+        // чем колени успевают согнуться, и подошвы ныряют в песок.
+        const ikW2 = ikCur * ikCur;
+        // Крадущийся шаг (процедурные ноги, crEff=1): таз опускаем ровно настолько,
+        // насколько согнутые бёдра (0.95) и колени (-1.25) укорачивают ноги —
+        // прежняя жёсткая просадка 0.34 вгоняла стопы в песок на 17-20 см
+        const crouchDrop =
+          LEG_L1 + LEG_L2 - (LEG_L1 * Math.cos(0.95 * crEff) + LEG_L2 * Math.cos(0.30 * crEff));
         const crouchHit =
-          0.34 * crEff + 0.34 * 0.28 * carryK + 0.24 * hitK * (1 - 0.5 * flyK) + 0.34 * landK + rollLift +
+          crouchDrop + 0.34 * 0.28 * carryK * ikW2 + 0.24 * hitK * (1 - 0.5 * flyK) + 0.34 * landK + rollLift +
           swingDip * lungeAmp +
-          0.05 * Math.max(0, Math.sin(time * 1.15 + 0.4)) * idle;
+          // Дыхательное проседание — только для стойки: в шаге оно опускало таз
+          // при прямых ногах и вгоняло подошвы в песок на 3-4 см
+          0.05 * Math.max(0, Math.sin(time * 1.15 + 0.4)) * idle * ikW2;
         const pyProc = -crouchHit + bob + lift + hop + climbDropY;
         // IK: таз опускается ровно настолько, чтобы колени согнулись под позу,
         // а подошвы остаются на песке. Базовая просадка 0.012 даёт ногам чуть согнуться.
@@ -1263,7 +1281,7 @@ export function createHeroAnimator(rig) {
         const pyIK = -(
           0.012 +
           0.30 * crEff +
-          0.085 * carryK +
+          0.085 * carryK * ikW2 +
           swingDip * lungeAmp * 0.85 +
           0.09 * clamp(ctrStepCur / 0.62, 0, 1) +
           (0.055 + 0.055 * digBlend) * digCur +
@@ -1295,7 +1313,10 @@ export function createHeroAnimator(rig) {
         }
       }
       // Присед: бёдра вперёд, колени назад, корпус ниже. Под грузом на штыке колени пружинят.
-      const carrySag = crEff + 0.28 * carryK;
+      // Несущий изгиб — поза для стойки на IK; при ходьбе (ikCur -> 0) он бы задирал
+      // бедро передней ноги и подгибал заднюю, делая шаг перекошенным, поэтому гаснет
+      // вместе с весом IK, а вес груза в движении передают наклон корпуса и шаг.
+      const carrySag = crEff + 0.28 * carryK * ikCur;
       const hipBase = 0.95 * carrySag;
       const kneeBase = -1.75 * carrySag;
       const hipRSwing = st.swingT >= 0 && st.swingT < SHOVEL.hitTime ? 0.25 : stride;
@@ -1362,8 +1383,13 @@ export function createHeroAnimator(rig) {
       const airK = clamp(tuckK + cFold + 0.5 * cTuck + 0.5 * flyK, 0, 1);
       // На земле стопа гасит наклон голени и остаётся ровной, а в воздухе расслабляется
       // и тянется за голенью, иначе при поджатой голени носок задирается вниз к жерди.
-      const flatL = clamp(-(legL.hip.rotation.x + legL.knee.rotation.x) * 0.85, -0.65, 0.42);
-      const flatR = clamp(-(legR.hip.rotation.x + legR.knee.rotation.x) * 0.85, -0.65, 0.42);
+      // В приседе голень задней ноги откидывается назад на 40+ градусов, и прежний
+      // предел 0.42 задирал носок вниз — он зарывался в песок на 5-6 см. В приседе
+      // стопа гасит наклон голени полностью и остаётся плашмя.
+      const flatK = 0.85 + 0.15 * crEff;
+      const flatMax = 0.42 + 0.42 * crEff;
+      const flatL = clamp(-(legL.hip.rotation.x + legL.knee.rotation.x) * flatK, -0.65, flatMax);
+      const flatR = clamp(-(legR.hip.rotation.x + legR.knee.rotation.x) * flatK, -0.65, flatMax);
       legL.foot.rotation.x = flatL * (1 - 0.9 * airK) - 0.22 * airK;
       legR.foot.rotation.x = flatR * (1 - 0.9 * airK) - 0.22 * airK;
       // В боковом выпаде стопы разворачиваются и остаются носками к противнику
