@@ -42,9 +42,6 @@ const SFX_DEFS = {
   // а не синтез; если файл ещё не загружен, explodeTitleCroc подстрахует синтезом
   explosion: [{ file: 'explosion.mp3', vol: 1.0, rate: [0.97, 1.03] }],
   // Всё ниже: настоящие записи и их монтаж (CC0, freesound), без синтеза на лету
-  crocSpit: [{ file: 'croc-spit.mp3', vol: 0.9, rate: [0.94, 1.06] }],
-  crocYuck: [{ file: 'croc-yuck.mp3', vol: 0.9, rate: [0.95, 1.05] }],
-  crocYelp: [{ file: 'croc-yelp.mp3', vol: 0.72, rate: [0.94, 1.06] }],
   dig: [
     { file: 'shovel-dig-1.mp3', vol: 0.85, rate: [0.94, 1.06] },
     { file: 'shovel-dig-2.mp3', vol: 0.85, rate: [0.94, 1.06] },
@@ -53,8 +50,6 @@ const SFX_DEFS = {
     { file: 'mud-squelch-1.mp3', vol: 0.8, rate: [0.92, 1.05] },
     { file: 'mud-squelch-2.mp3', vol: 0.8, rate: [0.92, 1.05] },
   ],
-  climb: [{ file: 'fence-climb.mp3', vol: 0.9, rate: [0.94, 1.06] }],
-  climbLand: [{ file: 'body-thud.mp3', vol: 0.95, rate: [0.95, 1.05] }],
   thud: [{ file: 'body-thud.mp3', vol: 0.95, rate: [0.88, 1.0] }],
   critCue: [{ file: 'bell-ting.mp3', vol: 0.62, rate: [0.97, 1.03] }],
   slowIn: [{ file: 'deep-whoosh.mp3', vol: 0.82, rate: [0.94, 1.02] }],
@@ -610,19 +605,193 @@ export class AudioManager {
     this.play('explosion', { vol: opts.vol ?? 1, minGap: 0, pos: opts.pos });
   }
 
-  /** Визг сдавшегося крокодила: настоящие крики детёныша крокодила (CC0). */
+  /** Короткий шумовой всплеск с фильтром: основа шагов, песка и скрежета. */
+  _noiseBurst(ctx, out, opts = {}) {
+    const { dur = 0.1, freq = 900, q = 0.8, type = 'bandpass', vol = 0.3, sweepTo = 0, attack = 0.008, delay = 0, curve = 1 } = opts;
+    const now = ctx.currentTime + delay;
+    const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i += 1) {
+      const k = i / len;
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - k, curve);
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = type;
+    filter.frequency.setValueAtTime(Math.max(30, freq), now);
+    if (sweepTo > 0) filter.frequency.exponentialRampToValueAtTime(Math.max(30, sweepTo), now + dur);
+    filter.Q.value = q;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), now + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    src.connect(filter).connect(g).connect(out);
+    src.start(now);
+    src.stop(now + dur + 0.02);
+  }
+
+  /** Короткий тон с падением высоты: низ для шагов, удара и перелаза. */
+  _toneSweep(ctx, out, opts = {}) {
+    const { from = 110, to = 50, dur = 0.1, vol = 0.25, type = 'sine', delay = 0 } = opts;
+    const now = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(Math.max(20, from), now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, to), now + dur);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), now + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(g).connect(out);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+  }
+
+  /** Грязный тон через дисторшн и низкочастотный фильтр: рычащая основа взрыва. */
+  _distTone(ctx, out, opts = {}) {
+    const { from = 110, to = 34, dur = 0.6, vol = 0.5, type = 'sawtooth', drive = 8, cutoff = 420, delay = 0, attack = 0.004 } = opts;
+    const now = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(Math.max(20, from), now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, to), now + dur);
+    const shaper = ctx.createWaveShaper();
+    const n = 512;
+    const curve = new Float32Array(n);
+    const k = Math.max(1, drive);
+    const norm = Math.tanh(k);
+    for (let i = 0; i < n; i += 1) {
+      const x = (i / (n - 1)) * 2 - 1;
+      curve[i] = Math.tanh(x * k) / norm;
+    }
+    shaper.curve = curve;
+    shaper.oversample = '2x';
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(Math.max(40, cutoff), now);
+    lp.frequency.exponentialRampToValueAtTime(Math.max(40, cutoff * 0.25), now + dur);
+    lp.Q.value = 0.9;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), now + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(shaper).connect(lp).connect(g).connect(out);
+    osc.start(now);
+    osc.stop(now + dur + 0.03);
+  }
+
+  _synthStart(opts = {}) {
+    if (this.muted || !this.unlocked) return null;
+    const ctx = this._makeCtx();
+    let out = this.sfxBus || (ctx && ctx.destination);
+    if (!ctx || !out) return null;
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    let vol = Math.max(0, Math.min(1, opts.vol ?? 1));
+    if (vol <= 0) return null;
+    // Синтез тоже умеет позиционно: тише по дистанции и панорама по камере
+    const sp = this._spatial(opts.pos);
+    if (sp) {
+      vol *= sp.gain;
+      if (vol <= 0.0005) return null;
+      if (Math.abs(sp.pan) > 0.02 && typeof ctx.createStereoPanner === 'function') {
+        const panner = ctx.createStereoPanner();
+        panner.pan.value = sp.pan;
+        panner.connect(out);
+        out = panner;
+      }
+    }
+    return { ctx, out, vol };
+  }
+
+  /**
+   * Трусливый визг сдавшегося крокодила: три коротких высоких «и-и-у» с дрожью,
+   * как у перепуганного щенка — слышно, что он окончательно сдался и удирает.
+   */
   synthYelp(opts = {}) {
-    this.play('crocYelp', { vol: opts.vol ?? 0.7, pos: opts.pos, minGap: 0 });
+    const baseVol = Math.max(0, Math.min(1, opts.vol ?? 0.7));
+    const s = this._synthStart({ vol: baseVol, pos: opts.pos });
+    if (!s) return;
+    const { ctx, out, vol } = s;
+    const now = ctx.currentTime;
+    const yelps = [
+      { at: 0, dur: 0.34, f0: 560, f1: 1180, f2: 300, gain: 1 },
+      { at: 0.26, dur: 0.26, f0: 700, f1: 1320, f2: 430, gain: 0.72 },
+      { at: 0.47, dur: 0.2, f0: 660, f1: 1040, f2: 360, gain: 0.45 },
+    ];
+    try {
+      for (const y of yelps) {
+        const osc = ctx.createOscillator();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(y.f0, now + y.at);
+        osc.frequency.exponentialRampToValueAtTime(y.f1, now + y.at + 0.06);
+        osc.frequency.exponentialRampToValueAtTime(y.f2, now + y.at + y.dur);
+        // Дрожь в голосе: визг срывается, как у перепуганного зверька
+        const lfo = ctx.createOscillator();
+        const lfoGain = ctx.createGain();
+        lfo.type = 'sine';
+        lfo.frequency.setValueAtTime(13, now + y.at);
+        lfoGain.gain.setValueAtTime(38, now + y.at);
+        lfo.connect(lfoGain).connect(osc.frequency);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, now + y.at);
+        g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol * y.gain * 0.62), now + y.at + 0.025);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + y.at + y.dur);
+        osc.connect(g).connect(out);
+        osc.start(now + y.at);
+        osc.stop(now + y.at + y.dur + 0.03);
+        lfo.start(now + y.at);
+        lfo.stop(now + y.at + y.dur + 0.03);
+      }
+    } catch {
+      /* визг не повод ронять игру */
+    }
   }
 
-  /** Песок в пасть: настоящее фырканье животного (CC0). */
+  /**
+   * Песок в пасть/на морду: сухое недовольное отплёвывание «пф-кха» —
+   * два резких шумовых выдоха и короткое кряхтение. Отличается от мокрого «бвэ» на говно.
+   */
   synthCrocSpit(opts = {}) {
-    this.play('crocSpit', { vol: opts.vol ?? 0.9, rate: opts.rate, pos: opts.pos, minGap: 0 });
+    const s = this._synthStart(opts);
+    if (!s) return;
+    const { ctx, out, vol } = s;
+    const rate = opts.rate ?? 1;
+    try {
+      // Первый фырк: песок вылетает из пасти
+      this._noiseBurst(ctx, out, { dur: 0.13, freq: 2400 * rate, sweepTo: 700 * rate, q: 1.1, type: 'bandpass', vol: vol * 0.55, attack: 0.006, curve: 1.2 });
+      this._noiseBurst(ctx, out, { dur: 0.1, freq: 1400 * rate, sweepTo: 420 * rate, q: 0.9, type: 'bandpass', vol: vol * 0.34, attack: 0.006, delay: 0.03, curve: 1.3 });
+      // Второй короткий «кха» — откашливается
+      this._noiseBurst(ctx, out, { dur: 0.11, freq: 1700 * rate, sweepTo: 500 * rate, q: 1.3, type: 'bandpass', vol: vol * 0.4, attack: 0.008, delay: 0.15, curve: 1.4 });
+      // Недовольное кряхтение внизу
+      this._toneSweep(ctx, out, { from: 165 * rate, to: 78 * rate, dur: 0.16, vol: vol * 0.3, type: 'triangle', delay: 0.02 });
+      this._toneSweep(ctx, out, { from: 140 * rate, to: 70 * rate, dur: 0.12, vol: vol * 0.22, type: 'triangle', delay: 0.16 });
+    } catch {
+      /* звук не повод ронять игру */
+    }
   }
 
-  /** Говно в пасть: мокрый чавк и брезгливое «тьфу» (монтаж двух записей CC0). */
+  /**
+   * Говно в пасть или по морде: мокрое брезгливое «бвэ» с чавком и злой
+   * утробный рык сквозь зубы. Совсем не похоже на сухой песочный фырк.
+   */
   synthCrocYuck(opts = {}) {
-    this.play('crocYuck', { vol: opts.vol ?? 0.9, rate: opts.rate, pos: opts.pos, minGap: 0 });
+    const s = this._synthStart(opts);
+    if (!s) return;
+    const { ctx, out, vol } = s;
+    const rate = opts.rate ?? 1;
+    try {
+      // Мокрый чавк-шлепок
+      this._noiseBurst(ctx, out, { dur: 0.24, freq: 520 * rate, sweepTo: 130 * rate, q: 1.8, type: 'lowpass', vol: vol * 0.62, attack: 0.01, curve: 1.1 });
+      this._noiseBurst(ctx, out, { dur: 0.15, freq: 300 * rate, sweepTo: 90 * rate, q: 4.5, type: 'bandpass', vol: vol * 0.44, attack: 0.012, delay: 0.09 });
+      this._toneSweep(ctx, out, { from: 210 * rate, to: 55 * rate, dur: 0.26, vol: vol * 0.4, type: 'triangle' });
+      // Злой утробный рык
+      this._distTone(ctx, out, { from: 105 * rate, to: 44 * rate, dur: 0.55, vol: vol * 0.55, drive: 7, cutoff: 520, attack: 0.02 });
+      this._noiseBurst(ctx, out, { dur: 0.34, freq: 900 * rate, sweepTo: 260 * rate, q: 1.2, type: 'bandpass', vol: vol * 0.24, attack: 0.04, delay: 0.08, curve: 1.3 });
+    } catch {
+      /* звук не повод ронять игру */
+    }
   }
 
   /**
@@ -655,13 +824,26 @@ export class AudioManager {
     this.play('squelch', { vol: opts.vol ?? 0.8, rate: opts.rate, pos: opts.pos, minGap: 0 });
   }
 
-  /** Перелаз через забор: звон цепи при подъёме и тяжёлое падение телом в песок. */
+  /** Перелаз через забор: скрежет по железу и глухой удар, с приземлением тяжелее. */
   synthClimb(opts = {}) {
-    if (opts.land) {
-      this.play('climbLand', { vol: opts.vol ?? 0.9, rate: (opts.rate ?? 1) * 0.96, pos: opts.pos, minGap: 0 });
-    } else {
-      this.play('climb', { vol: opts.vol ?? 0.8, rate: opts.rate, pos: opts.pos, minGap: 0 });
-    }
+    const s = this._synthStart(opts);
+    if (!s) return;
+    const { ctx, out, vol } = s;
+    const land = !!opts.land;
+    this._noiseBurst(ctx, out, {
+      dur: land ? 0.2 : 0.17,
+      freq: (land ? 950 : 1900) * (opts.rate ?? 1),
+      sweepTo: land ? 260 : 650,
+      q: land ? 0.8 : 2.2,
+      vol: vol * (land ? 0.5 : 0.42),
+      attack: 0.008,
+    });
+    this._toneSweep(ctx, out, {
+      from: land ? 120 : 170,
+      to: land ? 44 : 78,
+      dur: land ? 0.18 : 0.13,
+      vol: vol * (land ? 0.6 : 0.38),
+    });
   }
 
   /** Удар телом о песок: настоящая запись тяжёлого падения (CC0), power 0..1 задаёт силу. */
