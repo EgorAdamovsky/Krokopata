@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { ARENA, SHOVEL, SAND, clamp, lerp } from './config.js';
+import { ARENA, SHOVEL, SAND, clamp, lerp, easeOutCubic, wrapAngle } from './config.js';
+import { QTE_DODGE_T } from './anim/knock.js';
 import { TEXTS } from './texts.js';
 import { getLang, speechLang } from './i18n.js';
 import { voiceMeta } from './voice.js';
@@ -190,6 +191,10 @@ export class Trailer {
       digT: -1,
       dodgeT: 0,
       dodgeSide: 1,
+      qteDodgeT: -1,
+      qteDodgeDir: 1,
+      qteCounter: false,
+      qteAim: 0,
       lift: 0,
       climb: -1,
       dead: false,
@@ -482,9 +487,17 @@ export class Trailer {
     this.avatarState.yaw = yawTo(POOL_HERO.x, POOL_HERO.z, ARENA.pool.x, ARENA.pool.z) + 0.1;
     this.avatarState.swingT = -1;
     this.avatarState.dodgeT = 0;
+    this.avatarState.dodgeSide = 1;
+    this.avatarState.qteDodgeT = -1;
+    this.avatarState.qteDodgeDir = 1;
+    this.avatarState.qteCounter = false;
+    this.avatarState.qteAim = 0;
+    this.avatarState.throwT = -1;
     this.avatarState.sandLoaded = false;
     this.avatarState.digT = -1;
     this.avatarState.speedFactor = 0;
+    this.avatarState.ready = 0;
+    this.avatarState.cheer = 0;
     this._posePool(1);
     this._setCard(null);
     this._setLower('', '');
@@ -931,6 +944,11 @@ export class Trailer {
     st.swingT = -1;
     st.throwT = -1;
     st.dodgeT = 0;
+    st.dodgeSide = 1;
+    st.qteDodgeT = -1;
+    st.qteDodgeDir = 1;
+    st.qteCounter = false;
+    st.qteAim = 0;
     st.ready = 0;
     st.cheer = 0;
     this._digMark = -1;
@@ -1099,15 +1117,22 @@ export class Trailer {
     const fx = fdx / flen;
     const fz = fdz / flen;
     st.yaw = yawTo(WALK_FROM.x, WALK_FROM.z, WALK_TO.x, WALK_TO.z);
-    // Скорость по расстоянию за кадр: к концу пути герой останавливается
-    const moving = 1 - smooth(k, 0.84, 0.97);
-    st.speedFactor = 0.86 * moving * (k < 0.03 ? smooth(k, 0, 0.03) : 1);
-    st.bobPhase = 0.6 + wk * flen * 3.3 * Math.PI * 0.5;
+    // Как в игре: фаза шага растёт от пройденного пути (bobPhase += moved * 2.15),
+    // а speedFactor плавно следует за скоростью относительно беговой (4.6 м/с)
+    const u = clamp((k - 0.02) / 0.92, 0, 1);
+    const scriptSpeed = (flen * 6 * u * (1 - u)) / (dur * 0.92);
+    st.speedFactor +=
+      (clamp(scriptSpeed / 4.6, 0, 1) - st.speedFactor) * (1 - Math.exp(-dt * 10));
+    st.bobPhase = 0.6 + wk * flen * 2.15;
     this._footSound(st.bobPhase, st.speedFactor > 0.12);
     st.sandLoaded = false;
     st.digT = -1;
     st.swingT = -1;
+    st.qteCounter = false;
+    st.qteDodgeT = -1;
     st.dodgeT = 0;
+    st.ready = 0;
+    st.cheer = 0;
 
     this._updateCrocs(dt, null, false);
     // Реплика про зубы: пасть крокодила A раскрыта шире обычного зевка
@@ -1175,9 +1200,11 @@ export class Trailer {
     } else {
       st.digT = -1;
     }
+    // Как в игре: бросок стартует за SAND.release до выпуска и идёт SAND.throwDur (0.60 с),
+    // груз на штыке держится до момента выпуска
     st.sandLoaded = local >= digEnd && local < throwAt;
-    const th = local - (throwAt - 0.13);
-    st.throwT = th >= 0 && th < 0.5 ? th : -1;
+    const th = local - (throwAt - SAND.release);
+    st.throwT = th >= 0 && th < SAND.throwDur ? th : -1;
 
     this._updateCrocs(dt, null, false);
     this._updateAvatar(dt, this.time);
@@ -1254,8 +1281,8 @@ export class Trailer {
     st.throwT = -1;
     st.cheer = 0;
     // «Готовь лопату»: пока крокодил трясёт башкой на замахе, герой вскидывает лопату,
-    // на самом ударе стойка сбрасывается в обычный замах
-    st.ready = smooth(local, 0.1, 0.55) * (1 - smooth(local, DUB.swingAt - 0.28, DUB.swingAt - 0.03));
+    // к началу рывка стойка гаснет, чтобы не перекрывать уворот (в игре её нет)
+    st.ready = smooth(local, 0.1, 0.55) * (1 - smooth(local, this.dubLungeAt - 0.3, this.dubLungeAt - 0.02));
 
     // Замах крокодила начинается на 0.3 с
     if (local >= DUB.windupAt && !this.dubSlowStarted) {
@@ -1282,32 +1309,51 @@ export class Trailer {
       g.sound.play('swing', { vol: 0.4, rate: 0.5, minGap: 0, pos: c });
     }
 
-    // Шаг в сторону: герой уходит с линии рывка, челюсти щёлкают впустую
+    // Шаг в сторону как в игре (QTE-уворот): модель за 0.22 с скользит в новую точку
+    // по easeOutCubic, а кувырок-уворот играет qteDodgeT 0..QTE_DODGE_T (0.56 с)
     const dodgeAt = this.dubDodgeAt;
-    const dodgeK = smooth(local, dodgeAt, dodgeAt + 0.35);
+    const dtD = local - dodgeAt;
+    const dodgeK = dtD <= 0 ? 0 : easeOutCubic(clamp(dtD / 0.22, 0, 1));
     if (local >= dodgeAt && !this.dubDodged) {
       this.dubDodged = true;
       g.sound.play('dodge', { vol: 0.5, rate: 0.62, minGap: 0, pos: st });
     }
     const rx = Math.cos(heroYaw);
     const rz = -Math.sin(heroYaw);
+    const heroX = DUB_HERO.x + rx * DUB_STEP;
+    const heroZ = DUB_HERO.z + rz * DUB_STEP;
     st.x = DUB_HERO.x + rx * DUB_STEP * dodgeK;
     st.z = DUB_HERO.z + rz * DUB_STEP * dodgeK;
-    st.dodgeT = local >= dodgeAt && local < dodgeAt + 0.36 ? 0.22 * (1 - (local - dodgeAt) / 0.36) : 0;
+    st.dodgeT = 0;
     st.dodgeSide = 1;
+    st.qteDodgeDir = 1;
+    st.qteDodgeT = dtD >= 0 && dtD < QTE_DODGE_T ? dtD : -1;
     // После уворота герой разворачивается к промахнувшемуся крокодилу
     if (this.dubDodged) {
       const look = yawTo(st.x, st.z, c.x, c.z);
       st.yaw += (look - st.yaw) * (1 - Math.exp(-dt * 4));
     }
 
-    // Хлопок лопатой: замах на 3.2 с, контакт на 3.44 с
+    // Хлопок лопатой: замах на 3.2 с, контакт на 3.44 с.
+    // Как в игре (qteCounter): доворот к пасти qteAim (замирает на контакте),
+    // замах живёт и на удержании кадра, пока сцена не сменится
+    const contactAt = DUB.swingAt + HIT_T;
+    if (local >= dodgeAt && local < contactAt) {
+      const aimTarget = clamp(
+        wrapAngle(Math.atan2(-(c.x - heroX), -(c.z - heroZ)) - st.yaw),
+        -0.85,
+        0.85,
+      );
+      st.qteAim += (aimTarget - st.qteAim) * (1 - Math.exp(-dt * 16));
+      if (Math.abs(st.qteAim - aimTarget) < 0.001) st.qteAim = aimTarget;
+    }
     if (local >= DUB.swingAt && !this.dubSwung) {
       this.dubSwung = true;
       g.sound.play('swing', { vol: 0.6, rate: 0.6, minGap: 0, pos: st });
     }
     const sw = local - DUB.swingAt;
-    st.swingT = this.dubSwung && sw >= 0 && sw < SHOVEL.duration ? sw : -1;
+    st.swingT = this.dubSwung && sw >= 0 ? sw : -1;
+    st.qteCounter = st.swingT >= 0;
 
     if (this.dubSwung && !this.dubBonked && local >= DUB.swingAt + HIT_T) {
       this.dubBonked = true;
@@ -1351,8 +1397,12 @@ export class Trailer {
     st.throwT = -1;
     st.digT = -1;
     st.dodgeT = 0;
-    st.speedFactor = 0.75 * smooth(local, 0.05, 0.3) * (1 - smooth(local, 1.95, 2.25));
-    this._poolPhase += dt * 3.6 * st.speedFactor;
+    // Как в игре: фаза шага от пройденного пути, speedFactor следует за скоростью
+    const u = clamp((local - 0.05) / 2.1, 0, 1);
+    const scriptSpeed = (2.3 * 6 * u * (1 - u)) / 2.1;
+    st.speedFactor +=
+      (clamp(scriptSpeed / 4.6, 0, 1) - st.speedFactor) * (1 - Math.exp(-dt * 10));
+    this._poolPhase = adv * 2.15;
     st.bobPhase = this._poolPhase;
     this._footSound(st.bobPhase, st.speedFactor > 0.12);
     st.ready = 0.55 * smooth(local, 0.05, 0.4) * (1 - smooth(local, 2.1, 2.5));

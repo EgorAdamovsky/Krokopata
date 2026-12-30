@@ -158,6 +158,9 @@ const SELFIE_POSE_BONUS = [
   130, 160, 140, 150, 170,
   185, 195, 175, 200, 200,
 ];
+// Позы, которые приоткрывают пасть спящего крокодила (как SELFIE_MOUTH в студии):
+// 1 - голова в пасти, 10 - попа упирается в пасть
+const SELFIE_MOUTH = { 1: 0.88, 10: 0.55 };
 // Камера для каждой позы: дистанция, высота и FOV (широкие позы снимаем дальше).
 // lx - сдвиг точки взгляда вправо по герою (когда поза уезжает на крокодила)
 const SELFIE_CAM = [
@@ -1568,7 +1571,7 @@ export class Game {
       sp.t += dt;
       sp.hold -= dt;
       this.selfieActive = c;
-      if (sp.pose === 1) c.mouthOverride = 0.88;
+      c.mouthOverride = SELFIE_MOUTH[sp.pose] ?? null;
       this.updateSelfieHud(sp, clock);
       if (sp.hold <= 0) this.endSelfiePose();
       return;
@@ -1602,8 +1605,8 @@ export class Game {
     const wantYaw = Math.atan2(-(shot.camX - p.x), -(shot.camZ - p.z));
     p.yaw += wrapAngle(wantYaw - p.yaw) * (1 - Math.exp(-dt * 6.5));
     p.speedFactor += (0 - (p.speedFactor || 0)) * k;
-    // Пасть спящего приоткрывается, когда герой суёт в неё голову
-    c.mouthOverride = sp.pose === 1 ? 0.88 : null;
+    // Пасть спящего приоткрывается, когда герой суёт в неё голову или попу
+    c.mouthOverride = SELFIE_MOUTH[sp.pose] ?? null;
     // Позу можно менять, пока герой стоит у морды; после смены позы нужно снова замереть
     if (sp.pose !== this.selfiePoseIdx) {
       sp.pose = this.selfiePoseIdx;

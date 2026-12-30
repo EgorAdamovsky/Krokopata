@@ -158,7 +158,7 @@ export default {
         'Salute',
         'On the neck',
         'Booty bite',
-        'Croc lounge',
+        'At the foot',
         'Split on croc',
         'Tree pose',
         'Bow',
