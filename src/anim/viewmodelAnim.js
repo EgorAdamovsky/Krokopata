@@ -41,15 +41,17 @@ const POSE = {
   digUp: makePose(0.34, -0.2, -0.5, -0.12, 0.3, -0.95, 0.1, 0.7, 0.7),
   // Тычок штыком в песок перед собой.
   digDown: makePose(0.22, -0.26, -0.55, -0.15, -0.5, -0.85, 0.1, 0.6, 0.8),
-  // Бросок, замах: лопата отведена вправо-вниз, штык с грузом лицом вверх и к камере,
+  // Бросок, замах: лопата отведена вправо-вниз к бедру, штык с грузом лицом вверх и к камере,
   // чтобы песок или говно были хорошо видны до самого выпуска.
-  throwWind: makePose(0.5, -0.36, -0.44, 0.34, 0.34, -0.88, 0.06, 0.94, 0.34),
-  // Бросок, хлёст влево-вперёд: штык дугой уходит через центр влево, лицо разворачивается к цели.
-  throwFling: makePose(0.3, -0.28, -0.58, -0.74, 0.24, -0.62, 0.12, 0.86, 0.44),
-  // Бросок, доводка: штык уже слева, лицо остаётся видно сверху-спереди, без серой тыльной стенки в кадре.
-  throwSnap: makePose(0.18, -0.28, -0.56, -0.86, 0.04, -0.5, -0.1, 0.68, 0.55),
-  // Бросок, проводка: лопата уходит влево-вниз, корпус развёрнут, затем плавный возврат.
-  throwFollow: makePose(0.08, -0.34, -0.52, -0.86, -0.2, -0.46, -0.16, 0.58, 0.56),
+  throwWind: makePose(0.46, -0.50, -0.30, -0.16, 0.36, -0.92, 0.06, 0.95, 0.30),
+  // Бросок, выпуск (SAND.release): штык вытолкнут вперёд-вверх в центр-право, лицом всё ещё вверх,
+  // но уже с наклоном к цели — груз сходит вперёд, а лопата не разворачивается плашмя в экран.
+  throwFling: makePose(0.38, -0.36, -0.50, -0.10, 0.30, -0.95, 0.06, 0.95, 0.30),
+  // Бросок, доводка: после схода груза штык по инерции уходит ещё дальше вперёд-вверх-вправо,
+  // оставаясь справа от центра и лицом вверх — никаких разворотов плашмя через весь экран.
+  throwSnap: makePose(0.46, -0.30, -0.62, -0.02, 0.46, -0.89, 0.0, 0.89, 0.46),
+  // Бросок, проводка: лопата опускается вправо-вниз лицом вверх и плавно возвращается в стойку.
+  throwFollow: makePose(0.44, -0.52, -0.46, -0.16, 0.22, -0.96, 0.05, 0.94, 0.33),
 };
 
 
@@ -234,26 +236,31 @@ export function createViewmodelAnimator() {
         }
       } else if (sandT >= 0) {
         const t = sandT;
-        if (t < SAND.release) {
+        // Замах занимает первые 0.08 с; последние 0.08 с до выпуска — разгон вперёд,
+        // и ровно на SAND.release (0.16 с) поза приходит в throwFling, откуда сходит груз.
+        // Раньше на 0.16 с лопата ещё стояла в замахе, а хлёст шёл уже после выпуска.
+        const tWind = SAND.release - 0.08;
+        if (t < tWind) {
           // Замах: лопата с грузом уходит вправо-вниз, штык остаётся виден
           poseA = REST;
           poseB = POSE.throwWind;
-          blend = easeOutCubic(clamp(t / SAND.release, 0, 1));
-        } else if (t < SAND.throwFling) {
-          // Резкий хлёст через центр влево-вперёд: именно здесь сходит груз
+          blend = easeOutCubic(clamp(t / tWind, 0, 1));
+        } else if (t < SAND.release) {
+          // Разгон: плавно начинаем и резко разгоняем штык вперёд к моменту выпуска
           poseA = POSE.throwWind;
           poseB = POSE.throwFling;
-          blend = easeOutCubic(clamp((t - SAND.release) / (SAND.throwFling - SAND.release), 0, 1));
-        } else if (t < SAND.throwSnap) {
-          // Кисть докручивает штык влево, сбрасывая остатки груза
+          const k = clamp((t - tWind) / (SAND.release - tWind), 0, 1);
+          blend = k * k;
+        } else if (t < SAND.throwFling) {
+          // Выпуск и доводка: штык продолжает вперёд-влево-вверх, кисть прокручивает его ребром
           poseA = POSE.throwFling;
           poseB = POSE.throwSnap;
-          blend = easeInOut(clamp((t - SAND.throwFling) / (SAND.throwSnap - SAND.throwFling), 0, 1));
+          blend = easeOutCubic(clamp((t - SAND.release) / (SAND.throwFling - SAND.release), 0, 1));
         } else if (t < SAND.throwFollow) {
           // Проводка влево-вниз, чтобы движение читалось как бросок, а не рывок
           poseA = POSE.throwSnap;
           poseB = POSE.throwFollow;
-          blend = easeOutCubic(clamp((t - SAND.throwSnap) / (SAND.throwFollow - SAND.throwSnap), 0, 1));
+          blend = easeInOut(clamp((t - SAND.throwFling) / (SAND.throwFollow - SAND.throwFling), 0, 1));
         } else {
           poseA = POSE.throwFollow;
           poseB = REST;

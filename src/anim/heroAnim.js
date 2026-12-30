@@ -105,15 +105,20 @@ export function createHeroAnimator(rig) {
     digDown: avPoseG(0.05, 0.26, -0.25, -0.03, -0.38, -0.92, 0, 0.92, -0.38),
     // Перелаз: лопата поднята в правой руке над плечом, штык выше головы и не цепляет забор
     climb: avPoseG(0.15, 0.34, -0.33, 0.02, 0.95, -0.25, 0.2, 0.2, -0.95),
-    // Бросок груза: замах отводит лопату с грузом за правое плечо (штык над плечом),
-    // хлёст выбрасывает её вперёд-вверх и на 0.16 с груз сходит вперёд с лица штыка,
-    // доводка дожимает штык вниз-вперёд и возвращает лопату в стойку
-    // Замах: нормаль лица выбрана хорошо обусловленной (не почти параллельна черенку),
-    // лицо штыка смотрит вверх-вперёд-влево на оператора, без крена и скоса штыка
-    throwWind: avPoseG(0.05, 0.24, -0.30, 0.36, 0.87, 0.30, -0.42, 0.45, -0.79),
-    throwFling: avPoseG(0.10, 0.30, -0.26, 0.05, 0.52, -0.85, 0, 0.85, 0.52),
-    throwSnap: avPoseG(0.05, 0.30, -0.26, 0.02, 0.20, -0.98, 0, 0.98, 0.20),
-    throwFollow: avPoseG(0.02, 0.26, -0.24, 0.0, -0.05, -1.0, 0, 1.0, -0.05),
+    // Бросок груза, как совковый бросок песка снизу-сбоку: замах отводит лопату с грузом
+    // вправо-вниз к правому бедру (штык перед героем справа, лицом вверх), разгон выбрасывает
+    // её вперёд и ровно на 0.16 с (SAND.release) штык вытолкнут вперёд перед героем, груз
+    // сходит вперёд; доводка поднимает штык вперёд-вверх, проводка опускает его и возвращает в стойку.
+    // Замах: хват у правого бедра, черенок наискось вперёд-вправо, лицо штыка вверх-к оператору
+    throwWind: avPoseG(0.24, 0.02, -0.26, 0.38, 0.10, -0.92, 0.35, 0.90, 0.25),
+    // Выпуск на 0.16 с: руки вытолкнуты вперёд на уровне груди, черенок вперёд с наклоном вниз,
+    // штык перед героем лицом вверх-вперёд — груз слетает вперёд с лица штыка
+    throwFling: avPoseG(0.02, 0.44, -0.46, -0.14, -0.12, -0.983, 0, 0.98, -0.18),
+    // Доводка: руки по инерции выносят черенок ещё выше вперёд-вправо, штык над линией глаз
+    // перед героем, лицом вверх-к камере — лопата не заслоняет героя и не тычет горизонтально
+    throwSnap: avPoseG(0.16, 0.34, -0.44, -0.05, 0.52, -0.85, 0.20, 0.85, 0.50),
+    // Проводка: лопата опускается вперёд-вправо лицом вверх и плавно возвращается в стойку
+    throwFollow: avPoseG(0.12, 0.10, -0.32, -0.14, 0.22, -0.96, 0.15, 0.90, 0.30),
     // Победа: лопата поднята высоко над головой, как кубок
     cheer: avPoseG(0.16, 0.48, -0.28, -0.05, 0.96, -0.27, 0.2, 0.2, -0.95),
     // Уворот вправо: герой уходит в бок и вскидывает лопату поперёк груди, штыком над левым плечом
@@ -1084,6 +1089,16 @@ export function createHeroAnimator(rig) {
       carryCurA += (carryT - carryCurA) * (1 - Math.exp(-stepDt * 10));
       const carryK = carryCurA;
 
+      // Шаг в броске: на разгоне левая нога выносится вперёд и возвращается при доводке
+      let throwStep = 0;
+      let throwLift = 0;
+      if (throwing) {
+        const go = sstep(SAND.release - 0.08, SAND.release + 0.05, st.throwT);
+        const back = sstep(SAND.throwFollow, SAND.throwDur - 0.02, st.throwT);
+        throwStep = 0.15 * (go - back);
+        throwLift = 0.06 * (Math.sin(Math.PI * go) * (1 - back) + Math.sin(Math.PI * back));
+      }
+
       const moveTarget = climbing ? 0 : clamp(st.speedFactor || 0, 0, 1);
       moveK += (moveTarget - moveK) * (1 - Math.exp(-stepDt * 10));
       const phase = st.bobPhase || 0;
@@ -1422,16 +1437,17 @@ export function createHeroAnimator(rig) {
         flz -= 0.08 * digCur;
         frx += 0.015 * digCur;
         frz += 0.05 * digCur;
-        // Бросок: вес на левой ноге, правая отставлена назад для опоры
-        flz -= 0.03 * throwCur;
+        // Бросок: левая нога шагает вперёд на разгоне, правая отставлена назад для опоры
+        flz -= 0.03 * throwCur + throwStep;
+        flx -= 0.015 * clamp(throwStep / 0.15, 0, 1);
         frx += 0.02 * throwCur;
         frz += 0.06 * throwCur;
         // Удар: шаг-выпад левой ногой вперёд, правая остаётся опорой сзади
         flz -= 0.30 * swL;
         flx -= 0.015 * swL;
         frz += 0.05 * swL;
-        // Левая нога на шаге-выпаде на миг приподнимается над песком
-        const liftStep = 0.06 * Math.sin(Math.PI * clamp(swL, 0, 1));
+        // Передняя нога на шаге на миг приподнимается над песком (в броске — на переносе вперёд и назад)
+        const liftStep = 0.06 * Math.sin(Math.PI * clamp(swL, 0, 1)) + throwLift;
         // Контратака: шаг-выпад вперёд вместе с корпусом. Передняя нога уходит на всю длину
         // выпада с подъёмом над песком, задняя подтягивается следом вполсилы и остаётся опорой.
         const ctrK = clamp(ctrStepCur / 0.62, 0, 1);
@@ -1464,34 +1480,37 @@ export function createHeroAnimator(rig) {
       let throwLean = 0;
       if (!climbing && typeof st.throwT === 'number' && st.throwT >= 0) {
         const tt = st.throwT;
-        const tW = SAND.release;
+        const tW = SAND.release - 0.08;
+        const tR = SAND.release;
         const tF = SAND.throwFling;
-        const tS = SAND.throwSnap;
         const tFol = SAND.throwFollow;
         const tEnd = SAND.throwDur;
         if (tt < tW) {
+          // Замах: плечи закручиваются вправо, корпус слегка отклоняется назад
           const w = easeOut(clamp(tt / tW, 0, 1));
-          throwTwist = -0.42 * w;
-          throwLean = 0.07 * w;
+          throwTwist = -0.50 * w;
+          throwLean = 0.10 * w;
+        } else if (tt < tR) {
+          // Разгон к выпуску: плечи резко разворачиваются вперёд, корпус подаётся вперёд
+          const k = clamp((tt - tW) / (tR - tW), 0, 1);
+          const e = k * k;
+          throwTwist = -0.50 + 0.68 * e;
+          throwLean = 0.10 - 0.40 * e;
         } else if (tt < tF) {
-          // Хлёст: плечи разворачиваются вперёд, корпус подаётся за броском
-          const k = easeOut(clamp((tt - tW) / (tF - tW), 0, 1));
-          throwTwist = -0.42 + 0.77 * k;
-          throwLean = 0.07 - 0.33 * k;
-        } else if (tt < tS) {
-          // Доводка: корпус дожимает бросок и наклоняется вперёд
-          const w = easeOut(clamp((tt - tF) / (tS - tF), 0, 1));
-          throwTwist = 0.35 - 0.08 * w;
-          throwLean = -0.26 - 0.08 * w;
+          // Доводка: плечи доворачиваются за броском, корпус дожимает вперёд
+          const w = easeOut(clamp((tt - tR) / (tF - tR), 0, 1));
+          throwTwist = 0.18 + 0.12 * w;
+          throwLean = -0.30 - 0.08 * w;
         } else if (tt < tFol) {
           // Проводка: корпус плавно выпрямляется, оставаясь вполоборота к цели
-          const w = easeInOut(clamp((tt - tS) / (tFol - tS), 0, 1));
-          throwTwist = 0.27 - 0.17 * w;
-          throwLean = -0.34 + 0.12 * w;
+          const w = easeInOut(clamp((tt - tF) / (tFol - tF), 0, 1));
+          throwTwist = 0.30 - 0.22 * w;
+          throwLean = -0.38 + 0.20 * w;
         } else {
+          // Возврат в стойку
           const w = easeInOut(clamp((tt - tFol) / (tEnd - tFol), 0, 1));
-          throwTwist = 0.10 * (1 - w);
-          throwLean = -0.22 * (1 - w);
+          throwTwist = 0.08 * (1 - w);
+          throwLean = -0.18 * (1 - w);
         }
       }
 
@@ -1529,7 +1548,8 @@ export function createHeroAnimator(rig) {
         hitShake * 0.3 -
         0.085 * carryK + 0.024 * Math.sin(time * 1.9 + 0.6) * carryK;
       head.rotation.x =
-        0.06 * crEff - 0.04 * moveK + 0.3 * cTuck + 0.2 * cOver + 0.12 * cLand - 0.6 * swingLean +
+        0.06 * crEff - 0.04 * moveK + 0.3 * cTuck + 0.2 * cOver + 0.12 * cLand - 0.6 * swingLean -
+        0.35 * throwLean +
         0.28 * digCur +
         0.1 * dodgeK + 0.4 * dodgeTuck + 0.38 * painK - 0.5 * tuckK - 0.12 * landK - 0.25 * hitK + 0.07 * rk - 0.28 * vk +
         0.05 * Math.sin(time * 3.1) * vk + 0.04 * Math.sin(time * 1.3) * idle;
@@ -1539,6 +1559,7 @@ export function createHeroAnimator(rig) {
         Math.sin(time * 0.52) * 0.3 * idle +
         Math.sin(time * 1.37 + 0.6) * 0.16 * fidget -
         climbYawU * 0.5 -
+        throwTwist * 0.55 -
         dodgeDir * 0.55 * dodgeK -
         0.2 * rk +
         0.12 * Math.sin(time * 2.2) * vk +
@@ -1605,27 +1626,29 @@ export function createHeroAnimator(rig) {
         // Бросок: замах с грузом за плечом, хлёст вперёд, доводка и возврат к покою
         gripBlend = true;
         const tt = st.throwT;
-        const tW = SAND.release;
+        const tW = SAND.release - 0.08;
+        const tR = SAND.release;
         const tF = SAND.throwFling;
-        const tS = SAND.throwSnap;
         const tFol = SAND.throwFollow;
         const tEnd = SAND.throwDur;
         if (tt < tW) {
           poseA = AV.carry;
           poseB = AV.throwWind;
           blend = easeOut(clamp(tt / tW, 0, 1));
-        } else if (tt < tF) {
+        } else if (tt < tR) {
+          // Разгон: к выпуску (SAND.release) поза ровно в throwFling
           poseA = AV.throwWind;
           poseB = AV.throwFling;
-          blend = easeOut(clamp((tt - tW) / (tF - tW), 0, 1));
-        } else if (tt < tS) {
+          const k = clamp((tt - tW) / (tR - tW), 0, 1);
+          blend = k * k;
+        } else if (tt < tF) {
           poseA = AV.throwFling;
           poseB = AV.throwSnap;
-          blend = easeOut(clamp((tt - tF) / (tS - tF), 0, 1));
+          blend = easeOut(clamp((tt - tR) / (tF - tR), 0, 1));
         } else if (tt < tFol) {
           poseA = AV.throwSnap;
           poseB = AV.throwFollow;
-          blend = easeInOut(clamp((tt - tS) / (tFol - tS), 0, 1));
+          blend = easeInOut(clamp((tt - tF) / (tFol - tF), 0, 1));
         } else {
           poseA = AV.throwFollow;
           poseB = AV.rest;

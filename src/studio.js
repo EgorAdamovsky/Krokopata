@@ -772,7 +772,7 @@ export class Studio {
       (c) => ({ swingT: c.time, qteAim: 1, qteCounter: true }), { view: 'three' });
     hero('hero_dig', 'Копание', 'Лопата ритмично черпает песок перед собой: замах штыком вверх и тычок в песок, корпус наклоняется вперёд.', 1.2,
       (c) => ({ digT: c.time }), { view: 'three' });
-    hero('hero_throw', 'Бросок груза', 'Замах с грузом за плечом, хлёст лопатой вперёд, доводка и возврат к покою.', SAND.throwDur,
+    hero('hero_throw', 'Бросок груза', 'Замах с грузом у правого бедра, бросок вперёд на 0.16 с, доводка вверх и возврат к покою.', SAND.throwDur,
       (c) => ({ throwT: c.time, sandLoaded: c.time < SAND.release, sandLoad: c.time < SAND.release ? 1 : 0 }), { view: 'three' });
     hero('hero_carry_sand', 'Груз: песок', 'Герой несёт песок на штыке: проседает на ногах, отводит корпус назад-вправо, лопата дрожит.', 3.2,
       (c) => ({ sandLoaded: true, sandLoad: 1, speedFactor: 0.35, bobPhase: c.clock * 4.6 }), { view: 'three' });
@@ -840,7 +840,7 @@ export class Studio {
         if (prev >= 0 && prev < SHOVEL.hitTime && t >= SHOVEL.hitTime) c.viewmodel.onHit(true);
         fpClip(c, dt, {});
       });
-    fp('fp_sand', 'Бросок песка', 'Замах с песком на штыке, хлёст через центр влево-вперёд, груз слетает на 0.16 с, доводка.', SAND.throwDur,
+    fp('fp_sand', 'Бросок песка', 'Замах с песком на штыке вправо-вниз, бросок вперёд на 0.16 с, доводка вперёд-вверх и возврат.', SAND.throwDur,
       (c, t, dt, prev, looped) => {
         if (looped || prev < 0) c.viewmodel.startSand();
         const loaded = t < SAND.release ? 1 : 0;
