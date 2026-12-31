@@ -18,11 +18,10 @@ const LINE_STYLES = [
   { main: '#ffe600', accent: '#ffffff' },
   { main: '#ffffff', accent: '#ff6a3d' },
 ];
-// Тексты монтажа (стоп-слова субтитров, стикеры, мемные подписи) живут в TEXTS.clip:
+// Тексты монтажа (стоп-слова субтитров, стикеры) живут в TEXTS.clip:
 // так они переводятся вместе с остальной игрой, а ролик выходит на выбранном языке.
 const LINE_STOP = new Set(TEXTS.clip.stop || []);
 const STAMPS = TEXTS.clip.stamps;
-const MEME_LINES = TEXTS.clip.memes;
 // Цвет заливки стикера по типу события (от текста не зависит и не переводится)
 const STAMP_COLORS = {
   bonk: '#ffe600',
@@ -183,7 +182,7 @@ export class ClipRecorder {
     this._resetEdit();
   }
 
-  /** Сброс всего монтажного состояния: импульсы, стикеры, мемы, конфетти, глитч. */
+  /** Сброс всего монтажного состояния: импульсы, стикеры, конфетти, глитч. */
   _resetEdit() {
     this._pulse = 0;
     this._pulseColor = '#ffe600';
@@ -195,10 +194,8 @@ export class ClipRecorder {
     this._hitColor = '#ffe600';
     this._hitKind = '';
     this._hitSeq = 0;
-    // Комиксные стикеры и верхняя мемная подпись
+    // Комиксные стикеры
     this._stamps = [];
-    this._meme = null;
-    this._memeSeq = 0;
     // Конфетти на победе
     this._confetti = [];
     // Эмодзи-акценты, вылетающие на событиях
@@ -217,7 +214,7 @@ export class ClipRecorder {
 
   /**
    * Импульс монтажа на важном событии. kind: bonk, crit, ko, sand, poop, egg, selfie,
-   * qte, dodge, hurt, win, death. По нему выбираются стикер, подпись и сила глитча.
+   * qte, dodge, hurt, win, death. По нему выбираются стикер и сила глитча.
    */
   pulse(amount = 0.6, color = '#ffe600', kind = '') {
     if (!this.recording || this.paused) return;
@@ -234,7 +231,7 @@ export class ClipRecorder {
     this._onEdit(kind || '', amount, this._hitColor);
   }
 
-  /** Отреагировать на игровое событие монтажом: стикер, мемная подпись, конфетти. */
+  /** Отреагировать на игровое событие монтажом: стикер, конфетти. */
   _onEdit(kind, amount, color) {
     const seq = this._hitSeq;
     const stamps = STAMPS[kind] || STAMPS.bonk;
@@ -275,21 +272,6 @@ export class ClipRecorder {
       });
       while (this._emojiBursts.length > 4) this._emojiBursts.shift();
     }
-
-    // Мемная подпись сверху: только когда предыдущая уже почти ушла, чтобы не мелькали одна за другой
-    if (!this._meme || this._meme.t > this._meme.dur * 0.8) {
-      const memes = MEME_LINES[kind];
-      if (memes && memes.length) {
-        const prev = this._meme ? this._meme.text : '';
-        let text = memes[this._memeSeq % memes.length];
-        this._memeSeq += 1;
-        if (text === prev) {
-          text = memes[this._memeSeq % memes.length];
-          this._memeSeq += 1;
-        }
-        this._meme = { text, t: 0, dur: 1.9 };
-      }
-    }
   }
 
   /** Старт записи ролика. Возвращает true, если запись пошла. */
@@ -314,8 +296,6 @@ export class ClipRecorder {
     this._lineSeq = 0;
     this.capInterval = CAPTURE_STEP;
     this._resetEdit();
-    // Крючок в начале ролика: мемная подпись в духе коротких видео
-    this._meme = { text: TEXTS.clip.povHook, t: 0, dur: 2.3 };
 
     let stream = null;
     try {
@@ -945,10 +925,9 @@ export class ClipRecorder {
     // Плёночное зерно и сканлайны поверх картинки: кадр выглядит как живая съёмка с камеры
     this._drawGrain(ctx, w, h);
 
-    // Конфетти на победе, стикеры, верхняя мемная подпись и эмодзи-акценты
+    // Конфетти на победе, стикеры и эмодзи-акценты
     this._drawConfetti(ctx, w, h, usedDt);
     this._drawStamps(ctx, w, h, usedDt);
-    this._drawMeme(ctx, w, h, usedDt);
     this._drawEmojiBursts(ctx, w, h, usedDt);
 
     // Затемнение в конце записи при гибели героя
@@ -1308,73 +1287,6 @@ export class ClipRecorder {
         }
       }
       ctx.restore();
-    }
-    ctx.restore();
-  }
-
-  /** Верхняя мемная подпись в духе POV-роликов: белый текст на тёмной плашке, «POV:» жёлтым. */
-  _drawMeme(ctx, w, h, dt) {
-    const m = this._meme;
-    if (!m) return;
-    m.t += dt;
-    if (m.t >= m.dur) {
-      this._meme = null;
-      return;
-    }
-    const t = m.t;
-    const left = m.dur - t;
-    const k = w / 540;
-    const S = (v) => v * k;
-    const pop = clamp(t / 0.2, 0, 1);
-    const out = clamp(left / 0.22, 0, 1);
-    const alpha = clamp(t / 0.1, 0, 1) * out;
-    if (alpha <= 0.01) return;
-    const family = 'Rubik, "Segoe UI", Arial, sans-serif';
-    const maxW = w * 0.86;
-    let fs = S(30);
-    ctx.save();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.lineJoin = 'round';
-    ctx.font = '900 ' + fs + 'px ' + family;
-    let tw = ctx.measureText(m.text).width;
-    if (tw > maxW) {
-      fs = Math.max(S(18), fs * (maxW / tw));
-      ctx.font = '900 ' + fs + 'px ' + family;
-      tw = ctx.measureText(m.text).width;
-    }
-    const pe = easeOutBack(pop);
-    ctx.globalAlpha = alpha;
-    ctx.translate(w / 2, h * 0.085 + (1 - pe) * S(-16));
-    ctx.rotate(-0.022 + Math.sin(t * 2.4) * 0.006);
-    ctx.scale(0.8 + 0.2 * pe, 0.8 + 0.2 * pe);
-    ctx.font = '900 ' + fs + 'px ' + family;
-    // Плашка-подложка, как у подписей в коротких видео
-    const pw = tw + S(30);
-    const ph = fs * 1.72;
-    ctx.fillStyle = 'rgba(10, 7, 12, 0.72)';
-    roundRect(ctx, -pw / 2, -ph / 2, pw, ph, S(10));
-    ctx.fill();
-    ctx.lineWidth = S(7);
-    ctx.strokeStyle = 'rgba(10, 7, 12, 0.92)';
-    const pov = /^(POV:)\s*(.+)$/i.exec(m.text);
-    if (pov) {
-      const w1 = ctx.measureText(pov[1]).width;
-      const w2 = ctx.measureText(pov[2]).width;
-      const sp = ctx.measureText(' ').width;
-      const total = w1 + sp + w2;
-      const x1 = -total / 2 + w1 / 2;
-      const x2 = -total / 2 + w1 + sp + w2 / 2;
-      ctx.strokeText(pov[1], x1, 0);
-      ctx.fillStyle = '#ffe600';
-      ctx.fillText(pov[1], x1, 0);
-      ctx.strokeText(pov[2], x2, 0);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(pov[2], x2, 0);
-    } else {
-      ctx.strokeText(m.text, 0, 0);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(m.text, 0, 0);
     }
     ctx.restore();
   }

@@ -5079,19 +5079,6 @@ a.title-kicker:hover {
   letter-spacing: 0.02em;
 }
 
-.guide-note {
-  margin: 10px 0 0;
-  padding: 8px 12px;
-  border-radius: 12px;
-  background: rgba(255, 45, 85, 0.13);
-  border: 1px dashed rgba(255, 138, 154, 0.4);
-  color: #ffe1e4;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.38;
-  text-align: center;
-}
-
 .modal--guide .btn-row {
   margin-top: 12px;
 }
@@ -5212,12 +5199,6 @@ a.title-kicker:hover {
 
   .guide-fact p {
     font-size: 10.5px;
-  }
-
-  .guide-note {
-    margin-top: 7px;
-    padding: 6px 9px;
-    font-size: 11px;
   }
 
   .modal--guide .btn-row {

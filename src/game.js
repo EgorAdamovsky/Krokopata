@@ -1775,6 +1775,7 @@ export class Game {
     this.flashLight.visible = true;
     this.selfieFlash = 1;
     this.clipPulse(0.55, '#ffffff', 'selfie');
+    this.operatorSay('selfie');
     this.pushChat(`${P.selfie} ${poseName}`, true);
     // Держим позу и вид со стороны ещё немного: видно вспышку и оператора
     sp.done = true;
@@ -5405,6 +5406,7 @@ export class Game {
     this.sound.play('swing', { vol: 0.5, rate: 0.42, minGap: 0, pos: p });
     this.sound.synthSlowIn({ vol: 0.8 });
     this.clipPulse(0.8, '#00f2ea', 'qte');
+    this.operatorSay('qte');
   }
 
   clearQte() {
@@ -5562,6 +5564,7 @@ export class Game {
     this.trauma = Math.min(1, this.trauma + 0.2);
     this.fovPunch += 5;
     this.clipPulse(0.7, '#00f2ea', 'dodge');
+    this.operatorSay('dodge');
     this.slowmoT = Math.max(this.slowmoT, 1.45);
     q.phase = 2;
     this.qteCamPhaseK = 0;

@@ -291,7 +291,6 @@ export default {
         text: 'That is on land. Up to 30 km/h in water, but it runs out of breath fast.',
       },
     ],
-    note: 'Hitting crocodiles with a shovel and touching their eggs is forbidden!!!',
     close: 'GOT IT',
   },
   hud: {
@@ -414,6 +413,8 @@ export default {
     operatorLines: [
       [null, 'i told you not to mess with them!'],
       [null, 'okay, okay, i am out of here!'],
+      [null, 'what do i tell his mom?'],
+      [null, 'fundraiser for surgery'],
     ],
     operatorEaten: 'THE CAMERAMAN GOT EATEN TOO!',
     gameoverTitle: 'STREAM CUT OFF!',
@@ -480,7 +481,6 @@ export default {
     download: '⬇ DOWNLOAD FOR TIKTOK',
     close: '← BACK',
     link: 'Post the clip, tag @krokopata_live and send us the link: we will repost it!',
-    povHook: 'POV: started the shift',
     stop: [
       'a',
       'an',
@@ -562,38 +562,6 @@ export default {
       hurt: ['OUCH!', 'OOF!', 'THAT HURTS!', 'CRUNCH!'],
       win: ['VICTORY!', 'HYPE!', 'EASY!', 'GG!'],
       death: ['EATEN!', 'F', 'THE END!', 'SHAME!'],
-    },
-    memes: {
-      bonk: ['POV: you own this place', 'he did not expect that', 'way too loud'],
-      crit: [
-        'the big guy is raging at the croc',
-        'the beast is f#cked',
-        'took an unfair fight',
-      ],
-      ko: ['POV: he flew away', 'minus one', 'faster than it looks'],
-      sand: ['POV: bullseye', 'first try', 'sand solves it'],
-      poop: ['sewer burst', 'you can smell it', 'where is #PETA looking'],
-      egg: ['POV: quiet heist', 'egg in the pocket', 'nobody saw it'],
-      selfie: ['POV: shot of the century', 'say cheese', 'he sleeps, i get the shot'],
-      qte: ['POV: he is coming for you', 'stay sharp', 'he is about to jump'],
-      dodge: ['POV: almost', 'missed me', 'we live another day'],
-      hurt: [
-        'that guy is in pain',
-        'he is basically the terminator',
-        'not for the faint of heart',
-      ],
-      win: [
-        'shift is over',
-        'hype caught',
-        'he survived',
-        'shovel man has left the building',
-      ],
-      death: [
-        'what do i tell his mom?',
-        'fundraiser for surgery',
-        'he was a guy - and now he is gone',
-        'this is a total f#ckup...',
-      ],
     },
   },
   world: {
@@ -1369,6 +1337,8 @@ export default {
         'are you aimbotting?',
         'dude that is a rap!',
         'crit in the face!',
+        'POV: you own this place',
+        'way too loud',
       ],
       crit: [
         'oh boy',
@@ -1381,6 +1351,9 @@ export default {
         'brutality!',
         'sasha you are a jeweler!',
         'no-scope 360!',
+        'the big guy is raging at the croc',
+        'the beast is f#cked',
+        'POV: he flew away',
       ],
       sneak: [
         'didnt expect that?',
@@ -1392,6 +1365,8 @@ export default {
         'sleep paralysis!',
         'wake him up!',
         'what a sleepyhead!',
+        'POV: quiet heist',
+        'egg in the pocket',
       ],
       sand: [
         'eat sand!!!',
@@ -1401,6 +1376,8 @@ export default {
         'crunch crunch!',
         'moon sugar!',
         'melts in your mouth, not in the heat',
+        'POV: bullseye',
+        'sand solves it',
       ],
       poop: [
         'ew!',
@@ -1411,6 +1388,8 @@ export default {
         'harvest!',
         'thats trash!',
         'eat some shit',
+        'sewer burst',
+        'where is #PETA looking',
       ],
       hurt: [
         'DIMOOOOON!',
@@ -1424,6 +1403,8 @@ export default {
         'you are cancelled!',
         'minus vibe!',
         'you are out!',
+        'that guy is in pain',
+        'not for the faint of heart',
       ],
       lowHp: [
         'pull yourself together!',
@@ -1503,7 +1484,12 @@ export default {
         'the warm-up worked!',
         'the donation landed!',
         'crocobusiness',
+        'shift is over',
+        'hype caught',
       ],
+      qte: ['POV: he is coming for you', 'he is about to jump'],
+      dodge: ['POV: almost', 'we live another day'],
+      selfie: ['POV: shot of the century', 'say cheese', 'he sleeps, i get the shot'],
     },
   },
   hero: {
@@ -1512,6 +1498,8 @@ export default {
     deathLines: [
       [null, 'ow, let go of me!'],
       [null, 'welp, I am croc food...'],
+      [null, 'he was a guy - and now he is gone'],
+      [null, 'this is a total f#ckup...'],
     ],
     lines: {
       start: [
@@ -1527,6 +1515,7 @@ export default {
         'let us do this!',
         'stream is live!',
         'time to make some noise!',
+        'POV: started the shift',
       ],
       climb: [
         'on the fence, here we go!',
@@ -1566,6 +1555,7 @@ export default {
         'gotcha!',
         'stay back!',
         'bonk!',
+        'he did not expect that',
       ],
       crit: [
         'right in the jaw!',
@@ -1576,6 +1566,9 @@ export default {
         'bullseye!',
         'so much power!',
         'one-hit wonder!',
+        'took an unfair fight',
+        'minus one',
+        'faster than it looks',
       ],
       sneak: [
         'easy does it...',
@@ -1585,6 +1578,7 @@ export default {
         'a whisper on the snout!',
         'shhh...',
         'sleepy little guy!',
+        'nobody saw it',
       ],
       sand: [
         'sand in the mouth!',
@@ -1594,6 +1588,7 @@ export default {
         'take this!',
         'croutons!',
         'sandy lunch!',
+        'first try',
       ],
       poop: [
         'ugh, stinky!',
@@ -1602,6 +1597,7 @@ export default {
         'bio-weapon!',
         'ew, ew, ew!',
         'choke on it!',
+        'you can smell it',
       ],
       hurt: [
         'ow!',
@@ -1612,6 +1608,7 @@ export default {
         'no biting!',
         'it hurts!',
         'let go!',
+        'he is basically the terminator',
       ],
       lowHp: [
         'okay, stay calm...',
@@ -1653,7 +1650,11 @@ export default {
         'operator, keep filming!',
         'victory!',
         'let us go while we are whole!',
+        'he survived',
+        'shovel man has left the building',
       ],
+      qte: ['stay sharp'],
+      dodge: ['missed me'],
     },
   },
   tiktok: {
