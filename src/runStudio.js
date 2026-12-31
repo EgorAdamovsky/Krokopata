@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import './runStudio.css';
 import { ARENA, SLOWMO, SHOVEL, SAND, clamp, wrapAngle, isNightWeather } from './config.js';
+import { OP_MIN_DIST } from './friend.js';
 
 const FIXED = 1 / 60;
 
@@ -889,8 +890,13 @@ const SCENARIOS = [
     ended(rs) { return rs.data.playingAt != null && rs.t - rs.data.playingAt >= 0.5; },
     checks(rs, S) {
       const g = S.game;
+      const minD = rs.data.climbMinDist;
+      const opR = rs.data.opRadiusAtStart;
       return [
         chk('Перелаз показан', !!rs.data.sawClimb, `sawClimb=${rs.data.sawClimb}`),
+        chk('Оператор перелезает через забор вместе с героем', !!rs.data.sawOpClimb && !!rs.data.opWithHeroAtLand, `лез=${!!rs.data.sawOpClimb}, вместе к приземлению героя=${!!rs.data.opWithHeroAtLand}`),
+        chk('Оператор внутри вольера к началу игры', opR != null && opR <= ARENA.fenceRadius, `радиус оператора ${opR == null ? '—' : opR.toFixed(2)} (забор ${ARENA.fenceRadius})`),
+        chk('Оператор не подходил к герою ближе OP_MIN_DIST', minD != null && minD >= OP_MIN_DIST, `минимум ${minD == null ? '—' : minD.toFixed(2)} м (нужно ≥ ${OP_MIN_DIST})`),
         chk('Игра началась после перелаза', g.mode === 'playing' && !!rs.data.playingAt, `mode=${g.mode}`),
         chk('Запись ролика идёт', rs.rec.frames > 0 && rs.probe.captures > 0, `кадров записи ${rs.rec.frames}, захватов ${rs.probe.captures}`),
       ];
@@ -1882,15 +1888,33 @@ export class RunStudio {
         ev(rs, 'cutscene', `Слайд ${idx}/${total}`);
       }
     }
-    if (g.mode === 'climb' && !rs.data.sawClimb) {
-      rs.data.sawClimb = true;
-      ev(rs, 'mode', 'Перелаз через забор');
+    if (g.mode === 'climb') {
+      if (!rs.data.sawClimb) {
+        rs.data.sawClimb = true;
+        ev(rs, 'mode', 'Перелаз через забор');
+      }
+      // Телеметрия перелаза оператора: он должен лезть через забор вместе с героем,
+      // а не оставаться снаружи, и не подходить к герою ближе OP_MIN_DIST
+      const c = g.climb;
+      const f = g.friend;
+      if (c && f) {
+        const fd = Math.hypot(f.x - g.player.x, f.z - g.player.z);
+        rs.data.climbMinDist = Math.min(rs.data.climbMinDist == null ? Infinity : rs.data.climbMinDist, fd);
+        if (c.opClimb >= 0) rs.data.sawOpClimb = true;
+        if (c.landed && (c.opClimb >= 0 || Math.hypot(f.x, f.z) <= ARENA.fenceRadius)) {
+          rs.data.opWithHeroAtLand = true;
+        }
+      }
     }
     if (g.mode === 'playing') {
       if (rs.data.sawCutscene || rs.data.sawClimb || this.currentId === 'boss-cutscene' || this.currentId === 'climb-intro') {
         if (rs.data.playingAt == null) {
           rs.data.sawPlaying = true;
           rs.data.playingAt = rs.t;
+          if (g.friend) {
+            rs.data.opDistAtStart = Math.hypot(g.friend.x - g.player.x, g.friend.z - g.player.z);
+            rs.data.opRadiusAtStart = Math.hypot(g.friend.x, g.friend.z);
+          }
           ev(rs, 'mode', 'Игра началась');
         }
       }

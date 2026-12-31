@@ -91,6 +91,10 @@ const CLIMB = {
   climbT: 1.1,
   runT: 1.9,
   lift: 1.55,
+  // Оператор лезет через забор правее героя: боковое смещение больше OP_MIN_DIST (7.0),
+  // иначе, перелезая одновременно с героем, он оказался бы к нему ближе запретного
+  opLaneDX: 7.4,
+  opDelay: 0.16,
 };
 // Тексты чата, оператора и зрителей лежат в src/texts.js
 const DEATH_LINES = TEXTS.death.operatorLines;
@@ -3795,9 +3799,10 @@ export class Game {
     const d = this.dom;
     this.mode = 'climb';
     this.cutscene = null;
-    // СТРОГИЙ ЗАПРЕТ: оператор стартует снаружи, но не ближе OP_MIN_DIST к герою:
-    // правее на 0.85 м и позади на OP_MIN_DIST + 0.3 м (дистанция hypot(0.85, 7.3) ≈ 7.35 м)
-    const opStart = { x: CLIMB.laneX + 0.85, z: CLIMB.outZ + OP_MIN_DIST + 0.3 };
+    // СТРОГИЙ ЗАПРЕТ: оператор стартует снаружи, но не ближе OP_MIN_DIST к герою.
+    // Он лезет через тот же южный забор на 7.4 м правее героя (дистанция 7.4 м > 7.0)
+    // и перелезает почти одновременно с ним, а не остаётся за забором позади.
+    const opStart = { x: CLIMB.laneX + CLIMB.opLaneDX, z: CLIMB.outZ };
     this.climb = {
       t: 0, lift: 0, climb: -1, footAcc: 0, climbSnd: 0, landed: false,
       opX: opStart.x, opZ: opStart.z, opLift: 0, opClimb: -1, opYaw: 0, opVx: 0, opVz: 0,
@@ -3941,18 +3946,29 @@ export class Game {
     c.climb = climb;
 
     // СТРОГИЙ ЗАПРЕТ: оператор не приближается к герою ни на перелазе, ни после него.
-    // Он идёт следом на постоянном отступе: +0.85 м правее и +7.3 м позади героя
-    // (дистанция hypot(0.85, 7.3) ≈ 7.35 м > OP_MIN_DIST = 7.0). Забор он перелезает
-    // своим ходом — когда его собственная координата z доходит до жерди, — а не
-    // вплотную за спиной героя, как раньше. Дистанция постоянна весь перелаз.
-    const oLagX = 0.85;
-    const oLagZ = OP_MIN_DIST + 0.3;
-    const oX = p.x + oLagX;
-    const oZ = p.z + oLagZ;
-    // Фаза перелаза оператора по его пересечению жерди (wallZ -> landZ)
-    const oSpan = CLIMB.wallZ - CLIMB.landZ;
-    const oU = clamp((CLIMB.wallZ - oZ) / oSpan, 0, 1);
-    const oOnFence = oU > 0 && oU < 1;
+    // Он лезет через южный забор вслед за героем (с задержкой opDelay) своим пролётом
+    // на opLaneDX = 7.4 м правее: боковое смещение больше OP_MIN_DIST = 7.0, поэтому
+    // дистанция соблюдается весь перелаз. Так он перелезает на виду вместе с героем
+    // и к началу игры уже внутри вольера, а не остаётся за забором позади. В забеге
+    // внутри он уходит вглубь до точки за спиной героя (+OP_MIN_DIST + 0.3 по z).
+    const oLaneX = CLIMB.laneX + CLIMB.opLaneDX;
+    const oEndZ = ARENA.playerStart.z + OP_MIN_DIST + 0.3;
+    const ot = Math.max(0, t - CLIMB.opDelay);
+    const oX = oLaneX;
+    let oZ;
+    let oU = -1;
+    if (ot < tA) {
+      const u = clamp(ot / tA, 0, 1);
+      oZ = lerp(CLIMB.outZ, CLIMB.wallZ, easeInOut(u) * 0.35 + u * 0.65);
+    } else if (ot < tB) {
+      oU = clamp((ot - tA) / CLIMB.climbT, 0, 1);
+      oZ = lerp(CLIMB.wallZ, CLIMB.landZ, easeInOut(oU));
+    } else {
+      const oRunT = Math.max(0.2, tC - CLIMB.opDelay - tB);
+      const u = clamp((ot - tB) / oRunT, 0, 1);
+      oZ = lerp(CLIMB.landZ, oEndZ, u);
+    }
+    const oOnFence = oU >= 0 && oU <= 1;
     const oLift = oOnFence ? CLIMB.lift * 0.96 * Math.sin(Math.PI * oU) : 0;
     const oClimb = oOnFence ? oU : -1;
     // Пока перелезает через жердь, смотрит прямо перед собой (вдоль хода),
@@ -4016,10 +4032,12 @@ export class Game {
       ty = lerp(1.5, 1.2, k);
       tz = z - 0.35;
     }
-    // Взгляд чуть смещается к оператору, пока он лезет следом у забора. Но теперь он
-    // держится на 7.35 м позади, поэтому на забеге в вольер камера смотрит только на
-    // героя (иначе он ушёл бы из кадра), а на разбеге/перелазе — лишь слегка в его сторону.
-    const opMix = t < tB ? 0.12 * clamp((t - tA + 0.25) / 0.6, 0, 1) : 0;
+    // Взгляд ведём между героем и оператором, пока оба у забора: он лезет через
+    // забор справа от героя, и в кадре должны быть оба. После перелаза камера
+    // плавно возвращается к герою, иначе оператор ушёл бы из кадра на забеге.
+    const opMix = t < tC
+      ? 0.28 * clamp((t - (tA - 0.35)) / 0.5, 0, 1) * (1 - easeInOut(clamp((t - tB) / 0.55, 0, 1)))
+      : 0;
     if (opMix > 0) {
       tx = lerp(tx, oX, opMix);
       ty = lerp(ty, 1.0 + oLift * 0.95, opMix);
