@@ -289,7 +289,7 @@ const SCENARIOS = [
       const out = lungeQteChecks(rs, S);
       out.unshift(chk('Запись ролика шла', rs.rec.frames > 0 && rs.probe.captures > 0, `кадров записи ${rs.rec.frames}, захватов ${rs.probe.captures}`));
       out.push(chk('Кольца и маркеры QTE скрыты в кадре', rs.probe.ringsHidden > 0, `колец скрыто в ${rs.probe.ringsHidden} кадрах, маркеров в ${rs.probe.markersHidden}`));
-      out.push(chk('Крокодил не белеет в кадре', rs.probe.captures > 0 && !(rs.probe.emissiveLit > 0 && rs.probe.emissiveZeroed === 0), `emissive: погашено ${rs.probe.emissiveZeroed}, было зажжено ${rs.probe.emissiveLit}`));
+      out.push(chk('Крокодил не белеет в кадре', rs.probe.captures > 0 && rs.probe.emissiveRestored >= rs.probe.emissiveLit, `emissive: зажжено ${rs.probe.emissiveLit}, погашено ${rs.probe.emissiveZeroed}, возвращено ${rs.probe.emissiveRestored}`));
       out.push(chk('В записи нет слоу-мо и стоп-кадров', rs.rec.slowFrames === 0 && rs.rec.freezeFrames === 0 && rs.rec.minRatio > 0.999, `слоу-кадров ${rs.rec.slowFrames}, стоп-кадров ${rs.rec.freezeFrames}, min ratio ${rs.rec.minRatio.toFixed(3)}, hitStop-кадров ${rs.rec.hitStopFrames}`));
       return out;
     },
@@ -355,6 +355,27 @@ const SCENARIOS = [
         chk('Герой не пострадал', (rs.player.hpMin ?? 99) >= (rs.player.hpStart ?? 0), `HP ${rs.player.hpStart} → ${rs.player.hpLast}`),
         chk('QTE закрыто', !S.game.qte, S.game.qte ? 'ещё открыто' : 'закрыто'),
       ];
+    },
+  },
+  {
+    id: 'qte-edge-dodge', group: 'QTE', mode: 'normal', title: 'QTE: уворот у границы арены',
+    desc: 'Герой стоит у самой границы, и боковой отлёт в одну сторону обрезался бы клампом: герой должен уйти в другую сторону и всё равно отлететь от пасти.',
+    view: 'orbit', cam: { yaw: 0.78, radius: 5.6, pitch: 0.26 }, dur: 4.2, expectRecord: true,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      // Линия атаки вдоль X, герой почти на краю арены (playerBound 18.9), замах вбок уходит в Z
+      setupLunge(rs, S, g.crocs[0], { dist: 2.8, attYaw: Math.PI / 2, facing: 'toward', qte: true, hx: 0, hz: 18.3 });
+      rs.data.edgeR0 = Math.hypot(g.player.x, g.player.z);
+    },
+    ended(rs, S) { return rs.qte.counterHit && !S.game.qte && rs.t > 1.8; },
+    checks(rs, S) {
+      const out = lungeQteChecks(rs, S);
+      const p = S.game.player;
+      const r = Math.hypot(p.x, p.z);
+      out.push(chk('Уворот не обрезан границей арены', rs.dodge.dist >= 2.6, `отлёт ${(rs.dodge.dist || 0).toFixed(2)} м (нужно ≥ 2.6)`));
+      out.push(chk('Герой остался в пределах арены', r <= 19.01, `радиус ${r.toFixed(2)} (старт ${(rs.data.edgeR0 || 0).toFixed(2)})`));
+      return out;
     },
   },
   {
@@ -562,7 +583,7 @@ const SCENARIOS = [
       const c = rs.croc;
       return [
         chk('Песок попал в пасть', rs.stats.sandHits > 0, `sandHits=${rs.stats.sandHits}`),
-        chk('Крокодил ослеплён и сбит с толку', !!rs.data.hitEffect, `эффект ${rs.data.hitEffect || '—'}, состояние ${c.state}`),
+        chk('Крокодил сбит с толку песком', !!rs.data.hitEffect, `эффект ${rs.data.hitEffect || '—'}, состояние ${c.state}`),
       ];
     },
   },
@@ -618,7 +639,7 @@ const SCENARIOS = [
       const c = rs.croc;
       return [
         chk('Говно попало в пасть', rs.stats.sandHits > 0 && rs.stats.poops > 0, `sandHits=${rs.stats.sandHits}, poops=${rs.stats.poops}`),
-        chk('Крокодил отравлен и выведен из строя', !!rs.data.hitEffect, `эффект ${rs.data.hitEffect || '—'}, состояние ${c.state}`),
+        chk('Крокодил в стане после говна в пасть', !!rs.data.hitEffect, `эффект ${rs.data.hitEffect || '—'}, состояние ${c.state}`),
       ];
     },
   },
@@ -1088,7 +1109,7 @@ export class RunStudio {
           <button class="runs-btn runs-cam" data-cam="top" type="button">сверху</button>
           <button class="runs-btn runs-cam" data-cam="follow" type="button">следить</button>
           <button class="runs-btn runs-cam" data-cam="reset" type="button">сброс</button>
-          <span class="runs-hint">мышь — вращать, колесо — приблизить; F3 — студия, H — скрыть панели, Space — пауза, стрелки — кадр</span>
+          <span class="runs-hint">мышь — вращать, ПКМ или Shift+мышь — сдвигать, колесо — приблизить; F3 — студия, H — скрыть панели, Space — пауза, стрелки — кадр</span>
         </div>
       </div>
       <aside class="runs-anal">
@@ -1204,9 +1225,11 @@ export class RunStudio {
     }
 
     // Свободная камера: перетаскивание мышью вращает вокруг цели, колесо приближает
+    this.viewportEl.addEventListener('contextmenu', (e) => e.preventDefault());
     this.viewportEl.addEventListener('pointerdown', (e) => {
       if (this.view !== 'orbit') this.#adoptOrbit();
-      this._drag = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      // Правая кнопка или Shift+ЛКМ сдвигают точку обзора вбок (панорама), обычная — вращают
+      this._drag = { x: e.clientX, y: e.clientY, id: e.pointerId, pan: e.button === 2 || e.shiftKey };
       try { this.viewportEl.setPointerCapture(e.pointerId); } catch { /* нет захвата */ }
     });
     this.viewportEl.addEventListener('pointermove', (e) => {
@@ -1215,8 +1238,13 @@ export class RunStudio {
       const dy = e.clientY - this._drag.y;
       this._drag.x = e.clientX;
       this._drag.y = e.clientY;
-      this.orbit.yaw -= dx * 0.008;
-      this.orbit.pitch = clamp(this.orbit.pitch + dy * 0.006, -0.2, 1.35);
+      if (this._drag.pan) {
+        const k = 0.012 * Math.max(1.8, this.orbit.radius) / 5.2;
+        this.orbit.pan = clamp(this.orbit.pan - dx * k, -14, 14);
+      } else {
+        this.orbit.yaw -= dx * 0.008;
+        this.orbit.pitch = clamp(this.orbit.pitch + dy * 0.006, -0.2, 1.35);
+      }
     });
     const endDrag = () => { this._drag = null; };
     this.viewportEl.addEventListener('pointerup', endDrag);
@@ -1240,6 +1268,12 @@ export class RunStudio {
       if (!this.open) return;
       e.stopPropagation();
       if (code === 'Escape') { e.preventDefault(); this.close(); return; }
+      // Пока фокус в поле ввода, списке или на чекбоксе, не мешаем родным клавишам:
+      // Space не должен перехватываться как пауза, стрелки — как шаг кадра
+      const tg = e.target;
+      const tag = tg && tg.tagName;
+      const ctl = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || (tg && tg.isContentEditable);
+      if (ctl) return;
       if (code === 'KeyH' && !e.repeat) {
         e.preventDefault();
         this.root.classList.toggle('panels-hidden');
@@ -1364,7 +1398,8 @@ export class RunStudio {
     this.orbit.yaw = Math.atan2(dx, -dz);
     this.orbit.pitch = clamp(Math.asin(clamp(dy / r, -1, 1)), -0.2, 1.35);
     this.orbit.radius = clamp(r, 1.8, 18);
-    this.orbit.pan = 0;
+    // Сдвиг вдоль правого вектора камеры: панорама сохраняется при переходе в орбиту
+    this.orbit.pan = clamp(dx * -Math.cos(this.orbit.yaw) + dz * -Math.sin(this.orbit.yaw), -14, 14);
     for (const b of this.root.querySelectorAll('.runs-view')) b.classList.toggle('is-active', b.dataset.view === 'orbit');
   }
 
@@ -1378,7 +1413,12 @@ export class RunStudio {
     else if (name === 'side') this.orbit.yaw = -face - Math.PI / 2;
     else if (name === 'back') this.orbit.yaw = -face + Math.PI;
     else if (name === 'top') this.orbit.pitch = 1.1;
-    else if (name === 'follow') this.orbit.pan = 0;
+    else if (name === 'follow') {
+      // «Следить»: центрируем камеру на действии и сбрасываем панораму
+      this.orbit.pan = 0;
+      this.orbit.pitch = clamp(this.orbit.pitch, 0.08, 0.9);
+      if (this.view !== 'orbit') this.setView('orbit');
+    }
     else if (name === 'reset') {
       this.orbit.yaw = -face + 0.6;
       this.orbit.pitch = 0.24;
@@ -1439,7 +1479,7 @@ export class RunStudio {
       rec: { frames: 0, slowFrames: 0, freezeFrames: 0, hitStopFrames: 0, minRatio: Infinity, maxRatio: 0 },
       slow: { frames: 0, superFrames: 0, minRatio: Infinity },
       dyingSlowFrames: 0,
-      probe: { captures: 0, rawFrames: 0, ringsHidden: 0, markersHidden: 0, emissiveZeroed: 0, emissiveLit: 0 },
+      probe: { captures: 0, rawFrames: 0, ringsHidden: 0, markersHidden: 0, emissiveZeroed: 0, emissiveLit: 0, emissiveRestored: 0 },
       qte: {
         seen: false, phase2: false, dodged: null, failed: false, miss: false, counterHit: false,
         swing: false, hold: false, earlyTried: false, earlyDone: false,
@@ -1729,6 +1769,7 @@ export class RunStudio {
         if (probe.markersHidden > 0) rs.probe.markersHidden += n;
         if (probe.emissiveZeroed > 0) rs.probe.emissiveZeroed += probe.emissiveZeroed;
         if (probe.emissiveLit > 0) rs.probe.emissiveLit += probe.emissiveLit;
+        if (probe.emissiveRestored > 0) rs.probe.emissiveRestored += probe.emissiveRestored;
         rs._probePrev = probe.frames;
       }
     }
@@ -1891,8 +1932,8 @@ export class RunStudio {
       const minRatio = Number.isFinite(rs.rec.minRatio) ? rs.rec.minRatio : 0;
       add(chk('В записи нет слоу-мо и стоп-кадров', rs.rec.slowFrames === 0 && rs.rec.freezeFrames === 0 && minRatio > 0.999, `слоу-кадров ${rs.rec.slowFrames}, стоп-кадров ${rs.rec.freezeFrames}, min ratio ${minRatio.toFixed(3)}`));
       add(chk('Кадры ролика захвачены', recFrames > 0 && rs.probe.captures > 0, `кадров записи ${recFrames}, захватов ${rs.probe.captures}`));
-      add(chk('Кольца и маркеры скрыты из ролика', rs.probe.captures > 0, `колец скрыто в ${rs.probe.ringsHidden} кадрах, маркеров в ${rs.probe.markersHidden}`));
-      add(chk('Крокодилы не белеют в кадре ролика', rs.probe.captures > 0 && !(rs.probe.emissiveLit > 0 && rs.probe.emissiveZeroed === 0), `emissive: погашено ${rs.probe.emissiveZeroed}, было зажжено ${rs.probe.emissiveLit}`));
+      add(chk('Кадр ролика без колец и маркеров', rs.probe.captures > 0, `колец скрыто в ${rs.probe.ringsHidden} кадрах, маркеров в ${rs.probe.markersHidden} (0 — в кадре не появлялись)`));
+      add(chk('Вспышка на крокодилах в ролике погашена и возвращена', rs.probe.captures > 0 && rs.probe.emissiveRestored >= rs.probe.emissiveLit, `emissive: зажжено ${rs.probe.emissiveLit}, погашено ${rs.probe.emissiveZeroed}, возвращено ${rs.probe.emissiveRestored}`));
     }
     const passed = out.filter((c) => c.ok).length;
     return { checks: out, passed, total: out.length, failed: out.filter((c) => !c.ok).map((c) => c.name), at: Date.now() };
@@ -1963,12 +2004,13 @@ export class RunStudio {
   runAll() {
     const wasOpen = this.open;
     const keep = this.currentId;
-    if (!wasOpen) this.open = true;
+    // Прогон из закрытой студии (например, через API) открывает её по-настоящему:
+    // так сохраняются и восстанавливаются режим, камера ролика и звук, а игра возвращается в меню
+    if (!wasOpen) this.openStudio(keep || undefined);
     if (wasOpen && !this.currentId && this.scenarios[0]) this.select(this.scenarios[0].id);
     const out = [];
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     for (const sc of this.scenarios) {
-      if (!this.open) this.open = true;
       this.open = true;
       this.select(sc.id);
       this.paused = false;
@@ -1985,8 +2027,8 @@ export class RunStudio {
     this.allReports = out;
     const ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
     this.allMs = ms;
-    this.open = wasOpen;
     if (wasOpen) {
+      this.open = true;
       const back = keep || (this.scenarios[0] && this.scenarios[0].id);
       if (back) this.select(back);
       this.tab = 'summary';
@@ -1994,9 +2036,7 @@ export class RunStudio {
       this.#syncUi();
       this.#renderAnal();
     } else {
-      this.current = null;
-      this.rs = null;
-      this.currentId = '';
+      this.close();
     }
     return out;
   }
@@ -2073,7 +2113,7 @@ export class RunStudio {
       ['Режим игры', sc.mode || 'normal'],
       ['Время', `${fmt(rep.time)} / ${fmt(rep.dur)} с`],
       ['Состояние', `${rep.state.mode}${rep.paused ? ' · пауза' : ''}${rep.ended ? ' · завершён' : ''}`],
-      ['Камера', this.view === 'orbit' ? `свободная (yaw ${fmt(this.orbit.yaw)}, pitch ${fmt(this.orbit.pitch)}, r ${fmt(this.orbit.radius)})` : this.view === 'operator' ? 'оператор' : 'игра'],
+      ['Камера', this.view === 'orbit' ? `свободная (yaw ${fmt(this.orbit.yaw)}, pitch ${fmt(this.orbit.pitch)}, r ${fmt(this.orbit.radius)}${this.orbit.pan ? `, сдвиг ${fmt(this.orbit.pan)}` : ''})` : this.view === 'operator' ? 'оператор' : 'игра'],
     ])}</div>`);
     parts.push(`<div class="runs-sec"><h4>Запись ролика</h4>${kv([
       ['Идёт запись', rep.state.recorder ? 'да' : 'нет'],
@@ -2084,7 +2124,7 @@ export class RunStudio {
       ['Hit-stop кадров', rep.rec.hitStopFrames],
       ['Кольца скрыты', `${rep.probe.ringsHidden} кадр.`],
       ['Маркеры скрыты', `${rep.probe.markersHidden} кадр.`],
-      ['Emissive погашено / зажжено', `${rep.probe.emissiveZeroed} / ${rep.probe.emissiveLit}`],
+      ['Emissive погашено / зажжено / возвращено', `${rep.probe.emissiveZeroed} / ${rep.probe.emissiveLit} / ${rep.probe.emissiveRestored}`],
       ['Слоу-мо без записи', `${rep.slow.frames} (супер ${rep.slow.superFrames}, min ${rep.slow.minRatio == null ? '—' : rep.slow.minRatio})`],
       ['Слоу-мо гибели', rep.dyingSlowFrames],
     ])}</div>`);

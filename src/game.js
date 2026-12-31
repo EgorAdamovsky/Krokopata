@@ -5594,17 +5594,46 @@ export class Game {
     const adl = Math.hypot(adx, adz) || 1;
     const ax = adx / adl;
     const az = adz / adl;
-    const lx = az * q.side;
-    const lz = -ax * q.side;
+    let lx = az * q.side;
+    let lz = -ax * q.side;
     const lat = SLOWMO.dodgeShift;
     const back = SLOWMO.dodgeBack || 0;
     const mx = lx * lat + ax * back;
     const mz = lz * lat + az * back;
-    p.x += mx;
-    p.z += mz;
+    // У границы арены clampPlayer может обрезать отлёт: тогда пробуем уйти в другую
+    // сторону от пасти, чтобы уворот всё равно был зрелищным, а не топтанием на месте
+    const ox = p.x;
+    const oz = p.z;
+    const want = Math.hypot(mx, mz);
+    p.x = ox + mx;
+    p.z = oz + mz;
     this.clampPlayer();
-    this.qteSlideX = -mx;
-    this.qteSlideZ = -mz;
+    let got = Math.hypot(p.x - ox, p.z - oz);
+    let useMx = mx;
+    let useMz = mz;
+    if (got < want * 0.85) {
+      const mx2 = -lx * lat + ax * back;
+      const mz2 = -lz * lat + az * back;
+      p.x = ox + mx2;
+      p.z = oz + mz2;
+      this.clampPlayer();
+      const got2 = Math.hypot(p.x - ox, p.z - oz);
+      if (got2 > got + 0.15) {
+        q.side = -q.side;
+        lx = -lx;
+        lz = -lz;
+        useMx = mx2;
+        useMz = mz2;
+        got = got2;
+      } else {
+        p.x = ox + useMx;
+        p.z = oz + useMz;
+        this.clampPlayer();
+      }
+    }
+    // Модель героя должна доехать ровно из старой точки в новую (с учётом клампа)
+    this.qteSlideX = ox - p.x;
+    this.qteSlideZ = oz - p.z;
     this.qteSlideT = 0;
     this.qteDodgeT = 0;
     this.qteDodgeDir = q.side;
@@ -8019,10 +8048,12 @@ export class Game {
     let simDt = realDt * (recNow || qFailed ? 1 : worldScale);
     // Замедление на весь полёт кубарем после укуса: отлёт читается целиком и в первом лице, и со стороны
     if (this.hitSlow > 0 && !recNow) simDt *= BITE_SLOW_SCALE;
+    // В записи с оператора стоп-кадр не нужен: мир идёт без замираний, а таймер
+    // стоп-кадра не копится, иначе телеметрия записи показывала бы несуществующие стоп-кадры
+    if (recNow) this.hitStop = 0;
     if (this.hitStop > 0) {
       this.hitStop -= realDt;
-      // В записи с оператора стоп-кадр не нужен: мир идёт без замираний
-      if (!recNow) simDt = 0;
+      simDt = 0;
     }
     // Телеметрия кадра для студии прогонов: что реально пришло в симуляцию
     this.frameInfo = {

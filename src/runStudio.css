@@ -469,5 +469,10 @@ body.runs-open #runs ~ * { pointer-events: none; }
   #runs .runs-titlebox { padding: 7px 9px; }
   #runs .runs-titlebox b { font-size: 12px; }
   #runs .runs-clock { padding: 7px 8px; font-size: 10.5px; }
-  #runs .runs-controls { left: 172px; }
+  #runs .runs-controls { left: 172px; max-height: 36vh; overflow-y: auto; overflow-x: hidden; padding: 7px 8px; gap: 5px; }
+  #runs .runs-row { gap: 4px; }
+  #runs .runs-check { font-size: 10px; gap: 3px; }
+  #runs .runs-progress { height: 14px; }
+  #runs .runs-speed { font-size: 10px; gap: 3px; }
+  #runs .runs-views-label { font-size: 10px; }
 }

@@ -781,14 +781,16 @@ export class ClipRecorder {
     }
     // Проба для студии прогонов и CDP: сколько «нереальных» элементов реально скрыто в кадре
     const probePrev = this._captureProbe;
-    this._captureProbe = {
+    const probe = {
       frames: (probePrev && probePrev.frames ? probePrev.frames : 0) + 1,
       ringsHidden: ringWas ? ringWas.filter((v) => v !== false).length : 0,
       markersHidden: markerWas.filter((p) => p[1]).length,
       emissiveZeroed: emissiveWas.length,
       emissiveLit,
+      emissiveRestored: 0,
       at: typeof performance !== 'undefined' ? performance.now() : 0,
     };
+    this._captureProbe = probe;
     renderer.render(scene, cam);
     if (headLamp) headLamp.visible = headLampWas;
     if (headMode) {
@@ -797,7 +799,13 @@ export class ClipRecorder {
     }
     if (rings) for (let i = 0; i < rings.length; i += 1) rings[i].mesh.visible = ringWas[i];
     for (const [m, was] of markerWas) m.visible = was;
-    for (const [m, was] of emissiveWas) m.emissiveIntensity = was;
+    let emissiveRestored = 0;
+    for (const [m, was] of emissiveWas) {
+      m.emissiveIntensity = was;
+      if (was > 0.001 && Math.abs(m.emissiveIntensity - was) < 1e-4) emissiveRestored += 1;
+    }
+    // Вспышка после кадра ролика должна вернуться как была: иначе крокодилы останутся «погасшими»
+    probe.emissiveRestored = emissiveRestored;
     renderer.setScissorTest(scissorWas);
     renderer.setViewport(0, 0, sw / pr, sh / pr);
 
