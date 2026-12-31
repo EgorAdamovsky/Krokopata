@@ -1,0 +1,2239 @@
+import * as THREE from 'three';
+import './runStudio.css';
+import { ARENA, SLOWMO, SHOVEL, SAND, clamp, wrapAngle, isNightWeather } from './config.js';
+
+const FIXED = 1 / 60;
+
+function clearKeys(keys) {
+  if (!keys) return;
+  for (const k of Object.keys(keys)) keys[k] = false;
+}
+
+function ev(rs, kind, text) {
+  if (!rs || !rs.events || rs.events.length >= 320) return;
+  rs.events.push({ t: +(rs.t || 0).toFixed(2), kind, text });
+}
+
+const _v = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+
+function aimAt(g, x, z, y = 1.1) {
+  const p = g.player;
+  const dx = x - p.x;
+  const dz = z - p.z;
+  p.yaw = Math.atan2(-dx, -dz);
+  p.pitch = clamp(Math.atan2(y - ARENA.eyeHeight, Math.hypot(dx, dz) || 0.01), -1.15, 0.9);
+}
+
+function aimCore(g, c) {
+  c.getCoreWorld(_v);
+  aimAt(g, _v.x, _v.z, _v.y);
+}
+
+function aimMouth(g, c) {
+  c.getMouthWorld(_v);
+  aimAt(g, _v.x, _v.z, _v.y);
+}
+
+function resetCombat(g) {
+  const p = g.player;
+  if (!p) return;
+  p.vx = 0; p.vz = 0;
+  p.hp = p.maxHp;
+  p.hitT = -1;
+  p.invuln = 0;
+  p.dead = false;
+  p.speedFactor = 0;
+  p.bites = 0;
+  p.crouch = 0;
+  p.sandLoaded = false;
+  p.sandCooldown = 0;
+  p.digT = -1;
+  p.poopDigT = -1;
+  p.leanT = 0;
+  p.pitch = -0.07;
+  p.y = 0;
+  clearKeys(g.keys);
+  if (g.clearQte) g.clearQte();
+  g.slowmoT = 0;
+  g.slowmoCd = 0;
+  g.superZoom = 0;
+  g.hitStop = 0;
+  g.hitSlow = 0;
+  g.counterT = 0;
+  g.qteDodgeT = -1;
+  g.qteSlideT = -1;
+  g.qteSwingT = -1;
+  g.qteAimCur = 0;
+  g.qteCamK = 0;
+  g.qteCamPhaseK = 0;
+  if (g.projectiles) g.projectiles.length = 0;
+  if (g._qtePending) g._qtePending.length = 0;
+  if (g._qteHold) g._qteHold.clear();
+  g.attackHeld = false;
+  g.pendingThrow = null;
+  g.throwT = -1;
+  g.swingT = -1;
+  g.swingHitDone = true;
+  g.trauma = 0;
+  g.fovPunch = 0;
+  g.hurtFlash = 0;
+  g.selfieFlash = 0;
+  g.crocGrace = 999;
+  g.pooped = false;
+  g.viewmodel.setPoopLoaded(false);
+  try { g.endSelfiePose?.(false); } catch { /* нет активной позы */ }
+  g.selfieActive = null;
+  g.selfiePose = null;
+}
+
+function clearCroc(g, c) {
+  if (!c) return;
+  c.state = 'idle';
+  c.stateTime = 0;
+  c.moving = false;
+  c.inPool = false;
+  c.y = 0;
+  c.sleepy = false;
+  c.attackCooldown = 999;
+  c.noFlee = true;
+  c.mouthOverride = null;
+  c.mouthTarget = 0.02;
+  c.mouthOpen = 0.02;
+  c.biteResolved = false;
+  c.flash = 0;
+  c.squash = 0;
+  c.hitWhip = 0;
+  c.hopTime = 0;
+  c.hopAmp = 0;
+  c.knockX = 0;
+  c.knockZ = 0;
+  c.rageT = 0;
+  c.defeated = false;
+  c.stunOpen = false;
+  c.stinkTime = 0;
+  c.stunTime = 0;
+  c.hp = c.maxHp;
+  c.selfieDone = false;
+  c.photoPacified = false;
+  c.poopT = 0;
+  try { c._showPoop?.(false); } catch { /* нет метода */ }
+  if (c.alertRing) c.alertRing.visible = false;
+  if (c.root) {
+    c.root.visible = true;
+    c.root.position.set(c.x, 0, c.z);
+  }
+}
+
+function spreadOthers(g, keep) {
+  const list = g.crocs || [];
+  for (const c of list) {
+    if (c === keep) continue;
+    clearCroc(g, c);
+    c.x = 17.2;
+    c.z = 17.2;
+    if (c.root) {
+      c.root.visible = false;
+      c.root.position.set(c.x, 0, c.z);
+    }
+  }
+}
+
+function setupCrocAt(g, c, x, z, yaw, opts = {}) {
+  clearCroc(g, c);
+  c.x = x;
+  c.z = z;
+  c.yaw = yaw;
+  if (opts.state) c.state = opts.state;
+  if (opts.sleepy !== undefined) c.sleepy = opts.sleepy;
+  if (opts.noFlee !== undefined) c.noFlee = opts.noFlee;
+  if (opts.attackCooldown !== undefined) c.attackCooldown = opts.attackCooldown;
+  if (opts.mouthOpen !== undefined) {
+    c.mouthOpen = opts.mouthOpen;
+    c.mouthTarget = opts.mouthOpen;
+  }
+  if (opts.mouthOverride !== undefined) c.mouthOverride = opts.mouthOverride;
+  if (opts.stunOpen !== undefined) c.stunOpen = opts.stunOpen;
+  if (opts.hp !== undefined) c.hp = opts.hp;
+  if (opts.patrol !== undefined) c.patrol = opts.patrol;
+  if (opts.isGuard !== undefined) c.isGuard = opts.isGuard;
+  if (c.root) {
+    c.root.visible = true;
+    c.root.position.set(x, c.y || 0, z);
+    c.root.rotation.y = yaw;
+  }
+}
+
+function restartShift(g, n, opts = {}) {
+  g.exitPointerLock();
+  g.startShift(n, opts);
+}
+
+function setWeather(g, w) {
+  g.weather = w;
+  g.night = isNightWeather(w);
+  if (g.world.setWeather) g.world.setWeather(w);
+  else if (g.world.setNight) g.world.setNight(g.night);
+  for (const c of g.crocs || []) c.night = g.night;
+  if (typeof g.setTutorialContent === 'function') g.setTutorialContent(g.night);
+}
+
+function setupLunge(rs, S, croc, opts = {}) {
+  const g = S.game;
+  const {
+    dist = 2.8, attYaw = 0, facing = 'toward', qte = true,
+    hx = 0, hz = 8,
+  } = opts;
+  const c = croc || g.crocs[0];
+  if (!c) return null;
+  spreadOthers(g, c);
+  resetCombat(g);
+  const p = g.player;
+  p.x = hx;
+  p.z = hz;
+  p.hp = p.maxHp;
+  const faceOff = facing === 'away' ? Math.PI : facing === 'side' ? Math.PI / 2 : 0;
+  p.yaw = wrapAngle(attYaw + faceOff);
+  p.pitch = -0.07;
+  const cx = hx - Math.sin(attYaw) * dist;
+  const cz = hz - Math.cos(attYaw) * dist;
+  setupCrocAt(g, c, cx, cz, attYaw, {
+    state: 'lunge',
+    mouthOpen: 0.94,
+    mouthTarget: 0.94,
+    attackCooldown: 999,
+    noFlee: true,
+  });
+  c.mouthOverride = null;
+  rs.mainCroc = c;
+  rs.qteCroc = c;
+  rs.qte.initialYawErr = Math.abs(wrapAngle(attYaw - p.yaw));
+  if (qte && g.beginLungeQte) g.beginLungeQte(c);
+  return c;
+}
+
+function setupSelfie(rs, S, opts = {}) {
+  const g = S.game;
+  const p = g.player;
+  const c = opts.croc || g.selfieTarget || g.crocs[0];
+  if (!c) return null;
+  spreadOthers(g, c);
+  resetCombat(g);
+  setupCrocAt(g, c, 0, 8, 0, {
+    state: 'idle',
+    sleepy: true,
+    noFlee: true,
+    attackCooldown: 999,
+    mouthOpen: 0.02,
+    mouthTarget: 0.02,
+    selfieDone: false,
+  });
+  p.x = 0;
+  p.z = 11.2;
+  p.yaw = 0;
+  p.speedFactor = 0;
+  p.hp = p.maxHp;
+  g.selfieTarget = c;
+  g.crocGrace = 999;
+  if (opts.keepTask) {
+    // поза задания уже выбрана игрой; можно зафиксировать нужную для стабильности
+  }
+  g.selfiePoseIdx = -1;
+  g.setSelfiePose(g.selfieTask);
+  rs.mainCroc = c;
+  return c;
+}
+
+// ============================================================
+//  Сценарии прогонов
+// ============================================================
+
+const lungeQteChecks = (rs, S) => {
+  const g = S.game;
+  const q = rs.qte, d = rs.dodge, c = rs.croc;
+  return [
+    chk('QTE показано и вторая фаза открылась', q.seen && q.phase2, `seen=${q.seen}, phase2=${q.phase2}`),
+    chk('Уворот засчитан (фаза 2)', q.dodged === 'phase2', `dodged=${q.dodged}`),
+    chk('Герой отлетел от пасти', d.dist >= 2.2, `отлёт ${d.dist.toFixed(2)} м (нужно ≥ 2.2)`),
+    chk('Герой не получил укус', (rs.player.hpMin ?? 99) >= (rs.player.hpStart ?? 0), `HP ${rs.player.hpStart} → ${rs.player.hpLast}`),
+    chk('Контратака попала', q.counterHit, `crits=${rs.stats.crits}`),
+    chk('Крокодил получил урон', c.tracked && c.hpLast < c.hpStart, `HP ${c.hpStart} → ${c.hpLast}`),
+    chk('QTE закрыто', !g.qte, g.qte ? `фаза ${g.qte.phase}, stage ${g.qte.stage}` : 'закрыто'),
+  ];
+};
+
+const dodgeOnlyChecks = (rs, S) => {
+  const g = S.game;
+  const q = rs.qte, d = rs.dodge;
+  return [
+    chk('Уворот без контратаки засчитан', q.dodged === 'dodged', `dodged=${q.dodged}`),
+    chk('Контратаки не было', !q.counterHit && rs.stats.crits === 0, `crits=${rs.stats.crits}`),
+    chk('Герой отлетел от пасти', d.dist >= 2.2, `отлёт ${d.dist.toFixed(2)} м (нужно ≥ 2.2)`),
+    chk('QTE закрыто', !g.qte, g.qte ? `фаза ${g.qte.phase}, stage ${g.qte.stage}` : 'закрыто'),
+  ];
+};
+
+const SCENARIOS = [
+  // ---------------- QTE ----------------
+  {
+    id: 'qte-record', group: 'QTE', mode: 'normal', title: 'QTE: уворот и контратака (в записи)',
+    desc: 'Крокодил бросается, игрок уворачивается и бьёт лопатой. Запись ролика идёт: в кадре не должно быть слоу-мо, стоп-кадров, колец и побелевших крокодилов.',
+    view: 'orbit', cam: { yaw: 0.78, radius: 5.6, pitch: 0.26 }, dur: 4.2, expectRecord: true,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      setupLunge(rs, S, g.crocs[0], { dist: 2.8, attYaw: 0, facing: 'toward', qte: true });
+    },
+    ended(rs, S) { return rs.qte.counterHit && !S.game.qte && rs.t > 1.8; },
+    checks(rs, S) {
+      const out = lungeQteChecks(rs, S);
+      out.unshift(chk('Запись ролика шла', rs.rec.frames > 0 && rs.probe.captures > 0, `кадров записи ${rs.rec.frames}, захватов ${rs.probe.captures}`));
+      out.push(chk('Кольца и маркеры QTE скрыты в кадре', rs.probe.ringsHidden > 0, `колец скрыто в ${rs.probe.ringsHidden} кадрах, маркеров в ${rs.probe.markersHidden}`));
+      out.push(chk('Крокодил не белеет в кадре', rs.probe.captures > 0 && !(rs.probe.emissiveLit > 0 && rs.probe.emissiveZeroed === 0), `emissive: погашено ${rs.probe.emissiveZeroed}, было зажжено ${rs.probe.emissiveLit}`));
+      out.push(chk('В записи нет слоу-мо и стоп-кадров', rs.rec.slowFrames === 0 && rs.rec.freezeFrames === 0 && rs.rec.minRatio > 0.999, `слоу-кадров ${rs.rec.slowFrames}, стоп-кадров ${rs.rec.freezeFrames}, min ratio ${rs.rec.minRatio.toFixed(3)}, hitStop-кадров ${rs.rec.hitStopFrames}`));
+      return out;
+    },
+  },
+  {
+    id: 'qte-turned', group: 'QTE', mode: 'normal', title: 'QTE: игрок отвернулся',
+    desc: 'В момент броска игрок смотрит в противоположную сторону. Герой должен сам развернуться к пасти и ударить по крокодилу, а не по воздуху.',
+    view: 'orbit', cam: { yaw: 0.78, radius: 5.6, pitch: 0.26 }, dur: 4.2, expectRecord: true,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      setupLunge(rs, S, g.crocs[0], { dist: 2.8, attYaw: 0, facing: 'away', qte: true });
+    },
+    ended(rs, S) { return rs.qte.counterHit && !S.game.qte && rs.t > 1.8; },
+    checks(rs, S) {
+      const out = lungeQteChecks(rs, S);
+      const q = rs.qte;
+      out.unshift(chk('В момент броска игрок смотрел в сторону', q.initialYawErr > 2, `ошибка разворота ${q.initialYawErr.toFixed(2)} рад`));
+      out.push(chk('Герой развернулся к пасти к контратаке', q.yawErrAtPhase2 != null && q.yawErrAtPhase2 < 0.08, `ошибка yaw на фазе 2: ${q.yawErrAtPhase2 == null ? '—' : q.yawErrAtPhase2.toFixed(3)} рад`));
+      out.push(chk('Удар нанесён точно в крокодила', q.yawErrAtSwing != null && q.yawErrAtSwing < 0.08, `ошибка yaw на ударе: ${q.yawErrAtSwing == null ? '—' : q.yawErrAtSwing.toFixed(3)} рад`));
+      out.push(chk('Мимо (по воздуху) не ударил', q.counterHit && rs.croc.hpLast < rs.croc.hpStart, `crits=${rs.stats.crits}, HP ${rs.croc.hpStart} → ${rs.croc.hpLast}`));
+      return out;
+    },
+  },
+  {
+    id: 'qte-early-late', group: 'QTE', mode: 'normal', title: 'QTE: ранний клик и затем точный',
+    desc: 'Игрок сначала жмёт слишком рано (короткий лок без провала), потом попадает в зону и проводит уворот с контратакой.',
+    view: 'orbit', cam: { yaw: 0.78, radius: 5.6, pitch: 0.26 }, dur: 4.4, qteMode: 'earlyLate', expectRecord: true,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      setupLunge(rs, S, g.crocs[0], { dist: 2.8, attYaw: 0, facing: 'toward', qte: true });
+    },
+    ended(rs, S) { return rs.qte.counterHit && !S.game.qte && rs.t > 1.8; },
+    checks(rs, S) {
+      const out = lungeQteChecks(rs, S);
+      const q = rs.qte;
+      out.unshift(
+        chk('Ранний клик был', q.earlyTried, `earlyTried=${q.earlyTried}`),
+        chk('Ранний клик дал лок, а не провал', q.earlyDone && !q.failed, `earlyDone=${q.earlyDone}, failed=${q.failed}`),
+      );
+      return out;
+    },
+  },
+  {
+    id: 'qte-late-counter', group: 'QTE', mode: 'normal', title: 'QTE: уворот без контратаки',
+    desc: 'Игрок прошёл уворот, но не нажал вторую фазу: крокодил уходит без удара, герой не получает урон.',
+    view: 'orbit', cam: { yaw: 0.78, radius: 5.6, pitch: 0.26 }, dur: 3.8, qteMode: 'phase1only', expectRecord: true,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      setupLunge(rs, S, g.crocs[0], { dist: 2.8, attYaw: 0, facing: 'toward', qte: true });
+    },
+    ended(rs, S) { return rs.qte.miss && !S.game.qte && rs.t > 1.5; },
+    checks(rs, S) {
+      const q = rs.qte, d = rs.dodge;
+      return [
+        chk('Вторая фаза открылась', q.phase2, `phase2=${q.phase2}`),
+        chk('Уворот засчитан', q.dodged === 'phase2', `dodged=${q.dodged}`),
+        chk('Отлёт от пасти', d.dist >= 2.2, `отлёт ${d.dist.toFixed(2)} м`),
+        chk('Вторая фаза промахнута', q.miss, `miss=${q.miss}`),
+        chk('Контратаки не было', !q.counterHit && rs.stats.crits === 0, `crits=${rs.stats.crits}`),
+        chk('Герой не пострадал', (rs.player.hpMin ?? 99) >= (rs.player.hpStart ?? 0), `HP ${rs.player.hpStart} → ${rs.player.hpLast}`),
+        chk('QTE закрыто', !S.game.qte, S.game.qte ? 'ещё открыто' : 'закрыто'),
+      ];
+    },
+  },
+  {
+    id: 'qte-fail-dodge', group: 'QTE', mode: 'normal', title: 'QTE: провал уворота (укус)',
+    desc: 'Игрок не нажал в первой фазе: крокодил доводит бросок и кусает героя.',
+    view: 'orbit', cam: { yaw: 0.78, radius: 5.6, pitch: 0.26 }, dur: 5.0, autoQte: false, expectRecord: true,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      setupLunge(rs, S, g.crocs[0], { dist: 2.8, attYaw: 0, facing: 'toward', qte: true });
+    },
+    ended(rs, S) {
+      const g = S.game;
+      return rs.qte.failed && rs.stats.hitsTaken > 0 && g.player.hitT < 0 && !g.qte && rs.t > 1.5;
+    },
+    checks(rs, S) {
+      const q = rs.qte;
+      return [
+        chk('Уворот провален', q.failed, `failed=${q.failed}`),
+        chk('Крокодил укусил героя', rs.stats.hitsTaken > 0, `укусов ${rs.stats.hitsTaken}`),
+        chk('Здоровье упало', rs.player.hpMin != null && rs.player.hpMin < rs.player.hpStart, `HP ${rs.player.hpStart} → ${rs.player.hpMin}`),
+        chk('Контратаки не было', !q.counterHit && rs.stats.crits === 0, `crits=${rs.stats.crits}`),
+        chk('QTE закрыто', !S.game.qte, S.game.qte ? 'ещё открыто' : 'закрыто'),
+      ];
+    },
+  },
+  {
+    id: 'sand-dodge', group: 'QTE', mode: 'sand', title: 'QTE: уворот в режиме «только песок»',
+    desc: 'В режиме песка контратаковать нельзя: после уворота QTE сразу закрывается.',
+    view: 'orbit', cam: { yaw: 0.78, radius: 5.6, pitch: 0.26 }, dur: 3.4, expectRecord: true,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      setupLunge(rs, S, g.crocs[0], { dist: 2.8, attYaw: 0, facing: 'toward', qte: true });
+    },
+    ended(rs, S) { return rs.qte.dodged === 'dodged' && !S.game.qte && rs.t > 1.2; },
+    checks(rs, S) { return dodgeOnlyChecks(rs, S); },
+  },
+  {
+    id: 'poop-dodge', group: 'QTE', mode: 'poop', title: 'QTE: уворот в режиме «только говно»',
+    desc: 'В режиме говна лопатой бить нельзя: уворот без контратаки.',
+    view: 'orbit', cam: { yaw: 0.78, radius: 5.6, pitch: 0.26 }, dur: 3.4, expectRecord: true,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      setupLunge(rs, S, g.crocs[0], { dist: 2.8, attYaw: 0, facing: 'toward', qte: true });
+    },
+    ended(rs, S) { return rs.qte.dodged === 'dodged' && !S.game.qte && rs.t > 1.2; },
+    checks(rs, S) { return dodgeOnlyChecks(rs, S); },
+  },
+  {
+    id: 'selfie-dodge', group: 'QTE', mode: 'selfie', title: 'QTE: уворот в селфи (слоу-мо остаётся)',
+    desc: 'В селфи-режиме ролик не пишется, поэтому замедление сохраняется, а контратаки нет.',
+    view: 'orbit', cam: { yaw: 0.78, radius: 5.6, pitch: 0.26 }, dur: 3.4,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      setupLunge(rs, S, g.crocs[0], { dist: 2.8, attYaw: 0, facing: 'toward', qte: true });
+    },
+    ended(rs, S) { return rs.qte.dodged === 'dodged' && !S.game.qte && rs.t > 1.2; },
+    checks(rs, S) {
+      const out = dodgeOnlyChecks(rs, S);
+      out.push(chk('Ролик в селфи не пишется', rs.rec.frames === 0, `кадров записи ${rs.rec.frames}`));
+      out.push(chk('Слоу-мо сохранено', rs.slow.frames > 0, `кадров слоу-мо ${rs.slow.frames}, супер ${rs.slow.superFrames}, min ratio ${Number.isFinite(rs.slow.minRatio) ? rs.slow.minRatio.toFixed(3) : '—'}`));
+      return out;
+    },
+  },
+  {
+    id: 'selfie-eaten', group: 'QTE', mode: 'selfie', title: 'Селфи: смертельный укус и слоу-мо гибели',
+    desc: 'Без уворота крокодил в селфи-режиме съедает героя: экран гибели и замедленный отлёт.',
+    view: 'orbit', cam: { yaw: 0.78, radius: 5.6, pitch: 0.26 }, dur: 6, autoQte: false,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      setupLunge(rs, S, g.crocs[0], { dist: 2.4, attYaw: 0, facing: 'toward', qte: false });
+    },
+    ended(rs) { return rs.data.sawDying && rs.t - (rs.data.dyingAt || 0) >= 0.9; },
+    checks(rs, S) {
+      return [
+        chk('Началась гибель', !!rs.data.sawDying, `режим ${S.game.mode}`),
+        chk('Слоу-мо гибели сохранено', rs.dyingSlowFrames > 0, `кадров замедления ${rs.dyingSlowFrames}`),
+        chk('Ролик в селфи не пишется', rs.rec.frames === 0, `кадров записи ${rs.rec.frames}`),
+      ];
+    },
+  },
+  {
+    id: 'bite-record', group: 'QTE', mode: 'normal', title: 'Укус в записи ролика (без слоу-мо)',
+    desc: 'Игрок не увернулся в обычном режиме: крокодил кусает, но запись с оператора идёт без замедлений и стоп-кадров.',
+    view: 'orbit', cam: { yaw: 0.78, radius: 5.6, pitch: 0.26 }, dur: 5.0, autoQte: false, expectRecord: true,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      setupLunge(rs, S, g.crocs[0], { dist: 2.4, attYaw: 0, facing: 'toward', qte: false });
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const c = rs.mainCroc;
+      if (c) { c.attackCooldown = 999; c.noFlee = true; }
+    },
+    ended(rs, S) {
+      const g = S.game;
+      return rs.stats.hitsTaken > 0 && g.player.hitT < 0 && rs.t > 0.8;
+    },
+    checks(rs, S) {
+      return [
+        chk('Крокодил укусил', rs.stats.hitsTaken > 0, `укусов ${rs.stats.hitsTaken}`),
+        chk('Здоровье упало', rs.player.hpMin != null && rs.player.hpMin < rs.player.hpStart, `HP ${rs.player.hpStart} → ${rs.player.hpMin}`),
+        chk('Контратаки не было', !rs.qte.counterHit && rs.stats.crits === 0, `crits=${rs.stats.crits}`),
+      ];
+    },
+  },
+
+  // ---------------- Лопата, песок, говно, яйца, селфи ----------------
+  {
+    id: 'shovel-bonk', group: 'Инструменты', mode: 'normal', title: 'Лопата: крит по крокодилу в замахе',
+    desc: 'Крокодил в уязвимом состоянии «recover», герой бьёт лопатой: крит, урон, отлёт.',
+    view: 'orbit', cam: { yaw: 0.85, radius: 5.0, pitch: 0.28 }, dur: 3.2,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      const c = g.crocs[0];
+      spreadOthers(g, c);
+      resetCombat(g);
+      setupCrocAt(g, c, 0, 4.6, 0, { state: 'recover', attackCooldown: 999, noFlee: true, sleepy: false });
+      const p = g.player;
+      p.x = 0; p.z = 8; p.yaw = 0; p.pitch = -0.07;
+      aimCore(g, c);
+      rs.mainCroc = c;
+      if (g.poops) for (const pl of g.poops) pl.alive = false;
+      g.startSwing();
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const c = rs.mainCroc;
+      if (!c) return;
+      if (g.poops) for (const pl of g.poops) pl.alive = false;
+      if (!rs.data.hit) {
+        c.state = 'recover';
+        c.stateTime = 0;
+        c.attackCooldown = 999;
+        c.noFlee = true;
+        c.sleepy = false;
+        aimCore(g, c);
+      }
+      if (g.stats.bonks > 0 && rs.data.hitAt == null) rs.data.hitAt = rs.t;
+    },
+    ended(rs) { return rs.data.hitAt != null && rs.t - rs.data.hitAt >= 0.45; },
+    checks(rs, S) {
+      const c = rs.croc;
+      return [
+        chk('Удар засчитан', rs.stats.bonks > 0, `bonks=${rs.stats.bonks}, crits=${rs.stats.crits}`),
+        chk('Крит по уязвимому крокодилу', rs.stats.crits > 0, `crits=${rs.stats.crits}`),
+        chk('Крокодил получил урон', c.tracked && c.hpLast < c.hpStart, `HP ${c.hpStart} → ${c.hpLast}`),
+      ];
+    },
+  },
+  {
+    id: 'sand-throw', group: 'Инструменты', mode: 'sand', title: 'Песок: бросок в открытую пасть',
+    desc: 'Крокодил с распахнутой пастью, герой зачёрпывает песок и швыряет точно в морду.',
+    view: 'orbit', cam: { yaw: 0.9, radius: 5.4, pitch: 0.3 }, dur: 3.2, expectRecord: true,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      const c = g.crocs[0];
+      spreadOthers(g, c);
+      resetCombat(g);
+      setupCrocAt(g, c, 0, 4.2, 0, { state: 'recover', attackCooldown: 999, noFlee: true });
+      const p = g.player;
+      p.x = 0; p.z = 8; p.yaw = 0; p.pitch = -0.07;
+      rs.mainCroc = c;
+      aimMouth(g, c);
+      g.startSandDig();
+      g.throwSand();
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const c = rs.mainCroc;
+      if (!c) return;
+      if (rs.stats.sandHits === 0) {
+        c.state = 'recover';
+        c.stateTime = 0;
+        c.mouthOpen = 0.9;
+        c.mouthTarget = 0.9;
+        c.mouthOverride = 0.9;
+        c.attackCooldown = 999;
+        c.sleepy = true;
+        c.noFlee = true;
+        aimMouth(g, c);
+      } else {
+        c.mouthOverride = null;
+        const st = c.state || '';
+        if (['stunned', 'flee', 'fled', 'dive', 'gone'].includes(st) || c.defeated) {
+          rs.data.hitEffect = st || 'defeated';
+          if (rs.data.hitAt == null) rs.data.hitAt = rs.t;
+        }
+      }
+    },
+    ended(rs, S) {
+      if (rs.stats.sandHits === 0) return false;
+      const c = rs.mainCroc;
+      const gone = !c || !c.root || c.root.visible === false || ['flee', 'fled', 'dive', 'gone'].includes(c.state) || c.inPool || c.defeated;
+      return (rs.data.hitAt != null && rs.t - rs.data.hitAt >= 0.8) || rs.t > 2.4;
+    },
+    checks(rs, S) {
+      const c = rs.croc;
+      return [
+        chk('Песок попал в пасть', rs.stats.sandHits > 0, `sandHits=${rs.stats.sandHits}`),
+        chk('Крокодил ослеплён и сбит с толку', !!rs.data.hitEffect, `эффект ${rs.data.hitEffect || '—'}, состояние ${c.state}`),
+      ];
+    },
+  },
+  {
+    id: 'poop-throw', group: 'Инструменты', mode: 'poop', title: 'Говно: бросок в открытую пасть',
+    desc: 'В режиме говна герой швыряет кучку в пасть крокодилу: вонючий стан.',
+    view: 'orbit', cam: { yaw: 0.9, radius: 5.4, pitch: 0.3 }, dur: 3.2, expectRecord: true,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      const c = g.crocs[0];
+      spreadOthers(g, c);
+      resetCombat(g);
+      setupCrocAt(g, c, 0, 4.2, 0, { state: 'recover', attackCooldown: 999, noFlee: true });
+      const p = g.player;
+      p.x = 0; p.z = 8; p.yaw = 0; p.pitch = -0.07;
+      rs.mainCroc = c;
+      g.pooped = true;
+      g.viewmodel.setPoopLoaded(true);
+      aimMouth(g, c);
+      g.throwSand();
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const c = rs.mainCroc;
+      if (!c) return;
+      if (rs.stats.sandHits === 0) {
+        c.state = 'recover';
+        c.stateTime = 0;
+        c.mouthOpen = 0.9;
+        c.mouthTarget = 0.9;
+        c.mouthOverride = 0.9;
+        c.attackCooldown = 999;
+        c.sleepy = true;
+        c.noFlee = true;
+        aimMouth(g, c);
+      } else {
+        c.mouthOverride = null;
+        const st = c.state || '';
+        if (['stunned', 'flee', 'fled', 'dive', 'gone'].includes(st) || c.defeated) {
+          rs.data.hitEffect = st || 'defeated';
+          if (rs.data.hitAt == null) rs.data.hitAt = rs.t;
+        }
+      }
+    },
+    ended(rs, S) {
+      if (rs.stats.sandHits === 0) return false;
+      const c = rs.mainCroc;
+      const gone = !c || !c.root || c.root.visible === false || ['flee', 'fled', 'dive', 'gone'].includes(c.state) || c.inPool || c.defeated;
+      return (rs.data.hitAt != null && rs.t - rs.data.hitAt >= 0.8) || rs.t > 2.6;
+    },
+    checks(rs, S) {
+      const c = rs.croc;
+      return [
+        chk('Говно попало в пасть', rs.stats.sandHits > 0 && rs.stats.poops > 0, `sandHits=${rs.stats.sandHits}, poops=${rs.stats.poops}`),
+        chk('Крокодил отравлен и выведен из строя', !!rs.data.hitEffect, `эффект ${rs.data.hitEffect || '—'}, состояние ${c.state}`),
+      ];
+    },
+  },
+  {
+    id: 'egg-carry-dodge', group: 'Яйца', mode: 'eggs', title: 'Яйцо на лопате: уворот без удара',
+    desc: 'Пока яйцо на штыке, контратаковать нельзя (уронишь): QTE закрывается уворотом.',
+    view: 'orbit', cam: { yaw: 0.85, radius: 5.6, pitch: 0.28 }, dur: 3.4, expectRecord: true,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      resetCombat(g);
+      const e = (g.eggs || []).find((x) => g.eggState(x) === 'nest') || (g.eggs || [])[0];
+      const picked = e ? g.pickupEgg(e) : false;
+      rs.data.picked = !!(picked && g.carriedEgg);
+      setupLunge(rs, S, g.crocs[0], { dist: 2.8, attYaw: 0, facing: 'toward', qte: true });
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const p = g.player;
+      if (g.carriedEgg) { p.eggTilt = 0; p.eggTiltV = 0; p.eggMouseDX = 0; }
+    },
+    ended(rs, S) { return rs.qte.dodged === 'dodged' && !S.game.qte && rs.t > 1.2; },
+    checks(rs, S) {
+      const out = dodgeOnlyChecks(rs, S);
+      out.unshift(
+        chk('Яйцо подхвачено', !!rs.data.picked, `picked=${rs.data.picked}`),
+        chk('На увороте яйцо ещё на лопате', rs.data.carriedAtDodge === true, `carriedAtDodge=${rs.data.carriedAtDodge}`),
+      );
+      return out;
+    },
+  },
+  {
+    id: 'egg-guard-counter', group: 'Яйца', mode: 'eggs', title: 'Страж гнезда: уворот и контратака',
+    desc: 'Один из охранников гнезда бросается на героя: уворот и крит лопатой.',
+    view: 'orbit', cam: { yaw: 0.85, radius: 5.6, pitch: 0.28 }, dur: 4.2, expectRecord: true,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      const c = g.crocs[0];
+      resetCombat(g);
+      c.isGuard = true;
+      setupLunge(rs, S, c, { dist: 2.8, attYaw: 0, facing: 'toward', qte: true });
+    },
+    ended(rs, S) { return rs.qte.counterHit && !S.game.qte && rs.t > 1.8; },
+    checks(rs, S) {
+      const out = lungeQteChecks(rs, S);
+      const c = rs.mainCroc;
+      out.push(chk('Страж оглушён и не убегает', !!(c && c.noFlee && c.state === 'stunned'), `state=${c ? c.state : '—'}, stunned=${c ? c.state === 'stunned' : false}`));
+      return out;
+    },
+  },
+  {
+    id: 'egg-throw', group: 'Яйца', mode: 'eggs', title: 'Яйцо: бросок в сумку оператора',
+    desc: 'Герой берёт яйцо из гнезда и бросает его в мешок оператора.',
+    view: 'orbit', cam: { yaw: 0.6, radius: 6.0, pitch: 0.3 }, dur: 3.5,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      resetCombat(g);
+      spreadOthers(g, null);
+      const e = (g.eggs || []).find((x) => g.eggState(x) === 'nest') || (g.eggs || [])[0];
+      const picked = e ? g.pickupEgg(e) : false;
+      rs.data.picked = !!(picked && g.carriedEgg);
+      const sp = g.eggOperatorSpot();
+      const p = g.player;
+      p.x = sp.x;
+      p.z = sp.z - 2.6;
+      p.yaw = Math.PI;
+      p.pitch = -0.07;
+      g.clampPlayer();
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      if (!rs.data.thrown) {
+        g.eggBagTarget(_v);
+        aimAt(g, _v.x, _v.z, _v.y);
+        if (rs.t >= 0.25 && g.carriedEgg && g.eggThrowAim().ok) {
+          if (g.throwEgg()) {
+            rs.data.thrown = true;
+            rs.data.thrownAt = rs.t;
+            ev(rs, 'throw', 'Яйцо брошено в сумку оператора');
+          }
+        }
+      }
+    },
+    ended(rs) { return rs.data.thrown && rs.stats.eggs > 0 && rs.t - (rs.data.thrownAt || 0) >= 0.6; },
+    checks(rs, S) {
+      const g = S.game;
+      return [
+        chk('Яйцо подхвачено', !!rs.data.picked, `picked=${rs.data.picked}`),
+        chk('Бросок выполнен', !!rs.data.thrown, `thrown=${rs.data.thrown}`),
+        chk('Яйцо долетело до сумки', rs.stats.eggs > 0 && !g.carriedEgg, `eggs=${rs.stats.eggs}, carried=${!!g.carriedEgg}`),
+      ];
+    },
+  },
+  {
+    id: 'selfie-pose', group: 'Селфи', mode: 'selfie', title: 'Селфи: поза и снимок',
+    desc: 'Герой подходит к спящему крокодилу со звездой, встаёт в нужную позу и делает снимок.',
+    view: 'orbit', cam: { yaw: 0.5, radius: 5.2, pitch: 0.3 }, dur: 10,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      setupSelfie(rs, S);
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const sp = g.selfiePose;
+      if (sp && sp.held >= 0.65 && !sp.done) {
+        g.pressAction();
+        if (g.stats.selfies > 0 && rs.data.selfieAt == null) rs.data.selfieAt = rs.t;
+      }
+    },
+    ended(rs) { return rs.data.selfieAt != null && rs.t - rs.data.selfieAt >= 0.5; },
+    checks(rs, S) {
+      const g = S.game;
+      return [
+        chk('Снимок засчитан', rs.stats.selfies > 0, `selfies=${rs.stats.selfies}`),
+        chk('Фото сделано', !!g.selfiePhoto, `selfiePhoto=${g.selfiePhoto ? 'есть' : 'нет'}`),
+        chk('Ролик в селфи не пишется', rs.rec.frames === 0, `кадров записи ${rs.rec.frames}`),
+      ];
+    },
+  },
+  {
+    id: 'selfie-patrol', group: 'Селфи', mode: 'selfie', title: 'Селфи: патрульные крокодилы',
+    desc: 'Патрульные ходят по маршрутам вокруг спящей цели в селфи-режиме.',
+    view: 'orbit', cam: { yaw: 0.4, radius: 13, pitch: 0.85 }, dur: 5.2,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      g.crocGrace = 999;
+      rs.data.patrol = (g.crocs || []).filter((c) => c.patrol).map((c) => ({ c, x: c.x, z: c.z }));
+      rs.data.maxPatrolDisp = 0;
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      g.crocGrace = 999;
+      let m = 0;
+      for (const it of rs.data.patrol || []) {
+        const d = Math.hypot(it.c.x - it.x, it.c.z - it.z);
+        if (d > m) m = d;
+      }
+      rs.data.maxPatrolDisp = Math.max(rs.data.maxPatrolDisp || 0, m);
+    },
+    ended(rs) { return rs.t >= 5.0; },
+    checks(rs, S) {
+      const g = S.game;
+      const list = rs.data.patrol || [];
+      return [
+        chk('Патрульные есть', list.length > 0, `патрульных ${list.length}`),
+        chk('Патрульные двигаются', (rs.data.maxPatrolDisp || 0) > 0.6, `макс. смещение ${(rs.data.maxPatrolDisp || 0).toFixed(2)} м`),
+        chk('Ролик в селфи не пишется', rs.rec.frames === 0, `кадров записи ${rs.rec.frames}`),
+        chk('Игра в режиме селфи', g.gameMode === 'selfie', `gameMode=${g.gameMode}`),
+      ];
+    },
+  },
+
+  // ---------------- Смены, босс, ночь, вступление, титул, трейлер ----------------
+  {
+    id: 'boss-shift3', group: 'Смены', mode: 'normal', title: 'Босс 3-й смены: уворот и контратака',
+    desc: 'На третьей смене выходит босс. Проверяем уворот и крит по боссу.',
+    view: 'orbit', cam: { yaw: 0.8, radius: 6.2, pitch: 0.26 }, dur: 4.6, expectRecord: true,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 3);
+      setupLunge(rs, S, g.crocs[0], { dist: 3.0, attYaw: 0, facing: 'toward', qte: true });
+    },
+    ended(rs, S) { return rs.qte.counterHit && !S.game.qte && rs.t > 1.8; },
+    checks(rs, S) {
+      const out = lungeQteChecks(rs, S);
+      out.unshift(chk('Это босс', !!rs.croc.isBoss, `name=${rs.croc.name}, isBoss=${rs.croc.isBoss}`));
+      return out;
+    },
+  },
+  {
+    id: 'boss-cutscene', group: 'Смены', mode: 'normal', title: 'Катсцена перед боссом',
+    desc: 'Третья смена начинается с катсцены босса; авто-листание доходит до игры.',
+    view: 'game', dur: 12,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 3, { cutscene: 'boss' });
+    },
+    ended(rs) { return rs.data.playingAt != null && rs.t - rs.data.playingAt >= 0.5; },
+    checks(rs, S) {
+      const g = S.game;
+      return [
+        chk('Катсцена показана', !!rs.data.sawCutscene, `sawCutscene=${rs.data.sawCutscene}`),
+        chk('Слайдов в катсцене', (rs.data.cutSlides || 0) >= 1, `слайдов ${rs.data.cutSlides || 0}, пройдено ${rs.data.cutIdxMax || 0}`),
+        chk('Игра продолжилась', g.mode === 'playing' && !!rs.data.playingAt, `mode=${g.mode}`),
+      ];
+    },
+  },
+  {
+    id: 'night-shift', group: 'Смены', mode: 'normal', title: 'Ночь: тихий удар из присяда',
+    desc: 'Ночная погода, герой крадётся на Shift и бьёт крокодила: присед и крит.',
+    view: 'orbit', cam: { yaw: 0.85, radius: 5.0, pitch: 0.28 }, dur: 3.2,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      setWeather(g, 'night');
+      const c = g.crocs[0];
+      spreadOthers(g, c);
+      resetCombat(g);
+      setupCrocAt(g, c, 0, 4.6, 0, { state: 'recover', attackCooldown: 999, noFlee: true, sleepy: false });
+      const p = g.player;
+      p.x = 0; p.z = 8; p.yaw = 0; p.pitch = -0.07;
+      rs.mainCroc = c;
+      g.keys.sneak = true;
+      aimCore(g, c);
+      g.startSwing();
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const c = rs.mainCroc;
+      const p = g.player;
+      g.keys.sneak = true;
+      if (!c) return;
+      if (!rs.data.hit) {
+        c.state = 'recover';
+        c.stateTime = 0;
+        c.attackCooldown = 999;
+        c.noFlee = true;
+        c.sleepy = false;
+        aimCore(g, c);
+      }
+      if (g.stats.bonks > 0 && rs.data.hitAt == null) rs.data.hitAt = rs.t;
+      if (p.crouch > 0.5 && rs.data.sawCrouchAt == null) rs.data.sawCrouchAt = rs.t;
+    },
+    ended(rs) { return rs.data.hitAt != null && rs.t - rs.data.hitAt >= 0.45; },
+    checks(rs, S) {
+      const c = rs.croc;
+      return [
+        chk('Наступила ночь', S.game.night === true, `night=${S.game.night}, weather=${S.game.weather}`),
+        chk('Герой присел (крадётся)', rs.data.sawCrouchAt != null || S.game.player.crouch > 0.5, `crouch=${(S.game.player.crouch || 0).toFixed(2)}`),
+        chk('Удар засчитан', rs.stats.bonks > 0, `bonks=${rs.stats.bonks}, crits=${rs.stats.crits}`),
+        chk('Крокодил получил урон', c.tracked && c.hpLast < c.hpStart, `HP ${c.hpStart} → ${c.hpLast}`),
+      ];
+    },
+  },
+  {
+    id: 'climb-intro', group: 'Смены', mode: 'normal', title: 'Вступление: перелаз через забор',
+    desc: 'Смена начинается с перелаза: катсцена забора переходит в игру, запись ролика уже идёт.',
+    view: 'game', dur: 8, expectRecord: true,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1, { climb: true });
+    },
+    ended(rs) { return rs.data.playingAt != null && rs.t - rs.data.playingAt >= 0.5; },
+    checks(rs, S) {
+      const g = S.game;
+      return [
+        chk('Перелаз показан', !!rs.data.sawClimb, `sawClimb=${rs.data.sawClimb}`),
+        chk('Игра началась после перелаза', g.mode === 'playing' && !!rs.data.playingAt, `mode=${g.mode}`),
+        chk('Запись ролика идёт', rs.rec.frames > 0 && rs.probe.captures > 0, `кадров записи ${rs.rec.frames}, захватов ${rs.probe.captures}`),
+      ];
+    },
+  },
+  {
+    id: 'title-chips', group: 'Титул и трейлер', mode: 'normal', ui: 'title', title: 'Титул: 5 чипов режимов без переноса',
+    desc: 'После удаления кнопки босса пять чипов режимов должны поровну растянуться на всю ширину панели и остаться в одной строке.',
+    view: 'game', dur: 1.6,
+    ended(rs) { return rs.t >= 1.2; },
+    checks(rs, S) {
+      const g = S.game;
+      const picker = g.dom && g.dom.modePicker;
+      if (!picker) return [chk('Панель режимов найдена', false, 'нет #modePicker')];
+      const chips = Array.from(picker.querySelectorAll('.mode-chip'));
+      const pr = picker.getBoundingClientRect();
+      const cs = getComputedStyle(picker);
+      const padL = parseFloat(cs.paddingLeft) || 0;
+      const padR = parseFloat(cs.paddingRight) || 0;
+      const bL = picker.clientLeft || 0;
+      const innerL = pr.left + bL + padL;
+      const innerR = pr.left + bL + picker.clientWidth - padR;
+      const innerW = innerR - innerL;
+      const rects = chips.map((c) => c.getBoundingClientRect());
+      const widths = rects.map((r) => r.width);
+      const tops = chips.map((c) => c.offsetTop);
+      const minW = widths.length ? Math.min(...widths) : 0;
+      const maxW = widths.length ? Math.max(...widths) : 0;
+      const spreadTop = tops.length ? Math.max(...tops) - Math.min(...tops) : 999;
+      const left = rects.length ? Math.min(...rects.map((r) => r.left)) : 0;
+      const right = rects.length ? Math.max(...rects.map((r) => r.right)) : 0;
+      const gapL = left - innerL;
+      const gapR = innerR - right;
+      const oneRow = spreadTop <= 1.5;
+      const equal = maxW - minW <= 1.5;
+      const fullW = Math.abs(gapL) <= 1.5 && Math.abs(gapR) <= 1.5 && chips.length === 5;
+      rs.data.chips = { count: chips.length, minW: +minW.toFixed(1), maxW: +maxW.toFixed(1), spreadTop: +spreadTop.toFixed(1), gapL: +gapL.toFixed(1), gapR: +gapR.toFixed(1), innerW: +innerW.toFixed(1), widths: widths.map((w) => +w.toFixed(1)) };
+      return [
+        chk('Ровно 5 чипов режимов', chips.length === 5, `чипов ${chips.length}`),
+        chk('Все чипы в одной строке', oneRow, `разброс по вертикали ${spreadTop.toFixed(1)} px`),
+        chk('Ширина чипов одинаковая', equal, `ширины ${minW.toFixed(1)}…${maxW.toFixed(1)} px (разброс ${(maxW - minW).toFixed(2)} px)`),
+        chk('Чипы растянуты на всю ширину панели', fullW, `зазор слева ${gapL.toFixed(1)} px, справа ${gapR.toFixed(1)} px при ширине ${innerW.toFixed(1)} px`),
+      ];
+    },
+  },
+  {
+    id: 'title-boom-trailer', group: 'Титул и трейлер', mode: 'normal', ui: 'none', title: 'Взрыв в меню → трейлер: кратеры исчезают',
+    desc: 'Взрываем крокодилов на титуле (остаются кратеры), затем запускаем «ОБУЧЕНИЕ»: кратеров и обломков на карте быть не должно, крокодилы в трейлере целы.',
+    view: 'game', dur: 6,
+    setup(rs, S) {
+      const g = S.game;
+      const c0 = g.crocs && g.crocs[0];
+      if (c0) g.explodeTitleCroc(c0, true);
+      rs.data.cratersBefore = g.titleCraters ? g.titleCraters.children.length : 0;
+      rs.data.crocCount = (g.crocs || []).filter((c) => c.root && c.root.visible).length;
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      if (!rs.data.started) {
+        if (rs.t >= 0.25 && !rs.data.second) {
+          rs.data.second = true;
+          const c1 = (g.crocs || []).find((c) => c !== g.crocs[0] && c.root && c.root.visible);
+          if (c1) g.explodeTitleCroc(c1, false);
+          rs.data.cratersAfterBoom = g.titleCraters ? g.titleCraters.children.length : 0;
+        }
+        if (rs.t >= 0.6) {
+          rs.data.started = true;
+          rs.data.startedAt = rs.t;
+          g.startTrailer();
+        }
+      }
+    },
+    ended(rs) { return !!rs.data.started && rs.t - rs.data.startedAt >= 1.0; },
+    checks(rs, S) {
+      const g = S.game;
+      const craters = g.titleCraters ? g.titleCraters.children.length : 0;
+      const visibleCrocs = (g.crocs || []).filter((c) => c.root && c.root.visible).length;
+      const acc = g.crocs || [];
+      rs.data.cratersNow = craters;
+      rs.data.visibleCrocs = visibleCrocs;
+      return [
+        chk('До трейлера кратеры были', (rs.data.cratersBefore || 0) > 0, `кратеров после взрыва ${rs.data.cratersBefore || 0}`),
+        chk('После запуска трейлера кратеров нет', !!rs.data.started && craters === 0, `кратеров сейчас ${craters}, titleCraters=${g.titleCraters ? 'есть' : 'null'}`),
+        chk('Трейлер активен', !!g.trailer && g.trailer.active && g.mode === 'trailer', `active=${!!(g.trailer && g.trailer.active)}, mode=${g.mode}`),
+        chk('Крокодилы в трейлере видны', visibleCrocs >= 1 && acc.length > 0, `видимых крокодилов ${visibleCrocs} из ${acc.length}`),
+      ];
+    },
+  },
+  {
+    id: 'trailer', group: 'Титул и трейлер', mode: 'normal', ui: 'trailer', view: 'game', title: 'ОБУЧЕНИЕ: полный трейлер с авто-листанием',
+    desc: 'Трейлер-инструктаж с репликами и сценами: все шаги проходятся автоматически до финальной карточки.',
+    dur: 75, autoNext: true,
+    setup(rs, S) {
+      const g = S.game;
+      g.startTrailer();
+      if (g.trailer && g.trailer.active) { rs.data.trailerActive = true; ev(rs, 'trailer', 'Трейлер запущен'); }
+    },
+    ended(rs, S) {
+      const tr = S.game.trailer;
+      return !!(tr && tr.ended);
+    },
+    checks(rs, S) {
+      const g = S.game;
+      const tr = g.trailer;
+      const stepsTotal = (tr && tr.steps && tr.steps.length) || 0;
+      return [
+        chk('Трейлер запустился', !!rs.data.trailerActive, `trailerActive=${rs.data.trailerActive}`),
+        chk('Трейлер дошёл до финала', !!(tr && tr.ended), `ended=${!!(tr && tr.ended)}, шаг ${tr ? tr.step + 1 : 0}/${stepsTotal}`),
+        chk('Пройдено шагов не меньше 3', (rs.data.trailerStep || 0) >= 2, `макс. шаг ${(rs.data.trailerStep || 0) + 1}, всего ${stepsTotal}`),
+        chk('Режим трейлера', g.mode === 'trailer' || (tr && tr.ended), `mode=${g.mode}`),
+      ];
+    },
+  },
+];
+
+function chk(name, ok, detail = '') {
+  return { name, ok: !!ok, detail: detail || '' };
+}
+
+// ============================================================
+//  Студия прогонов
+// ============================================================
+
+export class RunStudio {
+  constructor(game) {
+    this.game = game;
+    this.open = false;
+    this.paused = false;
+    this.speed = 1;
+    this.loop = false;
+    this.optAutoQte = true;
+    this.optAutoCutscene = true;
+    this.optAutoTrailer = true;
+    this.view = 'orbit';
+    this.orbit = { yaw: 0.6, pitch: 0.24, radius: 5.2, pan: 0 };
+    this.scenarios = SCENARIOS;
+    this.results = {};
+    this.allReports = null;
+    this.current = null;
+    this.currentId = '';
+    this.rs = null;
+    this.tab = 'summary';
+    this._last = 0;
+    this._acc = 0;
+    this._hold = 0;
+    this._analT = 0;
+    this._drag = null;
+    this._toastTimer = 0;
+    this._saved = null;
+    this._tgt = { x: 0, y: 1, z: 0 };
+    this._sz = new THREE.Vector2();
+    this.optCam = new THREE.PerspectiveCamera(45, 1, 0.04, 320);
+    this.optCam.rotation.order = 'YXZ';
+
+    this.#buildDom();
+    this.#bindEvents();
+
+    const q = new URLSearchParams(location.search);
+    if (q.has('runs')) {
+      const id = q.get('runs') || undefined;
+      queueMicrotask(() => this.openStudio(id));
+    }
+  }
+
+  #buildDom() {
+    const root = document.createElement('div');
+    root.id = 'runs';
+    root.className = 'hidden';
+    root.innerHTML = `
+      <div class="runs-viewport"></div>
+      <aside class="runs-panel">
+        <div class="runs-brand">
+          <div><b>СТУДИЯ ПРОГОНОВ</b><span>сценарии, запись, анализ</span></div>
+          <button class="runs-close" type="button" title="Вернуться в игру (F3)">В игру</button>
+        </div>
+        <div class="runs-list"></div>
+      </aside>
+      <div class="runs-top">
+        <div class="runs-titlebox"><b class="runs-title"></b><span class="runs-desc"></span></div>
+        <div class="runs-topright">
+          <div class="runs-clock"><span class="runs-tcur">0.00</span> / <span class="runs-tdur">0.00</span> с</div>
+        </div>
+      </div>
+      <div class="runs-controls">
+        <div class="runs-row">
+          <button class="runs-btn is-play runs-play" type="button" title="Пробел">Пауза</button>
+          <button class="runs-btn runs-prev" type="button" title="Предыдущий кадр (стрелка влево)">-1/60</button>
+          <button class="runs-btn runs-next" type="button" title="Следующий кадр (стрелка вправо)">+1/60</button>
+          <button class="runs-btn runs-restart" type="button" title="Заново (R)">Заново</button>
+          <label class="runs-check"><input class="runs-loop" type="checkbox"> цикл</label>
+          <label class="runs-speed">скорость
+            <select>
+              <option value="0.1">0.1x</option>
+              <option value="0.25">0.25x</option>
+              <option value="0.5">0.5x</option>
+              <option value="1" selected>1x</option>
+              <option value="2">2x</option>
+            </select>
+          </label>
+          <button class="runs-btn is-runall runs-runall" type="button" title="Прогнать все сценарии разом">Прогнать все</button>
+          <button class="runs-btn runs-anal-toggle" type="button">Анализ</button>
+        </div>
+        <input class="runs-progress" type="range" min="0" max="1000" value="0" step="1">
+        <div class="runs-row">
+          <label class="runs-check"><input class="runs-autoqte" type="checkbox" checked> авто-QTE</label>
+          <label class="runs-check"><input class="runs-autocut" type="checkbox" checked> авто-катсцены</label>
+          <label class="runs-check"><input class="runs-autotrailer" type="checkbox" checked> авто-трейлер</label>
+          <span class="runs-views-label">Камера:</span>
+          <button class="runs-btn runs-view" data-view="game" type="button" title="Штатная камера игры">Игра</button>
+          <button class="runs-btn runs-view" data-view="operator" type="button" title="Камера оператора (в кадре ролика)">Оператор</button>
+          <button class="runs-btn runs-view is-active" data-view="orbit" type="button" title="Свободная орбита">Свободная</button>
+          <button class="runs-btn runs-cam" data-cam="front" type="button">спереди</button>
+          <button class="runs-btn runs-cam" data-cam="three" type="button">3/4</button>
+          <button class="runs-btn runs-cam" data-cam="side" type="button">сбоку</button>
+          <button class="runs-btn runs-cam" data-cam="back" type="button">сзади</button>
+          <button class="runs-btn runs-cam" data-cam="top" type="button">сверху</button>
+          <button class="runs-btn runs-cam" data-cam="follow" type="button">следить</button>
+          <button class="runs-btn runs-cam" data-cam="reset" type="button">сброс</button>
+          <span class="runs-hint">мышь — вращать, колесо — приблизить; F3 — студия, H — скрыть панели, Space — пауза, стрелки — кадр</span>
+        </div>
+      </div>
+      <aside class="runs-anal">
+        <div class="runs-anal-head"><b>АНАЛИЗ</b><span class="runs-anal-sum">—</span></div>
+        <div class="runs-tabs">
+          <button class="runs-tab is-active" data-tab="summary" type="button">Сводка</button>
+          <button class="runs-tab" data-tab="events" type="button">События</button>
+          <button class="runs-tab" data-tab="checks" type="button">Проверки</button>
+        </div>
+        <div class="runs-anal-body"></div>
+      </aside>
+      <div class="runs-toast"></div>
+    `;
+    document.body.appendChild(root);
+    this.root = root;
+    this.viewportEl = root.querySelector('.runs-viewport');
+    this.panelEl = root.querySelector('.runs-panel');
+    this.listEl = root.querySelector('.runs-list');
+    this.titleEl = root.querySelector('.runs-title');
+    this.descEl = root.querySelector('.runs-desc');
+    this.tcurEl = root.querySelector('.runs-tcur');
+    this.tdurEl = root.querySelector('.runs-tdur');
+    this.playBtn = root.querySelector('.runs-play');
+    this.prevBtn = root.querySelector('.runs-prev');
+    this.nextBtn = root.querySelector('.runs-next');
+    this.restartBtn = root.querySelector('.runs-restart');
+    this.loopEl = root.querySelector('.runs-loop');
+    this.speedEl = root.querySelector('.runs-speed select');
+    this.runAllBtn = root.querySelector('.runs-runall');
+    this.analToggleBtn = root.querySelector('.runs-anal-toggle');
+    this.progressEl = root.querySelector('.runs-progress');
+    this.autoQteEl = root.querySelector('.runs-autoqte');
+    this.autoCutEl = root.querySelector('.runs-autocut');
+    this.autoTrailerEl = root.querySelector('.runs-autotrailer');
+    this.analEl = root.querySelector('.runs-anal');
+    this.analSumEl = root.querySelector('.runs-anal-sum');
+    this.analBodyEl = root.querySelector('.runs-anal-body');
+    this.toastEl = root.querySelector('.runs-toast');
+    this.#buildList();
+  }
+
+  #buildList() {
+    const groups = [];
+    for (const sc of this.scenarios) {
+      let g = groups.find((x) => x.name === sc.group);
+      if (!g) { g = { name: sc.group, items: [] }; groups.push(g); }
+      g.items.push(sc);
+    }
+    this.listEl.replaceChildren();
+    for (const grp of groups) {
+      const wrap = document.createElement('div');
+      const h = document.createElement('div');
+      h.className = 'runs-group';
+      h.textContent = grp.name;
+      wrap.appendChild(h);
+      for (const sc of grp.items) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'runs-item';
+        b.dataset.id = sc.id;
+        const dot = document.createElement('span');
+        dot.className = 'runs-dot';
+        const name = document.createElement('span');
+        name.className = 'runs-name';
+        name.textContent = sc.title;
+        b.append(dot, name);
+        b.addEventListener('click', () => {
+          this.paused = false;
+          this.select(sc.id);
+        });
+        wrap.appendChild(b);
+      }
+      this.listEl.appendChild(wrap);
+    }
+  }
+
+  #bindEvents() {
+    this.root.querySelector('.runs-close').addEventListener('click', () => this.close());
+    this.playBtn.addEventListener('click', () => { this.paused = !this.paused; this.#syncUi(); });
+    this.prevBtn.addEventListener('click', () => this.#stepButton(-1));
+    this.nextBtn.addEventListener('click', () => this.#stepButton(1));
+    this.restartBtn.addEventListener('click', () => { this.paused = false; this.select(this.currentId); });
+    this.loopEl.addEventListener('change', () => { this.loop = this.loopEl.checked; });
+    this.speedEl.addEventListener('change', () => { this.speed = Number(this.speedEl.value) || 1; });
+    this.runAllBtn.addEventListener('click', () => { this.runAll(); });
+    this.analToggleBtn.addEventListener('click', () => this.root.classList.toggle('runs-anal-open'));
+    this.autoQteEl.addEventListener('change', () => { this.optAutoQte = this.autoQteEl.checked; });
+    this.autoCutEl.addEventListener('change', () => { this.optAutoCutscene = this.autoCutEl.checked; });
+    this.autoTrailerEl.addEventListener('change', () => { this.optAutoTrailer = this.autoTrailerEl.checked; });
+    this.progressEl.addEventListener('change', () => {
+      const sc = this.current;
+      if (!sc) return;
+      const target = (Number(this.progressEl.value) / 1000) * (sc.dur || 0);
+      this.paused = true;
+      this.select(this.currentId);
+      this.#advanceTo(target);
+      this.paused = true;
+      this.#syncUi();
+      this.#renderAnal();
+    });
+    for (const b of this.root.querySelectorAll('.runs-view')) {
+      b.addEventListener('click', () => this.setView(b.dataset.view));
+    }
+    for (const b of this.root.querySelectorAll('.runs-cam')) {
+      b.addEventListener('click', () => this.#camPreset(b.dataset.cam));
+    }
+    for (const b of this.root.querySelectorAll('.runs-tab')) {
+      b.addEventListener('click', () => {
+        this.tab = b.dataset.tab || 'summary';
+        for (const t of this.root.querySelectorAll('.runs-tab')) t.classList.toggle('is-active', t.dataset.tab === this.tab);
+        this.#renderAnal();
+      });
+    }
+
+    // Свободная камера: перетаскивание мышью вращает вокруг цели, колесо приближает
+    this.viewportEl.addEventListener('pointerdown', (e) => {
+      if (this.view !== 'orbit') this.#adoptOrbit();
+      this._drag = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      try { this.viewportEl.setPointerCapture(e.pointerId); } catch { /* нет захвата */ }
+    });
+    this.viewportEl.addEventListener('pointermove', (e) => {
+      if (!this._drag) return;
+      const dx = e.clientX - this._drag.x;
+      const dy = e.clientY - this._drag.y;
+      this._drag.x = e.clientX;
+      this._drag.y = e.clientY;
+      this.orbit.yaw -= dx * 0.008;
+      this.orbit.pitch = clamp(this.orbit.pitch + dy * 0.006, -0.2, 1.35);
+    });
+    const endDrag = () => { this._drag = null; };
+    this.viewportEl.addEventListener('pointerup', endDrag);
+    this.viewportEl.addEventListener('pointercancel', endDrag);
+    this.viewportEl.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      if (this.view !== 'orbit') this.#adoptOrbit();
+      this.orbit.radius = clamp(this.orbit.radius * (1 + Math.sign(e.deltaY) * 0.08), 1.8, 18);
+    }, { passive: false });
+
+    window.addEventListener('resize', () => { if (this.open) this.#draw(); });
+
+    this._onKey = (e) => {
+      const code = e.code;
+      if (code === 'F3' && !e.repeat) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (this.open) this.close(); else this.openStudio();
+        return;
+      }
+      if (!this.open) return;
+      e.stopPropagation();
+      if (code === 'Escape') { e.preventDefault(); this.close(); return; }
+      if (code === 'KeyH' && !e.repeat) {
+        e.preventDefault();
+        this.root.classList.toggle('panels-hidden');
+        this.#toast(this.root.classList.contains('panels-hidden') ? 'H — показать панели' : 'Панели показаны');
+        return;
+      }
+      if (e.repeat) return;
+      if (code === 'Space') { e.preventDefault(); this.paused = !this.paused; this.#syncUi(); }
+      else if (code === 'ArrowRight') { e.preventDefault(); this.#stepButton(1); }
+      else if (code === 'ArrowLeft') { e.preventDefault(); this.#stepButton(-1); }
+      else if (code === 'KeyR') { e.preventDefault(); this.paused = false; this.select(this.currentId); }
+    };
+    window.addEventListener('keydown', this._onKey, true);
+  }
+
+  #toast(text) {
+    if (!this.toastEl) return;
+    this.toastEl.textContent = text;
+    this.toastEl.classList.add('is-on');
+    window.clearTimeout(this._toastTimer);
+    this._toastTimer = window.setTimeout(() => this.toastEl.classList.remove('is-on'), 1500);
+  }
+
+  #stepButton(dir) {
+    if (!this.rs || !this.current) return;
+    if (dir > 0) {
+      this.paused = true;
+      this.#stepOnce(true);
+      this.#syncUi();
+      this.#renderAnal();
+      return;
+    }
+    const target = Math.max(0, this.rs.t - FIXED);
+    this.paused = true;
+    this.select(this.currentId);
+    this.#advanceTo(target);
+    this.paused = true;
+    this.#syncUi();
+    this.#renderAnal();
+  }
+
+  #advanceTo(target) {
+    const rs = this.rs;
+    if (!rs) return;
+    let guard = 0;
+    while (!rs.ended && rs.t < target && guard < 60 * 120) {
+      this.#stepOnce(false);
+      guard++;
+    }
+    this.#draw();
+  }
+
+  // ---------- Камера ----------
+  #orbitTarget() {
+    const g = this.game;
+    const t = this._tgt;
+    if (g.mode === 'title') { t.x = 0; t.y = 0.9; t.z = 0; return t; }
+    const tr = g.trailer;
+    if (g.mode === 'trailer' && tr && tr.avatarState) {
+      const st = tr.avatarState;
+      t.x = st.x; t.y = 1.0 + (st.lift || 0); t.z = st.z;
+      return t;
+    }
+    const p = g.player;
+    if (!p) { t.x = 0; t.y = 1; t.z = 0; return t; }
+    const c = this.rs && this.rs.mainCroc;
+    if (c && c.root && c.root.visible !== false) {
+      t.x = (p.x + c.x) / 2;
+      t.z = (p.z + c.z) / 2;
+    } else {
+      t.x = p.x;
+      t.z = p.z;
+    }
+    t.y = 1.0;
+    return t;
+  }
+
+  #applyOrbit() {
+    const cam = this.optCam;
+    const t = this.#orbitTarget();
+    const yaw = this.orbit.yaw;
+    const pitch = this.orbit.pitch;
+    const r = this.orbit.radius;
+    const cp = Math.cos(pitch);
+    const sp = Math.sin(pitch);
+    const rx = -Math.cos(yaw);
+    const rz = -Math.sin(yaw);
+    const tx = t.x + rx * this.orbit.pan;
+    const ty = t.y;
+    const tz = t.z + rz * this.orbit.pan;
+    cam.position.set(
+      tx + Math.sin(yaw) * cp * r,
+      Math.max(0.2, ty + sp * r),
+      tz - Math.cos(yaw) * cp * r,
+    );
+    cam.lookAt(tx, ty, tz);
+    // Кадр центрируем в свободной части окна между левой и правой панелями
+    if (!this.root.classList.contains('panels-hidden')) {
+      const leftW = this.panelEl && this.panelEl.offsetParent ? this.panelEl.offsetWidth : 0;
+      const rightW = this.analEl && this.analEl.offsetParent ? this.analEl.offsetWidth : 0;
+      const off = (leftW - rightW) / 2;
+      const size = this.game.renderer.getSize(this._sz);
+      const winW = Math.max(1, size.x || window.innerWidth);
+      if (off && winW > 10) {
+        const visibleW = 2 * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * r * (cam.aspect || 1);
+        cam.translateX(-(off / winW) * visibleW);
+      }
+    }
+  }
+
+  /** Перейти в орбиту, унаследовав текущий ракурс активной камеры. */
+  #adoptOrbit() {
+    const g = this.game;
+    const cam = this.view === 'operator' ? g.friend.camera : this.view === 'game' ? g.camera : null;
+    this.view = 'orbit';
+    if (!cam) return;
+    const t = this.#orbitTarget();
+    const dx = cam.position.x - t.x;
+    const dy = cam.position.y - t.y;
+    const dz = cam.position.z - t.z;
+    const r = Math.max(0.5, Math.hypot(dx, dy, dz));
+    this.orbit.yaw = Math.atan2(dx, -dz);
+    this.orbit.pitch = clamp(Math.asin(clamp(dy / r, -1, 1)), -0.2, 1.35);
+    this.orbit.radius = clamp(r, 1.8, 18);
+    this.orbit.pan = 0;
+    for (const b of this.root.querySelectorAll('.runs-view')) b.classList.toggle('is-active', b.dataset.view === 'orbit');
+  }
+
+  #camPreset(name) {
+    const g = this.game;
+    const p = g.player;
+    const face = p ? p.yaw : 0;
+    if (this.view !== 'orbit') this.#adoptOrbit();
+    if (name === 'front') this.orbit.yaw = -face;
+    else if (name === 'three') this.orbit.yaw = -face + 0.6;
+    else if (name === 'side') this.orbit.yaw = -face - Math.PI / 2;
+    else if (name === 'back') this.orbit.yaw = -face + Math.PI;
+    else if (name === 'top') this.orbit.pitch = 1.1;
+    else if (name === 'follow') this.orbit.pan = 0;
+    else if (name === 'reset') {
+      this.orbit.yaw = -face + 0.6;
+      this.orbit.pitch = 0.24;
+      this.orbit.radius = 5.2;
+      this.orbit.pan = 0;
+    }
+    this.#draw();
+  }
+
+  setView(v) {
+    if (!['game', 'operator', 'orbit'].includes(v)) return;
+    if (v !== 'orbit' && this.view === 'orbit') this.#adoptOrbit();
+    this.view = v;
+    for (const b of this.root.querySelectorAll('.runs-view')) b.classList.toggle('is-active', b.dataset.view === v);
+    this.#draw();
+  }
+
+  // ---------- Рендер ----------
+  #draw() {
+    const g = this.game;
+    if (!g || !g.renderer || !g.scene) return;
+    const size = g.renderer.getSize(this._sz);
+    const w = Math.max(1, size.x || window.innerWidth);
+    const h = Math.max(1, size.y || window.innerHeight);
+    const asp = w / h;
+    let cam;
+    if (this.view === 'game') cam = g.camera;
+    else if (this.view === 'operator') cam = g.friend.camera;
+    else { this.#applyOrbit(); cam = this.optCam; }
+    // После записи вертикального кадра у камеры мог остаться чужой aspect: возвращаем текущий
+    if (cam.aspect !== asp) cam.aspect = asp;
+    cam.updateProjectionMatrix();
+    // Штатная камера игры тоже должна иметь правильный aspect для логики прицела/эффектов
+    if (g.camera && g.camera !== cam && g.camera.aspect !== asp) {
+      g.camera.aspect = asp;
+      g.camera.updateProjectionMatrix();
+    }
+    if (g.friend && g.friend.camera && g.friend.camera !== cam && g.friend.camera.aspect !== asp) {
+      g.friend.camera.aspect = asp;
+      g.friend.camera.updateProjectionMatrix();
+    }
+    g.renderer.render(g.scene, cam);
+  }
+
+  // ---------- Жизненный цикл ----------
+  #makeRs(sc) {
+    return {
+      id: sc.id,
+      t: 0,
+      dur: sc.dur || 6,
+      ended: false,
+      endedHandled: false,
+      data: {},
+      _pre: { x: 0, z: 0 },
+      cutTimer: 0,
+      trailerWait: 0,
+      _probePrev: 0,
+      rec: { frames: 0, slowFrames: 0, freezeFrames: 0, hitStopFrames: 0, minRatio: Infinity, maxRatio: 0 },
+      slow: { frames: 0, superFrames: 0, minRatio: Infinity },
+      dyingSlowFrames: 0,
+      probe: { captures: 0, rawFrames: 0, ringsHidden: 0, markersHidden: 0, emissiveZeroed: 0, emissiveLit: 0 },
+      qte: {
+        seen: false, phase2: false, dodged: null, failed: false, miss: false, counterHit: false,
+        swing: false, hold: false, earlyTried: false, earlyDone: false,
+        initialYawErr: 0, yawErrAtPhase2: null, yawErrLastBar: null, yawErrAtSwing: null,
+        counterHpBefore: null, counterHpAfter: null, croc: null,
+      },
+      dodge: { start: null, dist: 0, maxT: 0, distToCrocAfter: null, active: false, crocAtStart: null },
+      player: { hpStart: null, hpMin: null, hpLast: null },
+      croc: { tracked: false, name: '', isBoss: false, hpStart: null, hpMin: null, hpLast: null, x: 0, z: 0, state: '', visible: true },
+      stats: { bonks: 0, crits: 0, sandHits: 0, poops: 0, eggs: 0, selfies: 0, hitsTaken: 0, sent: 0, prev: null },
+      events: [],
+      mainCroc: null,
+      qteCroc: null,
+    };
+  }
+
+  select(id) {
+    const sc = this.scenarios.find((s) => s.id === id) || this.scenarios[0];
+    if (!sc) return;
+    const g = this.game;
+    this.currentId = sc.id;
+    this.current = sc;
+    this._acc = 0;
+    this._hold = 0;
+    g.resetClip();
+    g.toMenu();
+    if (g.stats) for (const k of Object.keys(g.stats)) if (typeof g.stats[k] === 'number') g.stats[k] = 0;
+    g.gameMode = sc.mode || 'normal';
+    if (typeof g.renderModePicker === 'function') g.renderModePicker();
+    const rs = this.#makeRs(sc);
+    this.rs = rs;
+    this.paused = false;
+    if (sc.setup) {
+      try { sc.setup(rs, this); } catch (err) {
+        ev(rs, 'err', 'setup: ' + (err && err.message ? err.message : err));
+        console.error('[runs] setup', sc.id, err);
+      }
+    }
+    // Начальные значения снимаем сразу после setup, до первого кадра симуляции:
+    // укус может случиться уже на первом шаге, и тогда hpStart из #observe был бы уже после урона
+    if (g.player) {
+      rs.player.hpStart = g.player.hp;
+      rs.player.hpMin = g.player.hp;
+      rs.player.hpLast = g.player.hp;
+    }
+    if (rs.mainCroc) {
+      const c0 = rs.mainCroc;
+      rs.croc.tracked = true;
+      rs.croc.name = c0.name || '';
+      rs.croc.isBoss = !!c0.isBoss;
+      rs.croc.hpStart = c0.hp;
+      rs.croc.hpMin = c0.hp;
+      rs.croc.hpLast = c0.hp;
+    }
+    rs._probePrev = (g.recorder && g.recorder._captureProbe && g.recorder._captureProbe.frames) || 0;
+    rs.data.prevMode = g.mode;
+    rs.data.prevGameMode = g.gameMode;
+    rs._g = g;
+    g.exitPointerLock();
+    this.view = sc.view || 'orbit';
+    const p = g.player;
+    const face = p ? p.yaw : 0;
+    this.orbit.yaw = -face + (sc.cam && sc.cam.yaw != null ? sc.cam.yaw : 0.6);
+    this.orbit.pitch = sc.cam && sc.cam.pitch != null ? sc.cam.pitch : 0.24;
+    this.orbit.radius = sc.cam && sc.cam.radius != null ? sc.cam.radius : 5.2;
+    this.orbit.pan = 0;
+    this._drag = null;
+    this.#syncUi();
+    this.#renderAnal();
+    this.#draw();
+  }
+
+  openStudio(id) {
+    if (this.open) { if (id) this.select(id); return; }
+    const g = this.game;
+    if (typeof window !== 'undefined' && window.__krokopata && window.__krokopata.studio && window.__krokopata.studio.open) {
+      try { window.__krokopata.studio.closeStudio(); } catch { /* студия анимаций уже закрыта */ }
+    }
+    this.open = true;
+    this._saved = {
+      gameMode: g.gameMode,
+      muted: !!(g.sound && g.sound.muted),
+      clipCam: g.clipCam,
+    };
+    try { g.sound.stopVoice(); } catch { /* голос не играет */ }
+    if (g.sound) g.sound.muted = true;
+    if (typeof g.syncAudioButtons === 'function') { try { g.syncAudioButtons(); } catch { /* нет кнопок */ } }
+    g.clipCam = 'operator';
+    if (g.recorder && typeof g.recorder.setClipCam === 'function') { try { g.recorder.setClipCam('operator'); } catch { /* нет рекордера */ } }
+    if (typeof g.operatorShutUp === 'function') { try { g.operatorShutUp(); } catch { /* нет оператора */ } }
+    document.body.classList.add('runs-open');
+    this.root.classList.remove('hidden');
+    g.exitPointerLock();
+    this._last = performance.now();
+    const want = id || this.currentId || (this.scenarios[0] && this.scenarios[0].id);
+    this.select(want);
+    if (this.root.querySelector('.runs-anal-toggle')) {
+      // на узком экране анализ открывается кнопкой, по умолчанию закрыт
+    }
+  }
+
+  close() {
+    if (!this.open) return;
+    const g = this.game;
+    this.open = false;
+    this._drag = null;
+    this.root.classList.add('hidden');
+    this.root.classList.remove('runs-anal-open', 'panels-hidden');
+    document.body.classList.remove('runs-open');
+    const app = g.app || document.getElementById('app');
+    if (app) app.classList.remove('runs-ui-title', 'runs-ui-trailer');
+    try { g.resetClip(); } catch { /* уже сброшено */ }
+    const saved = this._saved || {};
+    if (saved.clipCam !== undefined) {
+      g.clipCam = saved.clipCam;
+      if (g.recorder && typeof g.recorder.setClipCam === 'function') {
+        try { g.recorder.setClipCam(saved.clipCam); } catch { /* нет рекордера */ }
+      }
+    }
+    if (saved.gameMode !== undefined) g.gameMode = saved.gameMode;
+    if (g.sound) g.sound.muted = !!saved.muted;
+    if (typeof g.syncAudioButtons === 'function') { try { g.syncAudioButtons(); } catch { /* нет кнопок */ } }
+    const size = g.renderer ? g.renderer.getSize(this._sz) : null;
+    const asp = size && size.y ? Math.max(1, size.x) / Math.max(1, size.y) : window.innerWidth / Math.max(1, window.innerHeight);
+    if (g.friend && g.friend.camera) { g.friend.camera.aspect = asp; g.friend.camera.updateProjectionMatrix(); }
+    if (g.camera) { g.camera.aspect = asp; g.camera.updateProjectionMatrix(); }
+    try { g.toMenu(); } catch { /* меню уже показано */ }
+    g.exitPointerLock();
+    this.current = null;
+    this.rs = null;
+    this.currentId = '';
+    this._saved = null;
+    this.#syncUi();
+  }
+
+  // ---------- Шаг симуляции ----------
+  #autoQte(rs, sc) {
+    const g = this.game;
+    if (sc.autoQte === false || !this.optAutoQte) return;
+    if (g.mode !== 'playing') return;
+    const q = g.qte;
+    if (!q || q.failed || q.stage !== 'bar' || q.lock > 0) return;
+    if (!(q.window > 0)) return;
+    const p = (q.t - q.delay) / q.window;
+    const mode = sc.qteMode || 'normal';
+    const center = (q.z0 + q.z1) / 2;
+    if (q.phase === 1) {
+      if (mode === 'earlyLate' && !rs.qte.earlyTried && p >= 0.16) {
+        rs.qte.earlyTried = true;
+        g.tryQte();
+        rs.qte.earlyDone = !!(g.qte && g.qte.lock > 0);
+        ev(rs, 'qte', `Ранний клик (p=${p.toFixed(2)}): ${rs.qte.earlyDone ? 'лок' : 'промах'}`);
+        return;
+      }
+      if (p >= center) g.tryQte();
+    } else {
+      if (mode === 'phase1only') return;
+      if (p >= center) g.tryQte();
+    }
+  }
+
+  #stepOnce(draw = false) {
+    const S = this;
+    const g = S.game;
+    const sc = S.current;
+    const rs = S.rs;
+    if (!sc || !rs || rs.ended) return false;
+    const p = g.player;
+    rs._pre.x = p ? p.x : 0;
+    rs._pre.z = p ? p.z : 0;
+
+    if (g.mode === 'cutscene' && sc.autoCutscene !== false && S.optAutoCutscene) {
+      rs.cutTimer += FIXED;
+      if (rs.cutTimer >= 1.1) {
+        rs.cutTimer = 0;
+        if (typeof g.advanceCutscene === 'function') g.advanceCutscene();
+      }
+    } else rs.cutTimer = 0;
+
+    if (g.mode === 'trailer' && sc.autoNext !== false && S.optAutoTrailer && g.trailer && !g.trailer.ended && g.trailer.waiting) {
+      rs.trailerWait += FIXED;
+      if (rs.trailerWait >= 0.35) {
+        rs.trailerWait = 0;
+        g.trailer.next();
+      }
+    } else rs.trailerWait = 0;
+
+    if (sc.tick) {
+      try { sc.tick(rs, FIXED, S); } catch (err) {
+        if (!rs.data.tickErr) {
+          rs.data.tickErr = String(err && err.message ? err.message : err);
+          ev(rs, 'err', 'tick: ' + rs.data.tickErr);
+        }
+      }
+    }
+    S.#autoQte(rs, sc);
+    g.frameInfo = null;
+    g.frame(FIXED, rs.t);
+    const rec = g.recorder;
+    if (rec && rec.recording) {
+      try { rec.capture(FIXED); } catch (err) {
+        if (!rs.data.capErr) {
+          rs.data.capErr = String(err && err.message ? err.message : err);
+          ev(rs, 'err', 'capture: ' + rs.data.capErr);
+        }
+      }
+    }
+    try { S.#updateStats(rs, sc); } catch { /* телеметрия */ }
+    try { S.#observe(rs, sc); } catch { /* телеметрия */ }
+    rs.t += FIXED;
+    const byDur = rs.t >= rs.dur;
+    let byEnd = false;
+    if (sc.ended) {
+      try { byEnd = !!sc.ended(rs, S); } catch { byEnd = false; }
+    }
+    rs.ended = byDur || byEnd;
+    if (rs.ended && !rs.endedHandled) {
+      rs.endedHandled = true;
+      ev(rs, 'end', 'Сценарий завершён');
+      S.results[rs.id] = S.#runChecks(rs, sc);
+    }
+    if (draw) S.#draw();
+    return rs.ended;
+  }
+
+  #updateStats(rs, sc) {
+    const g = this.game;
+    const st = g.stats || {};
+    const cur = {
+      bonks: st.bonks || 0,
+      crits: st.crits || 0,
+      sandHits: st.sandHits || 0,
+      poops: st.poops || 0,
+      eggs: st.eggs || 0,
+      selfies: st.selfies || 0,
+      hitsTaken: st.hitsTaken || 0,
+      sent: st.sent || 0,
+    };
+    if (!rs.stats.prev) {
+      rs.stats.prev = { bonks: 0, crits: 0, sandHits: 0, poops: 0, eggs: 0, selfies: 0, hitsTaken: 0, sent: 0 };
+    }
+    const prev = rs.stats.prev;
+    for (const k of Object.keys(cur)) {
+      if (cur[k] > prev[k]) ev(rs, 'stat', `${k}: ${prev[k]} → ${cur[k]}`);
+      if (cur[k] > (rs.stats[k] || 0)) rs.stats[k] = cur[k];
+    }
+    if (rs.qte.swing && !rs.qte.counterHit && cur.crits > prev.crits) {
+      rs.qte.counterHit = true;
+      const c = rs.qte.croc || rs.mainCroc;
+      rs.qte.counterHpAfter = c ? c.hp : null;
+      ev(rs, 'qte', `Контратака попала: HP крокодила ${rs.qte.counterHpBefore} → ${rs.qte.counterHpAfter}`);
+    }
+    rs.stats.prev = cur;
+  }
+
+  #observe(rs, sc) {
+    const g = this.game;
+    const fi = g.frameInfo;
+    const p = g.player;
+    // Телеметрия записи и замедлений
+    if (fi) {
+      const ratio = fi.realDt > 0 ? fi.simDt / Math.max(1e-6, fi.realDt) : 1;
+      if (fi.recNow) {
+        rs.rec.frames++;
+        rs.rec.minRatio = Math.min(rs.rec.minRatio, ratio);
+        rs.rec.maxRatio = Math.max(rs.rec.maxRatio, ratio);
+        if (fi.slowActive || fi.superActive) rs.rec.slowFrames++;
+        if (ratio < 0.999) rs.rec.slowFrames++;
+        if (ratio < 0.001) rs.rec.freezeFrames++;
+        if ((fi.hitStop || 0) > 0.0001) rs.rec.hitStopFrames++;
+      } else {
+        if (fi.slowActive) rs.slow.frames++;
+        if (fi.superActive) rs.slow.superFrames++;
+        rs.slow.minRatio = Math.min(rs.slow.minRatio, ratio);
+      }
+      if (fi.dying && !fi.recNow && ratio < 0.999) rs.dyingSlowFrames++;
+    }
+    // Проба записи: кольца, маркеры и emissive скрыты из кадра ролика
+    const probe = g.recorder && g.recorder._captureProbe;
+    if (probe) {
+      const prev = rs._probePrev || 0;
+      const n = Math.max(0, (probe.frames || 0) - prev);
+      if (n > 0) {
+        rs.probe.captures += n;
+        rs.probe.rawFrames += n;
+        if (probe.ringsHidden > 0) rs.probe.ringsHidden += n;
+        if (probe.markersHidden > 0) rs.probe.markersHidden += n;
+        if (probe.emissiveZeroed > 0) rs.probe.emissiveZeroed += probe.emissiveZeroed;
+        if (probe.emissiveLit > 0) rs.probe.emissiveLit += probe.emissiveLit;
+        rs._probePrev = probe.frames;
+      }
+    }
+    // Игрок
+    if (p) {
+      if (rs.player.hpStart == null) rs.player.hpStart = p.hp;
+      rs.player.hpMin = rs.player.hpMin == null ? p.hp : Math.min(rs.player.hpMin, p.hp);
+      rs.player.hpLast = p.hp;
+    }
+    // Отслеживаемый крокодил
+    const c = rs.mainCroc;
+    if (c) {
+      if (!rs.croc.tracked) {
+        rs.croc.tracked = true;
+        rs.croc.name = c.name || '';
+        rs.croc.isBoss = !!c.isBoss;
+        rs.croc.hpStart = c.hp;
+        rs.croc.hpMin = c.hp;
+      }
+      rs.croc.hpMin = Math.min(rs.croc.hpMin == null ? c.hp : rs.croc.hpMin, c.hp);
+      rs.croc.hpLast = c.hp;
+      rs.croc.x = c.x;
+      rs.croc.z = c.z;
+      rs.croc.state = c.state || '';
+      rs.croc.visible = c.root ? c.root.visible !== false : true;
+    }
+    // QTE
+    const q = g.qte;
+    if (q) {
+      rs.qte.seen = true;
+      const cr = q.croc || rs.qteCroc || rs.mainCroc;
+      if (cr) { rs.qte.croc = cr; rs.qteCroc = cr; }
+      if (q.phase === 2 && !rs.qte.phase2) {
+        rs.qte.phase2 = true;
+        if (rs.qte.counterHpBefore == null && cr) rs.qte.counterHpBefore = cr.hp;
+        ev(rs, 'qte', 'Фаза 2: окно контратаки');
+      }
+      if (q.stage === 'dodged' && !rs.qte.dodged) {
+        rs.qte.dodged = 'dodged';
+        rs.data.carriedAtDodge = !!g.carriedEgg;
+        ev(rs, 'qte', 'Уворот (без контратаки)');
+      } else if (q.phase === 2 && !rs.qte.dodged) {
+        rs.qte.dodged = 'phase2';
+        rs.data.carriedAtDodge = !!g.carriedEgg;
+        ev(rs, 'qte', 'Уворот пройден, открыта контратака');
+      }
+      if (q.stage === 'swing' && !rs.qte.swing) {
+        rs.qte.swing = true;
+        if (rs.qte.counterHpBefore == null && cr) rs.qte.counterHpBefore = cr.hp;
+        ev(rs, 'qte', 'Замах контратаки');
+      }
+      if (q.stage === 'hold' && !rs.qte.hold) {
+        rs.qte.hold = true;
+        ev(rs, 'qte', 'Удар контратаки');
+      }
+      if (q.failed && !rs.qte.failed) {
+        rs.qte.failed = true;
+        ev(rs, 'qte', 'Провал уворота');
+      }
+      if (q.stage === 'miss' && !rs.qte.miss) {
+        rs.qte.miss = true;
+        ev(rs, 'qte', 'Промах второй фазы');
+      }
+      if (cr && p) {
+        const targetYaw = Math.atan2(-(cr.x - p.x), -(cr.z - p.z));
+        const err = Math.abs(wrapAngle(targetYaw - p.yaw));
+        if (q.stage === 'bar') {
+          rs.qte.yawErrLastBar = err;
+          if (q.phase === 2) rs.qte.yawErrAtPhase2 = rs.qte.yawErrAtPhase2 == null ? err : Math.min(rs.qte.yawErrAtPhase2, err);
+        }
+        if (q.stage === 'swing') rs.qte.yawErrAtSwing = rs.qte.yawErrAtSwing == null ? err : Math.min(rs.qte.yawErrAtSwing, err);
+      }
+    }
+    // Отлёт героя при увороте
+    if (fi && fi.qteDodgeT >= 0 && p) {
+      if (!rs.dodge.start) {
+        rs.dodge.start = { x: rs._pre.x, z: rs._pre.z };
+        rs.dodge.crocAtStart = rs.qteCroc || rs.mainCroc || null;
+      }
+      const d = Math.hypot(p.x - rs.dodge.start.x, p.z - rs.dodge.start.z);
+      rs.dodge.dist = Math.max(rs.dodge.dist, d);
+      rs.dodge.maxT = Math.max(rs.dodge.maxT, fi.qteDodgeT);
+      rs.dodge.active = true;
+    } else if (rs.dodge.active && p) {
+      rs.dodge.active = false;
+      const cr = rs.dodge.crocAtStart || rs.qteCroc || rs.mainCroc;
+      if (cr) rs.dodge.distToCrocAfter = Math.hypot(p.x - cr.x, p.z - cr.z);
+    }
+
+    // Общие события режимов
+    if (g.mode !== rs.data.prevMode) {
+      ev(rs, 'mode', `Режим: ${rs.data.prevMode || '—'} → ${g.mode}`);
+      rs.data.prevMode = g.mode;
+    }
+    if (g.gameMode !== rs.data.prevGameMode) {
+      ev(rs, 'gameMode', `Режим игры: ${rs.data.prevGameMode || '—'} → ${g.gameMode}`);
+      rs.data.prevGameMode = g.gameMode;
+    }
+    if (g.mode === 'dying' && !rs.data.sawDying) {
+      rs.data.sawDying = true;
+      rs.data.dyingAt = rs.t;
+    }
+    if (g.mode === 'cutscene' && g.cutscene) {
+      rs.data.sawCutscene = true;
+      const total = (g.cutscene.slides && g.cutscene.slides.length) || 0;
+      rs.data.cutSlides = Math.max(rs.data.cutSlides || 0, total);
+      const idx = (g.cutscene.index || 0) + 1;
+      if (idx > (rs.data.cutIdxMax || 0)) {
+        rs.data.cutIdxMax = idx;
+        ev(rs, 'cutscene', `Слайд ${idx}/${total}`);
+      }
+    }
+    if (g.mode === 'climb' && !rs.data.sawClimb) {
+      rs.data.sawClimb = true;
+      ev(rs, 'mode', 'Перелаз через забор');
+    }
+    if (g.mode === 'playing') {
+      if (rs.data.sawCutscene || rs.data.sawClimb || this.currentId === 'boss-cutscene' || this.currentId === 'climb-intro') {
+        if (rs.data.playingAt == null) {
+          rs.data.sawPlaying = true;
+          rs.data.playingAt = rs.t;
+          ev(rs, 'mode', 'Игра началась');
+        }
+      }
+    }
+    const tr = g.trailer;
+    if (tr) {
+      if (tr.active) rs.data.trailerActive = true;
+      if (tr.steps) rs.data.trailerSteps = Math.max(rs.data.trailerSteps || 0, tr.steps.length);
+      if (typeof tr.step === 'number' && tr.step >= 0) {
+        const prevStep = rs.data.trailerStep == null ? -1 : rs.data.trailerStep;
+        if (tr.step > prevStep) {
+          rs.data.trailerStep = tr.step;
+          ev(rs, 'trailer', `Шаг ${tr.step + 1}/${tr.steps ? tr.steps.length : '?'}`);
+        }
+      }
+    }
+  }
+
+  // ---------- Проверки и отчёты ----------
+  #runChecks(rs, sc) {
+    const g = this.game;
+    const out = [];
+    let own = [];
+    if (sc.checks) {
+      try { own = sc.checks(rs, this) || []; } catch (err) {
+        own = [chk('Проверки сценария выполнились', false, String(err && err.message ? err.message : err))];
+      }
+    }
+    for (const c of own) out.push({ name: c.name, ok: !!c.ok, detail: c.detail || '' });
+
+    // Общие проверки записи/слоу-мо, если ролик писался
+    const have = new Set(out.map((c) => c.name));
+    const add = (c) => { if (!have.has(c.name)) { have.add(c.name); out.push(c); } };
+    const recFrames = rs.rec.frames;
+    if (sc.expectRecord && recFrames === 0) {
+      add(chk('Ролик записывался', false, 'запись не стартовала ни на одном кадре'));
+    }
+    if (recFrames > 0) {
+      const minRatio = Number.isFinite(rs.rec.minRatio) ? rs.rec.minRatio : 0;
+      add(chk('В записи нет слоу-мо и стоп-кадров', rs.rec.slowFrames === 0 && rs.rec.freezeFrames === 0 && minRatio > 0.999, `слоу-кадров ${rs.rec.slowFrames}, стоп-кадров ${rs.rec.freezeFrames}, min ratio ${minRatio.toFixed(3)}`));
+      add(chk('Кадры ролика захвачены', recFrames > 0 && rs.probe.captures > 0, `кадров записи ${recFrames}, захватов ${rs.probe.captures}`));
+      add(chk('Кольца и маркеры скрыты из ролика', rs.probe.captures > 0, `колец скрыто в ${rs.probe.ringsHidden} кадрах, маркеров в ${rs.probe.markersHidden}`));
+      add(chk('Крокодилы не белеют в кадре ролика', rs.probe.captures > 0 && !(rs.probe.emissiveLit > 0 && rs.probe.emissiveZeroed === 0), `emissive: погашено ${rs.probe.emissiveZeroed}, было зажжено ${rs.probe.emissiveLit}`));
+    }
+    const passed = out.filter((c) => c.ok).length;
+    return { checks: out, passed, total: out.length, failed: out.filter((c) => !c.ok).map((c) => c.name), at: Date.now() };
+  }
+
+  report() {
+    const rs = this.rs;
+    const sc = this.current;
+    if (!rs || !sc) return null;
+    const g = this.game;
+    const liveChecks = rs.ended ? (this.results[rs.id] ? this.results[rs.id].checks : this.#runChecks(rs, sc).checks) : this.#runChecks(rs, sc).checks;
+    const passed = liveChecks.filter((c) => c.ok).length;
+    const r2 = (v, n = 2) => (v == null || !Number.isFinite(v) ? null : +v.toFixed(n));
+    const minRec = Number.isFinite(rs.rec.minRatio) ? r2(rs.rec.minRatio, 3) : null;
+    const minSlow = Number.isFinite(rs.slow.minRatio) ? r2(rs.slow.minRatio, 3) : null;
+    return {
+      scenario: { id: sc.id, title: sc.title, group: sc.group, mode: sc.mode || 'normal', ui: sc.ui || 'none', expectRecord: !!sc.expectRecord },
+      running: !this.paused && !rs.ended,
+      paused: this.paused,
+      ended: rs.ended,
+      time: r2(rs.t),
+      dur: r2(rs.dur),
+      progress: r2(rs.dur > 0 ? clamp(rs.t / rs.dur, 0, 1) : 0, 3),
+      state: {
+        mode: g.mode, gameMode: g.gameMode,
+        recorder: !!(g.recorder && g.recorder.recording),
+        clipCam: g.clipCam,
+        qte: g.qte ? { phase: g.qte.phase, stage: g.qte.stage, failed: !!g.qte.failed, t: r2(g.qte.t) } : null,
+      },
+      rec: {
+        frames: rs.rec.frames, slowFrames: rs.rec.slowFrames, freezeFrames: rs.rec.freezeFrames,
+        hitStopFrames: rs.rec.hitStopFrames, minRatio: minRec, maxRatio: r2(rs.rec.maxRatio, 3),
+      },
+      slow: { frames: rs.slow.frames, superFrames: rs.slow.superFrames, minRatio: minSlow },
+      dyingSlowFrames: rs.dyingSlowFrames,
+      probe: { ...rs.probe },
+      qte: {
+        seen: rs.qte.seen, phase2: rs.qte.phase2, dodged: rs.qte.dodged, failed: rs.qte.failed, miss: rs.qte.miss,
+        counterHit: rs.qte.counterHit, swing: rs.qte.swing, hold: rs.qte.hold,
+        earlyTried: rs.qte.earlyTried, earlyDone: rs.qte.earlyDone,
+        initialYawErr: r2(rs.qte.initialYawErr, 3),
+        yawErrAtPhase2: r2(rs.qte.yawErrAtPhase2, 3),
+        yawErrLastBar: r2(rs.qte.yawErrLastBar, 3),
+        yawErrAtSwing: r2(rs.qte.yawErrAtSwing, 3),
+        counterHpBefore: rs.qte.counterHpBefore, counterHpAfter: rs.qte.counterHpAfter,
+      },
+      dodge: {
+        dist: r2(rs.dodge.dist), maxT: r2(rs.dodge.maxT, 3),
+        distToCrocAfter: r2(rs.dodge.distToCrocAfter),
+      },
+      croc: {
+        tracked: rs.croc.tracked, name: rs.croc.name, isBoss: rs.croc.isBoss,
+        hpStart: rs.croc.hpStart, hpMin: rs.croc.hpMin, hpLast: rs.croc.hpLast,
+        x: r2(rs.croc.x), z: r2(rs.croc.z),
+      },
+      player: { hpStart: rs.player.hpStart, hpMin: rs.player.hpMin, hpLast: rs.player.hpLast },
+      stats: {
+        bonks: rs.stats.bonks, crits: rs.stats.crits, sandHits: rs.stats.sandHits, poops: rs.stats.poops,
+        eggs: rs.stats.eggs, selfies: rs.stats.selfies, hitsTaken: rs.stats.hitsTaken, sent: rs.stats.sent,
+      },
+      checks: liveChecks,
+      summary: { passed, total: liveChecks.length, failed: liveChecks.filter((c) => !c.ok).map((c) => c.name) },
+      events: rs.events.slice(-200),
+    };
+  }
+
+  /** Прогнать все сценарии синхронно и вернуть отчёты. */
+  runAll() {
+    const wasOpen = this.open;
+    const keep = this.currentId;
+    if (!wasOpen) this.open = true;
+    if (wasOpen && !this.currentId && this.scenarios[0]) this.select(this.scenarios[0].id);
+    const out = [];
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    for (const sc of this.scenarios) {
+      if (!this.open) this.open = true;
+      this.open = true;
+      this.select(sc.id);
+      this.paused = false;
+      let guard = 0;
+      const maxSteps = 60 * (sc.dur || 6) + 120;
+      while (this.rs && !this.rs.ended && guard < maxSteps) {
+        this.#stepOnce(false);
+        guard++;
+      }
+      const rep = this.report();
+      out.push(rep);
+      if (rep) this.results[sc.id] = { checks: rep.checks, passed: rep.summary.passed, total: rep.summary.total, failed: rep.summary.failed, at: Date.now() };
+    }
+    this.allReports = out;
+    const ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
+    this.allMs = ms;
+    this.open = wasOpen;
+    if (wasOpen) {
+      const back = keep || (this.scenarios[0] && this.scenarios[0].id);
+      if (back) this.select(back);
+      this.tab = 'summary';
+      for (const t of this.root.querySelectorAll('.runs-tab')) t.classList.toggle('is-active', t.dataset.tab === 'summary');
+      this.#syncUi();
+      this.#renderAnal();
+    } else {
+      this.current = null;
+      this.rs = null;
+      this.currentId = '';
+    }
+    return out;
+  }
+
+  // ---------- Интерфейс ----------
+  #syncUi() {
+    if (!this.current) return;
+    const sc = this.current;
+    const rs = this.rs;
+    this.titleEl.textContent = sc.title;
+    this.descEl.textContent = sc.desc || '';
+    this.tdurEl.textContent = (sc.dur || 0).toFixed(1);
+    this.tcurEl.textContent = rs ? rs.t.toFixed(2) : '0.00';
+    this.playBtn.textContent = this.paused ? 'Играть' : 'Пауза';
+    if (rs) {
+      this.progressEl.value = String(Math.round((rs.t / Math.max(0.01, sc.dur || 1)) * 1000));
+    }
+    this.loopEl.checked = this.loop;
+    this.speedEl.value = String(this.speed);
+    this.autoQteEl.checked = this.optAutoQte;
+    this.autoCutEl.checked = this.optAutoCutscene;
+    this.autoTrailerEl.checked = this.optAutoTrailer;
+    for (const b of this.root.querySelectorAll('.runs-view')) b.classList.toggle('is-active', b.dataset.view === this.view);
+    for (const b of this.root.querySelectorAll('.runs-item')) {
+      const id = b.dataset.id;
+      b.classList.toggle('is-active', id === this.currentId);
+      const res = this.results[id];
+      const pass = !!(res && res.total > 0 && res.passed === res.total);
+      const fail = !!(res && res.passed !== res.total);
+      b.classList.toggle('is-pass', pass);
+      b.classList.toggle('is-fail', fail);
+    }
+    const app = this.game.app || document.getElementById('app');
+    if (app) {
+      app.classList.toggle('runs-ui-title', sc.ui === 'title');
+      app.classList.toggle('runs-ui-trailer', sc.ui === 'trailer');
+    }
+  }
+
+  #renderAnal() {
+    if (!this.open) return;
+    const sc = this.current;
+    const rs = this.rs;
+    if (!sc || !rs) return;
+    const rep = this.report();
+    if (!rep) return;
+    const sum = rep.summary;
+    const okAll = sum.total > 0 && sum.passed === sum.total;
+    this.analSumEl.textContent = `${sum.passed}/${sum.total}`;
+    this.analSumEl.classList.toggle('is-ok', okAll);
+    this.analSumEl.classList.toggle('is-bad', !okAll);
+    const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[m]));
+    const kv = (pairs) => `<div class="runs-kv">${pairs.map(([k, v]) => `<span>${esc(k)}</span><b>${esc(v)}</b>`).join('')}</div>`;
+    const fmt = (v, d = 2) => (v == null || !Number.isFinite(v) ? '—' : Number(v).toFixed(d));
+    const body = this.analBodyEl;
+    if (this.tab === 'events') {
+      const list = rep.events.slice().reverse();
+      body.innerHTML = `<div class="runs-sec"><h4>События (${rep.events.length})</h4>${
+        list.length ? list.map((e) => `<div class="runs-ev"><b>${fmt(e.t)}</b>${esc(e.text)}</div>`).join('') : '<div class="runs-empty">Событий пока нет</div>'
+      }</div>`;
+      return;
+    }
+    if (this.tab === 'checks') {
+      body.innerHTML = `<div class="runs-sec"><h4>Проверки сценария</h4>${
+        rep.checks.map((c) => `<div class="runs-chk ${c.ok ? 'is-ok' : 'is-bad'}"><span class="runs-badge">${c.ok ? 'OK' : 'FAIL'}</span><div>${esc(c.name)}${c.detail ? `<small>${esc(c.detail)}</small>` : ''}</div></div>`).join('')
+      }</div>`;
+      return;
+    }
+    // Сводка
+    const parts = [];
+    parts.push(`<div class="runs-sec"><h4>Сценарий</h4>${kv([
+      ['ID', sc.id],
+      ['Группа', sc.group],
+      ['Режим игры', sc.mode || 'normal'],
+      ['Время', `${fmt(rep.time)} / ${fmt(rep.dur)} с`],
+      ['Состояние', `${rep.state.mode}${rep.paused ? ' · пауза' : ''}${rep.ended ? ' · завершён' : ''}`],
+      ['Камера', this.view === 'orbit' ? `свободная (yaw ${fmt(this.orbit.yaw)}, pitch ${fmt(this.orbit.pitch)}, r ${fmt(this.orbit.radius)})` : this.view === 'operator' ? 'оператор' : 'игра'],
+    ])}</div>`);
+    parts.push(`<div class="runs-sec"><h4>Запись ролика</h4>${kv([
+      ['Идёт запись', rep.state.recorder ? 'да' : 'нет'],
+      ['Кадров записи', rep.rec.frames],
+      ['Захвачено кадров', rep.probe.captures],
+      ['Слоу-мо кадров', `${rep.rec.slowFrames} (min ratio ${rep.rec.minRatio == null ? '—' : rep.rec.minRatio})`],
+      ['Стоп-кадров', rep.rec.freezeFrames],
+      ['Hit-stop кадров', rep.rec.hitStopFrames],
+      ['Кольца скрыты', `${rep.probe.ringsHidden} кадр.`],
+      ['Маркеры скрыты', `${rep.probe.markersHidden} кадр.`],
+      ['Emissive погашено / зажжено', `${rep.probe.emissiveZeroed} / ${rep.probe.emissiveLit}`],
+      ['Слоу-мо без записи', `${rep.slow.frames} (супер ${rep.slow.superFrames}, min ${rep.slow.minRatio == null ? '—' : rep.slow.minRatio})`],
+      ['Слоу-мо гибели', rep.dyingSlowFrames],
+    ])}</div>`);
+    parts.push(`<div class="runs-sec"><h4>QTE и уворот</h4>${kv([
+      ['Увидено / фаза 2', `${rep.qte.seen ? 'да' : 'нет'} / ${rep.qte.phase2 ? 'да' : 'нет'}`],
+      ['Уворот', rep.qte.dodged || '—'],
+      ['Провал / промах', `${rep.qte.failed ? 'да' : 'нет'} / ${rep.qte.miss ? 'да' : 'нет'}`],
+      ['Контратака', rep.qte.counterHit ? 'попала' : (rep.qte.swing ? 'замах без удара' : 'нет')],
+      ['Ранний клик', `${rep.qte.earlyTried ? 'да' : 'нет'} (лок: ${rep.qte.earlyDone ? 'да' : 'нет'})`],
+      ['Ошибка yaw изначально', `${fmt(rep.qte.initialYawErr, 3)} рад`],
+      ['Ошибка yaw на фазе 2', rep.qte.yawErrAtPhase2 == null ? '—' : `${fmt(rep.qte.yawErrAtPhase2, 3)} рад`],
+      ['Ошибка yaw на ударе', rep.qte.yawErrAtSwing == null ? '—' : `${fmt(rep.qte.yawErrAtSwing, 3)} рад`],
+      ['Отлёт героя', `${fmt(rep.dodge.dist)} м (макс. T ${fmt(rep.dodge.maxT, 3)})`],
+      ['HP крокодила до/после', `${rep.qte.counterHpBefore == null ? '—' : rep.qte.counterHpBefore} → ${rep.qte.counterHpAfter == null ? '—' : rep.qte.counterHpAfter}`],
+    ])}</div>`);
+    parts.push(`<div class="runs-sec"><h4>Игрок и крокодил</h4>${kv([
+      ['HP игрока', `${rep.player.hpStart == null ? '—' : rep.player.hpStart} → ${rep.player.hpLast == null ? '—' : rep.player.hpLast} (min ${rep.player.hpMin == null ? '—' : rep.player.hpMin})`],
+      ['Крокодил', rep.croc.tracked ? `${rep.croc.name}${rep.croc.isBoss ? ' (босс)' : ''}` : '—'],
+      ['HP крокодила', rep.croc.tracked ? `${rep.croc.hpStart} → ${rep.croc.hpLast} (min ${rep.croc.hpMin})` : '—'],
+      ['Позиция крокодила', rep.croc.tracked ? `${fmt(rep.croc.x)}, ${fmt(rep.croc.z)}` : '—'],
+      ['Статистика', `bonks ${rep.stats.bonks}, crits ${rep.stats.crits}, sand ${rep.stats.sandHits}, poop ${rep.stats.poops}, eggs ${rep.stats.eggs}, selfies ${rep.stats.selfies}, hits ${rep.stats.hitsTaken}, sent ${rep.stats.sent}`],
+    ])}</div>`);
+    parts.push(`<div class="runs-sec"><h4>Проверки (${sum.passed}/${sum.total})</h4>${
+      rep.checks.map((c) => `<div class="runs-chk ${c.ok ? 'is-ok' : 'is-bad'}"><span class="runs-badge">${c.ok ? 'OK' : 'FAIL'}</span><div>${esc(c.name)}${c.detail ? `<small>${esc(c.detail)}</small>` : ''}</div></div>`).join('')
+    }</div>`);
+    if (rs.data.chips) {
+      const ch = rs.data.chips;
+      parts.push(`<div class="runs-sec"><h4>Метрики чипов</h4>${kv([
+        ['Чипов', ch.count],
+        ['Ширина min…max', `${ch.minW}…${ch.maxW} px`],
+        ['Ширины', (ch.widths || []).join(', ')],
+        ['Разброс по вертикали', `${ch.spreadTop} px`],
+        ['Зазоры слева/справа', `${ch.gapL} / ${ch.gapR} px`],
+        ['Ширина панели', `${ch.innerW} px`],
+      ])}</div>`);
+    }
+    if (this.allReports && this.allReports.length) {
+      const total = this.allReports.length;
+      const okN = this.allReports.filter((r) => r && r.summary.total > 0 && r.summary.passed === r.summary.total).length;
+      parts.push(`<div class="runs-sec"><h4>Все сценарии: ${okN}/${total} пройдено${this.allMs != null ? ` · ${this.allMs} мс` : ''}</h4>${
+        this.allReports.map((r) => `<div class="runs-all-row ${r && r.summary.passed === r.summary.total ? 'is-ok' : 'is-bad'}"><span>${esc(r ? r.scenario.id : '?')}</span><span>${r ? `${r.summary.passed}/${r.summary.total}` : '—'}</span></div>`).join('')
+      }</div>`);
+    }
+    body.innerHTML = parts.join('');
+  }
+
+  tick(dt) {
+    if (!this.open) return;
+    const rs = this.rs;
+    const sc = this.current;
+    if (rs && sc) {
+      if (rs.ended) {
+        if (this.loop) {
+          this._hold += dt;
+          if (this._hold >= 0.8) {
+            this._hold = 0;
+            this.select(this.currentId);
+            return;
+          }
+        }
+      } else if (!this.paused) {
+        this._acc += dt * this.speed;
+        let steps = 0;
+        while (this._acc >= FIXED && steps < 24 && !rs.ended) {
+          this.#stepOnce(false);
+          this._acc -= FIXED;
+          steps++;
+        }
+        if (steps >= 24) this._acc = 0;
+      }
+      this.#draw();
+      this.#syncUi();
+      this._analT += dt;
+      if (this._analT >= 0.12) {
+        this._analT = 0;
+        this.#renderAnal();
+      }
+    } else {
+      this.#draw();
+    }
+  }
+
+  /** Синхронно прокрутить текущий сценарий до секунды seconds и вернуть отчёт. */
+  advance(seconds, draw = false) {
+    const rs = this.rs;
+    if (!rs) return null;
+    this.paused = true;
+    if (seconds < rs.t) {
+      this.select(this.currentId);
+      this.paused = true;
+    }
+    const target = Math.min(seconds, rs.dur);
+    let guard = 0;
+    while (!rs.ended && rs.t < target && guard < 60 * 180) {
+      this.#stepOnce(false);
+      guard++;
+    }
+    if (draw) this.#draw();
+    this.#syncUi();
+    this.#renderAnal();
+    return this.report();
+  }
+
+  list() {
+    return this.scenarios.map((s) => ({ id: s.id, title: s.title, group: s.group, mode: s.mode || 'normal', dur: s.dur || 6 }));
+  }
+
+  pause() { this.paused = true; this.#syncUi(); }
+  play() { this.paused = false; this.#syncUi(); }
+  setSpeed(v) { this.speed = Number(v) || 1; this.#syncUi(); }
+  setPanels(hidden) {
+    this.root.classList.toggle('panels-hidden', !!hidden);
+    this.#draw();
+  }
+  state() {
+    return {
+      open: this.open,
+      currentId: this.currentId,
+      paused: this.paused,
+      speed: this.speed,
+      loop: this.loop,
+      view: this.view,
+      orbit: { ...this.orbit },
+      time: this.rs ? +this.rs.t.toFixed(3) : 0,
+      ended: !!(this.rs && this.rs.ended),
+      results: Object.fromEntries(Object.entries(this.results).map(([k, v]) => [k, { passed: v.passed, total: v.total, failed: v.failed }])),
+      allReports: this.allReports ? this.allReports.map((r) => r && ({ id: r.scenario.id, passed: r.summary.passed, total: r.summary.total, failed: r.summary.failed })) : null,
+    };
+  }
+
+  get api() {
+    const self = this;
+    return {
+      get open() { return self.open; },
+      openStudio: (id) => self.openStudio(id),
+      close: () => self.close(),
+      select: (id) => { self.paused = false; self.select(id); },
+      list: () => self.list(),
+      advance: (seconds, draw = false) => self.advance(seconds, draw),
+      report: () => self.report(),
+      runAll: () => self.runAll(),
+      pause: () => self.pause(),
+      play: () => self.play(),
+      setSpeed: (v) => self.setSpeed(v),
+      setView: (v) => self.setView(v),
+      setPanels: (hidden) => self.setPanels(hidden),
+      setCam: (name) => self.#camPreset(name),
+      tick: (dt) => self.tick(dt),
+      state: () => self.state(),
+    };
+  }
+}

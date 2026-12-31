@@ -761,6 +761,34 @@ export class ClipRecorder {
         m.visible = false;
       }
     }
+    // Крокодилы не должны белеть от вспышки удара в кадре ролика: гасим emissive
+    // на время кадра и возвращаем как было, в основном виде вспышка остаётся
+    const emissiveWas = [];
+    let emissiveLit = 0;
+    if (typeof this.crocsOf === 'function') {
+      for (const c of this.crocsOf() || []) {
+        const mt = c && c.mats;
+        if (!mt) continue;
+        for (const key of ['skin', 'brow', 'mouth', 'tongue']) {
+          const m = mt[key];
+          if (m && typeof m.emissiveIntensity === 'number') {
+            if (m.emissiveIntensity > 0.001) emissiveLit += 1;
+            emissiveWas.push([m, m.emissiveIntensity]);
+            m.emissiveIntensity = 0;
+          }
+        }
+      }
+    }
+    // Проба для студии прогонов и CDP: сколько «нереальных» элементов реально скрыто в кадре
+    const probePrev = this._captureProbe;
+    this._captureProbe = {
+      frames: (probePrev && probePrev.frames ? probePrev.frames : 0) + 1,
+      ringsHidden: ringWas ? ringWas.filter((v) => v !== false).length : 0,
+      markersHidden: markerWas.filter((p) => p[1]).length,
+      emissiveZeroed: emissiveWas.length,
+      emissiveLit,
+      at: typeof performance !== 'undefined' ? performance.now() : 0,
+    };
     renderer.render(scene, cam);
     if (headLamp) headLamp.visible = headLampWas;
     if (headMode) {
@@ -769,6 +797,7 @@ export class ClipRecorder {
     }
     if (rings) for (let i = 0; i < rings.length; i += 1) rings[i].mesh.visible = ringWas[i];
     for (const [m, was] of markerWas) m.visible = was;
+    for (const [m, was] of emissiveWas) m.emissiveIntensity = was;
     renderer.setScissorTest(scissorWas);
     renderer.setViewport(0, 0, sw / pr, sh / pr);
 

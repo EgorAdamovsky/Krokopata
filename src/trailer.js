@@ -250,6 +250,8 @@ export class Trailer {
     g.fx.reset();
     if (g.world.setNight) g.world.setNight(false);
     g.night = false;
+    // Кратеры и обломки от взрывов крокодилов в меню не должны оставаться на карте трейлера
+    if (typeof g.resetTitleBoomFx === 'function') g.resetTitleBoomFx();
     g.sound.unlock();
     g.sound.setDuck(0.22);
 

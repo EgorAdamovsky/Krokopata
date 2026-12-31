@@ -162,7 +162,10 @@ export const SLOWMO = {
   failHold: 0.42,
   dodgeHold: 0.4,
   counterHold: 0.62,
-  dodgeShift: 1.15,
+  // Отлёт вбок от линии атаки и дополнительный шаг назад от пасти: герой должен
+  // реально вылететь из зоны укуса, а не просто сдвинуться на полшага
+  dodgeShift: 2.9,
+  dodgeBack: 0.7,
   dodgeInvuln: 1.6,
   qteBonus: 520,
   counterDamage: 1,

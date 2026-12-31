@@ -1,0 +1,473 @@
+#runs {
+  position: fixed;
+  inset: 0;
+  z-index: 310;
+  overflow: hidden;
+  color: #f4efe6;
+  font-family: Rubik, system-ui, -apple-system, "Segoe UI", sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+}
+#runs.hidden { display: none !important; }
+
+/* Прозрачный слой над настоящей сценой игры: он ловит мышь для орбиты */
+#runs .runs-viewport {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+}
+#runs .runs-viewport:active { cursor: grabbing; }
+#runs.view-locked .runs-viewport { cursor: default; }
+
+#runs .runs-panel {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 285px;
+  display: flex;
+  flex-direction: column;
+  background: rgba(15, 19, 27, 0.92);
+  border-right: 1px solid rgba(255, 255, 255, 0.09);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  z-index: 3;
+  pointer-events: auto;
+}
+#runs .runs-brand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 14px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+#runs .runs-brand b {
+  display: block;
+  font-family: "Russo One", Rubik, sans-serif;
+  font-size: 15px;
+  letter-spacing: 0.04em;
+  color: #ffc233;
+  line-height: 1.2;
+}
+#runs .runs-brand span {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  color: #9aa3b2;
+}
+#runs .runs-close {
+  flex: none;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f4efe6;
+  font: 700 11px Rubik, sans-serif;
+  cursor: pointer;
+}
+#runs .runs-close:hover {
+  background: rgba(255, 194, 51, 0.18);
+  border-color: rgba(255, 194, 51, 0.5);
+  color: #ffe7a8;
+}
+#runs .runs-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 8px 18px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+#runs .runs-group {
+  margin: 12px 6px 5px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #7f8898;
+}
+#runs .runs-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 9px;
+  margin-bottom: 4px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.035);
+  color: #dfe4ec;
+  font: 600 12px/1.25 Rubik, sans-serif;
+  text-align: left;
+  cursor: pointer;
+}
+#runs .runs-item:hover { background: rgba(255, 255, 255, 0.08); }
+#runs .runs-item.is-active {
+  background: rgba(255, 194, 51, 0.16);
+  border-color: rgba(255, 194, 51, 0.5);
+  color: #ffe7a8;
+}
+#runs .runs-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4a5260;
+}
+#runs .runs-item.is-pass .runs-dot { background: #50fa7b; }
+#runs .runs-item.is-fail .runs-dot { background: #ff5d6c; }
+#runs .runs-name { flex: 1; min-width: 0; }
+
+#runs .runs-top {
+  position: absolute;
+  left: 301px;
+  right: 356px;
+  top: 12px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  z-index: 3;
+  pointer-events: none;
+}
+#runs .runs-titlebox {
+  min-width: 0;
+  padding: 9px 13px;
+  background: rgba(15, 19, 27, 0.74);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+#runs .runs-titlebox b {
+  display: block;
+  font: 800 16px "Russo One", Rubik, sans-serif;
+  letter-spacing: 0.03em;
+  color: #fff3d6;
+}
+#runs .runs-titlebox span {
+  display: block;
+  margin-top: 3px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: #a6aebc;
+}
+#runs .runs-topright {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+#runs .runs-clock {
+  padding: 9px 13px;
+  background: rgba(15, 19, 27, 0.74);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  font: 700 12px Rubik, sans-serif;
+  color: #cfd6e2;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+#runs .runs-controls {
+  position: absolute;
+  left: 301px;
+  right: 356px;
+  bottom: 14px;
+  z-index: 3;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: rgba(15, 19, 27, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 14px;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+#runs .runs-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+#runs .runs-btn {
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #eef1f6;
+  font: 700 11px Rubik, sans-serif;
+  cursor: pointer;
+  white-space: nowrap;
+}
+#runs .runs-btn:hover {
+  background: rgba(255, 194, 51, 0.16);
+  border-color: rgba(255, 194, 51, 0.45);
+  color: #ffe7a8;
+}
+#runs .runs-btn.is-active {
+  background: rgba(255, 194, 51, 0.22);
+  border-color: rgba(255, 194, 51, 0.65);
+  color: #ffe7a8;
+}
+#runs .runs-btn.is-play {
+  min-width: 76px;
+  background: #ffc233;
+  border-color: #ffe7a8;
+  color: #2a120a;
+}
+#runs .runs-btn.is-play:hover { background: #ffd166; color: #2a120a; }
+#runs .runs-btn.is-runall { border-color: rgba(0, 242, 234, 0.45); color: #9ff5f2; }
+#runs .runs-progress {
+  width: 100%;
+  height: 18px;
+  margin: 0;
+  accent-color: #ffc233;
+  cursor: pointer;
+}
+#runs .runs-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #c6cdd9;
+  cursor: pointer;
+}
+#runs .runs-speed {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #c6cdd9;
+}
+#runs select {
+  padding: 5px 6px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #1a202b;
+  color: #eef1f6;
+  font: 700 11px Rubik, sans-serif;
+}
+#runs .runs-views-label { font-size: 11px; font-weight: 700; color: #9aa3b2; }
+#runs .runs-hint {
+  flex: 1 1 100%;
+  font-size: 10.5px;
+  line-height: 1.3;
+  color: #7f8898;
+}
+
+#runs .runs-anal {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 340px;
+  display: flex;
+  flex-direction: column;
+  z-index: 3;
+  pointer-events: auto;
+  background: rgba(15, 19, 27, 0.92);
+  border-left: 1px solid rgba(255, 255, 255, 0.09);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+#runs .runs-anal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 13px 12px 9px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+#runs .runs-anal-head b {
+  font: 700 12px "Russo One", Rubik, sans-serif;
+  letter-spacing: 0.08em;
+  color: #ffc233;
+}
+#runs .runs-anal-sum {
+  font: 700 10.5px Rubik, sans-serif;
+  color: #9aa3b2;
+  font-variant-numeric: tabular-nums;
+}
+#runs .runs-anal-sum.is-ok { color: #7ef5a0; }
+#runs .runs-anal-sum.is-bad { color: #ff8792; }
+#runs .runs-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+#runs .runs-tab {
+  flex: 1;
+  padding: 6px 4px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #9aa3b2;
+  font: 700 11px Rubik, sans-serif;
+  cursor: pointer;
+}
+#runs .runs-tab:hover { color: #dfe4ec; }
+#runs .runs-tab.is-active {
+  background: rgba(255, 194, 51, 0.15);
+  border-color: rgba(255, 194, 51, 0.45);
+  color: #ffe7a8;
+}
+#runs .runs-anal-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 12px 22px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #cfd6e2;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+#runs .runs-sec { margin: 0 0 13px; }
+#runs .runs-sec h4 {
+  margin: 0 0 5px;
+  font: 800 10px Rubik, sans-serif;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #8b93a3;
+}
+#runs .runs-kv {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 10px;
+  font-size: 11px;
+}
+#runs .runs-kv span { color: #9aa3b2; }
+#runs .runs-kv b {
+  color: #f4efe6;
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+#runs .runs-chk {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+  margin-bottom: 4px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+#runs .runs-chk .runs-badge {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 5px;
+  font: 800 9px Rubik, sans-serif;
+  letter-spacing: 0.04em;
+}
+#runs .runs-chk.is-ok .runs-badge { background: rgba(80, 250, 123, 0.18); color: #7ef5a0; }
+#runs .runs-chk.is-bad { background: rgba(255, 93, 108, 0.09); }
+#runs .runs-chk.is-bad .runs-badge { background: rgba(255, 93, 108, 0.2); color: #ff8792; }
+#runs .runs-chk small {
+  display: block;
+  margin-top: 2px;
+  color: #8b93a3;
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+#runs .runs-ev {
+  padding: 3px 0 3px 8px;
+  border-left: 2px solid rgba(255, 255, 255, 0.1);
+  font-size: 10.5px;
+  color: #c6cdd9;
+}
+#runs .runs-ev b {
+  color: #ffc233;
+  font-weight: 700;
+  margin-right: 5px;
+  font-variant-numeric: tabular-nums;
+}
+#runs .runs-all-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.035);
+  margin-bottom: 3px;
+  font-size: 11px;
+}
+#runs .runs-all-row.is-bad { background: rgba(255, 93, 108, 0.1); color: #ffb0b8; }
+#runs .runs-all-row span:last-child { font-weight: 700; font-variant-numeric: tabular-nums; color: #9aa3b2; }
+#runs .runs-all-row.is-ok span:last-child { color: #7ef5a0; }
+#runs .runs-all-row.is-bad span:last-child { color: #ff8792; }
+#runs .runs-empty { color: #7f8898; font-size: 11px; font-style: italic; }
+
+#runs .runs-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 26px;
+  transform: translateX(-50%);
+  z-index: 4;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: rgba(15, 19, 27, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font: 700 12px Rubik, sans-serif;
+  color: #ffe7a8;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  pointer-events: none;
+}
+#runs .runs-toast.is-on { opacity: 1; }
+
+/* Чистый кадр: панели убраны, остаётся только сцена */
+#runs.panels-hidden .runs-panel,
+#runs.panels-hidden .runs-top,
+#runs.panels-hidden .runs-controls,
+#runs.panels-hidden .runs-anal { display: none !important; }
+
+/* Пока открыта студия прогонов, интерфейс игры скрыт, но канвас и (для титула/трейлера) их экран остаются */
+body.runs-open #app > :not(canvas#game) { display: none !important; }
+body.runs-open #app.runs-ui-title > #screenTitle { display: flex !important; }
+body.runs-open #app.runs-ui-trailer > #screenTrailer:not(.hidden) { display: block !important; }
+body.runs-open #app #game { filter: none !important; transform: none !important; }
+body.runs-open #runs ~ * { pointer-events: none; }
+
+/* Анализ на узком экране открывается кнопкой */
+#runs .runs-anal-toggle { display: none; }
+@media (max-width: 1100px) {
+  #runs .runs-anal { display: none; width: min(340px, 88vw); }
+  #runs.runs-anal-open .runs-anal { display: flex; }
+  #runs .runs-anal-toggle { display: inline-flex; }
+  #runs .runs-controls { right: 16px; }
+  #runs .runs-top { right: 16px; }
+}
+@media (max-width: 760px) {
+  #runs .runs-panel { width: 208px; }
+  #runs .runs-top { left: 220px; }
+  #runs .runs-controls { left: 220px; bottom: 8px; padding: 8px 9px; gap: 6px; }
+  #runs .runs-titlebox span { display: none; }
+  #runs .runs-hint { display: none; }
+  #runs .runs-btn { padding: 5px 7px; font-size: 10px; }
+  #runs .runs-brand b { font-size: 12px; }
+}
+@media (max-width: 560px) {
+  #runs .runs-panel { width: 164px; }
+  #runs .runs-brand { padding: 10px 8px 8px; }
+  #runs .runs-brand span { display: none; }
+  #runs .runs-close { padding: 6px 7px; font-size: 10px; }
+  #runs .runs-item { padding: 7px 6px; font-size: 11px; gap: 6px; }
+  #runs .runs-top { left: 172px; top: 8px; gap: 5px; }
+  #runs .runs-titlebox { padding: 7px 9px; }
+  #runs .runs-titlebox b { font-size: 12px; }
+  #runs .runs-clock { padding: 7px 8px; font-size: 10.5px; }
+  #runs .runs-controls { left: 172px; }
+}

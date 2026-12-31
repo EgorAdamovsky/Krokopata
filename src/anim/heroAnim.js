@@ -1318,7 +1318,7 @@ export function createHeroAnimator(rig) {
         } else if (dodgeTuck > 0.001 || dodgeRollK > 0.001) {
           // Кувырок в бок: вращение вокруг центра тяжести с подъёмом на середине оборота
           const rollD = rootRoll + dodgeRoll;
-          const centerY = 0.9 + rootPy + 0.42 * dodgeTuck;
+          const centerY = 0.9 + rootPy + 0.75 * dodgeTuck;
           root.rotation.set(0, rootYaw, rollD);
           _avDeathOff.set(0, 0.9, 0).applyEuler(_avEuler.set(0, rootYaw, rollD, 'YXZ'));
           root.position.set(rootPx - _avDeathOff.x, centerY - _avDeathOff.y, rootPz - _avDeathOff.z);

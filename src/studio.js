@@ -408,6 +408,7 @@ export class Studio {
 
     // Перехват клавиш в студии: игра не должна получать управление под оверлеем
     window.addEventListener('keydown', (e) => {
+      if (window.__krokopata?.runs?.open) return;
       if (e.code === 'F2' && !e.repeat) {
         e.preventDefault();
         e.stopPropagation();

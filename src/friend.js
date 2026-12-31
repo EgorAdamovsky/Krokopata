@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { ARENA, SHOVEL, SAND, clamp, wrapAngle } from './config.js';
 import { createHeroAnimator } from './anim/heroAnim.js';
-import { QTE_DODGE_T, KNOCK, KNOCK_HOPS, KNOCK_AIR, HIT_T, HIT_LAND_AT, KNOCK_V, KNOCK_DECEL, knockAt } from './anim/knock.js';
+import { QTE_DODGE_T, QTE_SLIDE_T, KNOCK, KNOCK_HOPS, KNOCK_AIR, HIT_T, HIT_LAND_AT, KNOCK_V, KNOCK_DECEL, knockAt } from './anim/knock.js';
 
-export { QTE_DODGE_T, KNOCK, KNOCK_HOPS, KNOCK_AIR, HIT_T, HIT_LAND_AT, KNOCK_V, KNOCK_DECEL, knockAt } from './anim/knock.js';
+export { QTE_DODGE_T, QTE_SLIDE_T, KNOCK, KNOCK_HOPS, KNOCK_AIR, HIT_T, HIT_LAND_AT, KNOCK_V, KNOCK_DECEL, knockAt } from './anim/knock.js';
 import { mergeRigid } from './batch.js';
 import { createShovelModel } from './shovelModel.js';
 

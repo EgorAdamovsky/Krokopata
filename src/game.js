@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Crocodile } from './crocodile.js';
 import { PoopPile } from './poop.js';
-import { DEATH, HIT_T, QTE_DODGE_T, KNOCK, KNOCK_AIR, KNOCK_HOPS, knockAt, OP_MIN_DIST } from './friend.js';
+import { DEATH, HIT_T, QTE_DODGE_T, QTE_SLIDE_T, KNOCK, KNOCK_AIR, KNOCK_HOPS, knockAt, OP_MIN_DIST } from './friend.js';
 import { Trailer } from './trailer.js';
 import { TEXTS, SHOVEL_ICO } from './texts.js';
 import { speechLang, getLang } from './i18n.js';
@@ -220,6 +220,8 @@ export class Game {
     // В кадр ролика не должны попадать игровые подсказки и риг от первого лица:
     // круги атаки крокодилов, кольца гнезда и яиц, яйцо перед камерой
     if (this.recorder) {
+      // В кадре ролика крокодилы не должны белеть от вспышки удара
+      this.recorder.crocsOf = () => this.crocs;
       this.recorder.markersOf = () => [
         // Риг яйца у камеры нужен только кадру с камеры на лбу: там это единственное яйцо на лопате.
         // В кадре оператора его прячем, чтобы яйцо не двоилось с яйцом на лопате модели героя
@@ -2193,6 +2195,7 @@ export class Game {
   }
 
   lockPointer() {
+    if (window.__krokopata?.runs?.open) return;
     if (this.isLocked()) return;
     try {
       const res = this.renderer.domElement.requestPointerLock();
@@ -2291,6 +2294,7 @@ export class Game {
     window.addEventListener(
       'pointerdown',
       (e) => {
+        if (window.__krokopata?.runs?.open) return;
         if (this.mode !== 'title' || this.isGuideOpen()) return;
         if (e.button != null && e.button !== 0) return;
         const t = e.target;
@@ -2304,6 +2308,7 @@ export class Game {
       (e) => {
         const down = titleDown;
         titleDown = null;
+        if (window.__krokopata?.runs?.open) return;
         if (!down || this.mode !== 'title' || this.isGuideOpen()) return;
         if (e.pointerId != null && down.id != null && e.pointerId !== down.id) return;
         if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 16) return;
@@ -2438,6 +2443,8 @@ export class Game {
     });
 
     document.addEventListener('mousemove', (e) => {
+      // Открыта студия прогонов: ввод идёт в неё, игра не должна крутить камеру
+      if (window.__krokopata?.runs?.open) return;
       // Во время QTE камера кинематографичная, обзор мышью отключён
       if (this.mode !== 'playing' || this.qte) return;
       // Пока герой позирует, камерой командует оператор: мышью вид не сбиваем
@@ -2456,6 +2463,7 @@ export class Game {
     });
 
     document.addEventListener('mousedown', (e) => {
+      if (window.__krokopata?.runs?.open) return;
       if (this.mode !== 'playing') return;
       if (e.target && e.target.closest && e.target.closest('button')) return;
       // Во время QTE игрок ничего не контролирует: ЛКМ только отвечает на уворот
@@ -2475,12 +2483,15 @@ export class Game {
     });
 
     document.addEventListener('mouseup', (e) => {
+      if (window.__krokopata?.runs?.open) return;
       if (e.button === 0) this.attackHeld = false;
     });
 
     document.addEventListener('contextmenu', (e) => e.preventDefault());
 
     document.addEventListener('keydown', (e) => {
+      // Студия прогонов сама ловит клавиши в capture-фазе; сюда ввод не пропускаем
+      if (window.__krokopata?.runs?.open) return;
       const code = e.code;
       if (code === 'ShiftLeft' || code === 'ShiftRight') {
         // Shift - переключатель крадущегося шага: нажал и отпустил, герой идёт тихо,
@@ -2628,6 +2639,7 @@ export class Game {
     });
 
     document.addEventListener('keyup', (e) => {
+      if (window.__krokopata?.runs?.open) return;
       // Shift не сбрасывает крадущийся шаг: это переключатель (см. keydown)
       const keyMap = { KeyW: 'w', KeyA: 'a', KeyS: 's', KeyD: 'd', ArrowUp: 'w', ArrowLeft: 'a', ArrowDown: 's', ArrowRight: 'd' };
       if (keyMap[e.code]) this.keys[keyMap[e.code]] = false;
@@ -4403,11 +4415,11 @@ export class Game {
     const posing = mode === 'playing' && this.gameMode === 'selfie' && !!this.selfiePose;
     if (this.avatar) {
       const rightDot = (p.leanDirX || 0) * Math.cos(p.yaw) - (p.leanDirZ || 0) * Math.sin(p.yaw);
-      // QTE-уворот: модель героя догоняет новую точку за 0.22 с, а на контратаке проигрывает замах и удар
+      // QTE-уворот: модель героя догоняет новую точку за QTE_SLIDE_T, а на контратаке проигрывает замах и удар
       let avX = p.x;
       let avZ = p.z;
       if (this.qteSlideT >= 0) {
-        const slide = 1 - easeOutCubic(clamp(this.qteSlideT / 0.22, 0, 1));
+        const slide = 1 - easeOutCubic(clamp(this.qteSlideT / QTE_SLIDE_T, 0, 1));
         avX += this.qteSlideX * slide;
         avZ += this.qteSlideZ * slide;
       }
@@ -5574,14 +5586,25 @@ export class Game {
     // Укус уже не засчитается: крокодил проскакивает мимо, а герой готовит лопату
     croc.biteResolved = true;
     const p = this.player;
-    const rx = Math.cos(p.yaw);
-    const rz = -Math.sin(p.yaw);
-    const step = SLOWMO.dodgeShift * q.side;
-    p.x += rx * step;
-    p.z += rz * step;
+    // Линия атаки: от крокодила к герою. Уходим вбок именно от неё (в сторону q.side)
+    // и чуть назад, чтобы пасть пронеслась мимо, а не по тому месту, где стоял герой.
+    // Направление не зависит от того, куда был повёрнут игрок в момент броска
+    const adx = p.x - croc.x;
+    const adz = p.z - croc.z;
+    const adl = Math.hypot(adx, adz) || 1;
+    const ax = adx / adl;
+    const az = adz / adl;
+    const lx = az * q.side;
+    const lz = -ax * q.side;
+    const lat = SLOWMO.dodgeShift;
+    const back = SLOWMO.dodgeBack || 0;
+    const mx = lx * lat + ax * back;
+    const mz = lz * lat + az * back;
+    p.x += mx;
+    p.z += mz;
     this.clampPlayer();
-    this.qteSlideX = -rx * step;
-    this.qteSlideZ = -rz * step;
+    this.qteSlideX = -mx;
+    this.qteSlideZ = -mz;
     this.qteSlideT = 0;
     this.qteDodgeT = 0;
     this.qteDodgeDir = q.side;
@@ -5589,8 +5612,8 @@ export class Game {
     // Наклон и присед уворота теперь целиком в анимации модели (qteDodgeT),
     // старый короткий leanT только складывался бы с ней вторым креном
     p.leanT = 0;
-    p.leanDirX = rx * q.side;
-    p.leanDirZ = rz * q.side;
+    p.leanDirX = lx;
+    p.leanDirZ = lz;
     p.vx = 0;
     p.vz = 0;
     p.digT = -1;
@@ -5610,7 +5633,8 @@ export class Game {
     // на штыке удар его уронит. Уворот уже прошёл - закрываем QTE без второй фазы.
     if (!this.canCounterAttack()) {
       q.stage = 'dodged';
-      q.finishing = SLOWMO.dodgeHold;
+      // Даём кувырку докрутиться целиком, чтобы уворот было видно в кадре
+      q.finishing = Math.max(SLOWMO.dodgeHold, QTE_DODGE_T - 0.04);
       const el = this.dom.qteOverlay;
       if (el) {
         el.classList.add('is-success');
@@ -5651,7 +5675,11 @@ export class Game {
     d.qteSub.textContent = TEXTS.qte.clean;
 
     const p = this.player;
-    // Герой уже шагнул в сторону в первой фазе; теперь замах лопатой и короткая неуязвимость
+    // Герой уже шагнул в сторону в первой фазе; теперь замах лопатой и короткая неуязвимость.
+    // Разворот к пасти фиксируем жёстко: удар лопаты должен прийтись точно в крокодила,
+    // даже если игрок был к нему спиной или боком в момент броска
+    p.yaw = Math.atan2(-(croc.x - p.x), -(croc.z - p.z));
+    this.qteAimCur = 0;
     this.qteSwingT = 0;
     this.qteDodgeT = -1;
     p.invuln = Math.max(p.invuln, 2.0);
@@ -6021,8 +6049,14 @@ export class Game {
     // В очереди так же ждут те, кто выпал, пока шло чужое QTE
     const holdLunge = this._qteHold;
     holdLunge.clear();
-    if (this.qte && this.qte.phase === 1 && this.qte.stage === 'bar' && !this.qte.failed && this.qte.croc) {
-      holdLunge.add(this.qte.croc);
+    if (this.qte && !this.qte.failed && this.qte.croc) {
+      const qst = this.qte.stage;
+      // В обычной игре крокодил замирает только пока горит первая полоса: потом мир
+      // и так в слоу-мо. В записи с оператора слоу-мо нет, поэтому в реальном времени
+      // держим его всю полосу (обе фазы) и замах, иначе выпад проскочит до контратаки
+      const recNow = !!(this.recorder && this.recorder.recording);
+      const hold = recNow ? (qst === 'bar' || qst === 'swing') : (this.qte.phase === 1 && qst === 'bar');
+      if (hold) holdLunge.add(this.qte.croc);
     }
     for (const c of this._qtePending) holdLunge.add(c);
     const ctx = {
@@ -6389,15 +6423,24 @@ export class Game {
       this.qteOrbitT = (this.qteOrbitT || 0) + realDt;
       const ot = this.qteOrbitT;
       const croc = q.croc;
+      // Камера следит за видимой моделью героя (она догоняет новую точку после уворота),
+      // а не за мгновенно переставленной точкой игрока: иначе кадр дёргался бы на отлёте
+      let pvx = p.x;
+      let pvz = p.z;
+      if (this.qteSlideT >= 0) {
+        const slide = 1 - easeOutCubic(clamp(this.qteSlideT / QTE_SLIDE_T, 0, 1));
+        pvx += this.qteSlideX * slide;
+        pvz += this.qteSlideZ * slide;
+      }
       // Единичный вектор от героя к крокодилу: без нормировки точка взгляда улетала далеко за крокодила
       // и герой выпадал из кадра
-      const dist = Math.hypot(croc.x - p.x, croc.z - p.z) || 1;
-      const dx = (croc.x - p.x) / dist;
-      const dz = (croc.z - p.z) / dist;
-      const midX = (p.x + croc.x) * 0.5;
-      const midZ = (p.z + croc.z) * 0.5;
+      const dist = Math.hypot(croc.x - pvx, croc.z - pvz) || 1;
+      const dx = (croc.x - pvx) / dist;
+      const dz = (croc.z - pvz) / dist;
+      const midX = (pvx + croc.x) * 0.5;
+      const midZ = (pvz + croc.z) * 0.5;
       // Базовый угол: от крокодила к герою (то есть «за спиной» героя)
-      const baseA = Math.atan2(p.x - croc.x, p.z - croc.z);
+      const baseA = Math.atan2(pvx - croc.x, pvz - croc.z);
       const side = q.side || this.qteCamSide || -1;
       const orbit1 = baseA + side * (Math.PI * 0.5 - 0.22) + Math.sin(ot * 1.35) * 0.3 + ot * 0.1 * side;
       const r1 = clamp(dist * 0.72 + 2.0, 3.3, 6.6);
@@ -6408,7 +6451,7 @@ export class Game {
       );
       // Смотрим в точку между героем и крокодилом, чуть ближе к крокодилу: в кадре оба
       const ahead = dist * 0.56;
-      _qteCamLook.set(p.x + dx * ahead, 0.95 + 0.05 * Math.sin(ot * 1.7), p.z + dz * ahead);
+      _qteCamLook.set(pvx + dx * ahead, 0.95 + 0.05 * Math.sin(ot * 1.7), pvz + dz * ahead);
       rollTarget = 0.045 * side + Math.sin(ot * 1.6) * 0.02;
       if (qPhase2) {
         // Вторая фаза: камера перелетает на противоположную сторону, встаёт за плечом героя
@@ -6425,9 +6468,9 @@ export class Game {
         const lookD = Math.min(dist * 0.42, 1.95);
         const lookFin = lookD + (dist * 0.66 - lookD) * finK;
         _qteCamLook2.set(
-          p.x + dx * lookFin,
+          pvx + dx * lookFin,
           1.0 + 0.05 * Math.sin(ot * 2.5) - 0.08 * finK,
-          p.z + dz * lookFin
+          pvz + dz * lookFin
         );
         const kp = easeInOut(clamp(this.qteCamPhaseK, 0, 1));
         _qteCamPos.lerp(_qteCamPos2, kp);
@@ -7796,9 +7839,15 @@ export class Game {
 
     if (this.mode === 'dying') {
       this.deathT += realDt;
+      // Запись с оператора идёт в реальном времени: в ней нет даже слоу-мо смертельного отлёта
+      const recDie = !!(this.recorder && this.recorder.recording);
       // Слоу-мо отлёта: полёт и крокодилы рядом идут в замедленном темпе, пока герой в воздухе
       if (this.hitSlow > 0) this.hitSlow = Math.max(0, this.hitSlow - realDt);
-      const deathSimDt = realDt * (this.hitSlow > 0 ? BITE_SLOW_SCALE : 1);
+      const deathSimDt = realDt * (!recDie && this.hitSlow > 0 ? BITE_SLOW_SCALE : 1);
+      this.frameInfo = {
+        realDt, simDt: deathSimDt, worldScale: 1, slowActive: false, superActive: false,
+        recNow: recDie, hitStop: 0, dying: true,
+      };
       this.deathAnimT = (this.deathAnimT || 0) + deathSimDt;
       if (this.pendingGameoverSound > 0) {
         this.pendingGameoverSound -= realDt;
@@ -7842,8 +7891,11 @@ export class Game {
         this._prevFriendPhase = fp;
       }
       // После укуса другу хватает пары секунд на песке, дольше ждать нечего
-      if (this.deathBiteT >= 0 && this.deathDur > this.deathBiteT + DEATH.fallT + 2.4) {
-        this.deathDur = Math.max(this.deathBiteT + DEATH.fallT + 2.4, this.deathT + DEATH.fadeT);
+      // Только пока смерть ещё не дотянулась до этого потолка: иначе deathDur = deathT + fadeT
+      // каждый кадр обгоняет deathT и экран «ТЕБЯ СЪЕЛИ» никогда не наступает
+      const biteCap = this.deathBiteT + DEATH.fallT + 2.4;
+      if (this.deathBiteT >= 0 && this.deathT < biteCap && this.deathDur > biteCap) {
+        this.deathDur = Math.max(biteCap, this.deathT + DEATH.fadeT);
       }
       // Запись не обрываем посреди фразы: пока звучит или ждёт очереди реплика либо висит
       // субтитр ролика, затемнение не начинается и финал откладывается. Потолок по времени
@@ -7881,9 +7933,19 @@ export class Game {
     if (this.noiseT > 0) this.noiseT = Math.max(0, this.noiseT - realDt);
     if (this.slowmoCd > 0) this.slowmoCd = Math.max(0, this.slowmoCd - realDt);
 
+    // Запись ролика с оператора идёт в реальном времени: ни слоу-мо, ни стоп-кадров,
+    // ни прочих нереальных замедлений в ней быть не должно (в селфи записи нет,
+    // поэтому там замедление остаётся)
+    const recNow = !!(this.recorder && this.recorder.recording);
     // Замедление в момент броска крокодила
     let slowActive = false;
-    if (this.slowmoT > 0) {
+    if (recNow) {
+      if (this.slowmoT > 0) this.slowmoT = 0;
+      if (this.app) {
+        this.app.classList.remove('is-slowmo');
+        this.app.classList.remove('is-super');
+      }
+    } else if (this.slowmoT > 0) {
       this.slowmoT -= realDt;
       if (this.slowmoT > 0) {
         slowActive = true;
@@ -7900,7 +7962,7 @@ export class Game {
     // Анимация QTE в виде со стороны идёт по реальному времени, даже пока мир в слоу-мо
     if (this.qteSlideT >= 0) {
       this.qteSlideT += realDt;
-      if (this.qteSlideT >= 0.24) this.qteSlideT = -1;
+      if (this.qteSlideT >= QTE_SLIDE_T) this.qteSlideT = -1;
     }
     if (this.qteDodgeT >= 0) {
       this.qteDodgeT += realDt;
@@ -7916,6 +7978,18 @@ export class Game {
     this.updateQte(realDt);
     // Выпады, ждавшие в очереди за чужим QTE, получают свою полосу, как только прошлая закрылась
     this.updateQteQueue();
+    // QTE: если игрок стоял спиной или боком к крокодилу в момент броска, герой
+    // плавно разворачивается к пасти, чтобы контратака не пришлась по воздуху.
+    // На удержании кадра и промахе доворот не нужен: крокодил уже отлетает
+    const qTurn = !!(this.qte && !this.qte.failed && this.qte.croc && this.qte.croc.state === 'lunge' && !this.qte.croc.inPool &&
+      (this.qte.stage === 'bar' || this.qte.stage === 'swing' || this.qte.stage === 'dodged'));
+    if (qTurn) {
+      const cf = this.qte.croc;
+      const wantYaw = Math.atan2(-(cf.x - this.player.x), -(cf.z - this.player.z));
+      const dyaw = wrapAngle(wantYaw - this.player.yaw);
+      if (Math.abs(dyaw) < 0.0015) this.player.yaw = wantYaw;
+      else this.player.yaw = wrapAngle(this.player.yaw + dyaw * (1 - Math.exp(-realDt * 15)));
+    }
     // Контратака: пока герой бьёт, модель разворачивается к пасти, чтобы удар пришёлся в неё
     // На удержании кадра доворот заморожен: крокодил уже отлетает, а герой остаётся
     // в боевой стойке на месте удара, не разворачиваясь вслед за ним
@@ -7942,13 +8016,31 @@ export class Game {
     let worldScale = 1;
     if (slowActive) worldScale = superActive ? SLOWMO.superScale : SLOWMO.scale;
     if (qFinisher) worldScale = slowActive ? SLOWMO.finishScale : 1;
-    let simDt = realDt * (qFailed ? 1 : worldScale);
+    let simDt = realDt * (recNow || qFailed ? 1 : worldScale);
     // Замедление на весь полёт кубарем после укуса: отлёт читается целиком и в первом лице, и со стороны
-    if (this.hitSlow > 0) simDt *= BITE_SLOW_SCALE;
+    if (this.hitSlow > 0 && !recNow) simDt *= BITE_SLOW_SCALE;
     if (this.hitStop > 0) {
       this.hitStop -= realDt;
-      simDt = 0;
+      // В записи с оператора стоп-кадр не нужен: мир идёт без замираний
+      if (!recNow) simDt = 0;
     }
+    // Телеметрия кадра для студии прогонов: что реально пришло в симуляцию
+    this.frameInfo = {
+      realDt,
+      simDt,
+      worldScale,
+      slowActive,
+      superActive,
+      recNow,
+      hitStop: this.hitStop > 0 ? this.hitStop : 0,
+      qtePhase: this.qte ? this.qte.phase : 0,
+      qteStage: this.qte ? this.qte.stage : '',
+      qteT: this.qte ? this.qte.t : -1,
+      qteFailed: !!(this.qte && this.qte.failed),
+      qteSlideT: this.qteSlideT,
+      qteDodgeT: this.qteDodgeT,
+      mode: this.mode,
+    };
 
     if (simDt > 0) {
       this.stats.time += simDt;

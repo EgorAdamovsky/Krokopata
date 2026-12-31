@@ -1605,11 +1605,11 @@ html[lang='be'] .logo {
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
-/* Выбор режима на титуле: кнопки поровну делят ширину панели на 6 колонок,
+/* Выбор режима на титуле: кнопки поровну делят ширину панели на 5 колонок,
    выбранная подсвечена */
 .mode-picker {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 6px;
   width: 100%;
 }
@@ -2467,10 +2467,17 @@ html[lang='be'] .logo {
   }
 }
 
-/* Узкий портрет: шесть кнопок режимов не влезают в строку, раскладываем в две по три */
+/* Узкий портрет: все пять кнопок режимов остаются в одной строке, но жмутся компактнее */
 @media (max-width: 560px) {
   .mode-picker {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .mode-chip {
+    padding: 6px 3px 5px;
+    font-size: 10px;
+    letter-spacing: 0.02em;
+    gap: 3px;
   }
 }
 
@@ -4241,7 +4248,7 @@ a.title-kicker:hover {
   }
 
   #app.is-mobile .screen--title .mode-chip {
-    padding: 5px 8px 4px;
+    padding: 5px 4px 4px;
     border-radius: 8px;
     font-size: 10px;
     letter-spacing: 0.03em;
