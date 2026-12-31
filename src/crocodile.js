@@ -337,6 +337,10 @@ export class Crocodile {
       addPart(hp, new THREE.SphereGeometry(1, 7, 5), M.body, [side * 0.28, -0.03, 0.2], [0.19, 0.19, 0.3], true);
     }
 
+    // Шея: вытянутый «чулок» от затылка вглубь первого сегмента тела. При выпаде
+    // голова уезжает вперёд, а шея остаётся воткнутой в туловище и не даёт голове оторваться
+    addPart(hp, new THREE.SphereGeometry(1, 9, 6), M.body, [0, -0.04, -0.34], [0.33, 0.21, 0.54], true);
+
     // Верхняя часть морды
     addPart(hp, taperedBoxGeometry(0.64, 0.26, 0.34, 0.16, 0.88), M.body, [0, 0.02, 0.3], [1, 1, 1], true);
     addPart(hp, taperedBoxGeometry(0.34, 0.155, 0.22, 0.1, 0.13), M.body, [0, 0.02, 1.17], [1, 1, 1], true);
@@ -1112,11 +1116,9 @@ export class Crocodile {
           break;
         }
         let seen = 0;
-        // Поза селфи не прячет героя от патрульного: он видит его на полной дальности,
-        // как на открытом месте, и копит внимание с обычной скоростью
-        const sneaking = !!ctx.playerSneaking && !ctx.posing;
+        // Патрульный видит героя на полной дальности обзора и копит внимание с обычной скоростью
         if (playerActive && allowAggro) {
-          const range = this.visionRange * (sneaking ? 0.66 : 1);
+          const range = this.visionRange;
           const facing = Math.cos(wrapAngle(targetYaw - this.yaw));
           const cosHalf = Math.cos(this.visionHalf);
           if (dist < 1.3) seen = 1;
@@ -1125,8 +1127,7 @@ export class Crocodile {
           }
         }
         if (seen > 0) {
-          // На свету и на бегу замечает быстро, крадущегося в тени (Shift) - медленно
-          const gain = (sneaking ? 0.55 : 1.35) * seen;
+          const gain = 1.35 * seen;
           this.watch = clamp(this.watch + dt * gain, 0, 1);
           // Заметил движение: останавливается и медленно поворачивает морду к герою
           this.yaw = turnToward(this.yaw, targetYaw, 1.35 * dt);
@@ -1190,15 +1191,19 @@ export class Crocodile {
           // Ночь: спит, пасть закрыта, к игроку не поворачивается
           this.baskOpen = false;
           this.mouthTarget = 0.02;
+          // Пока герой позирует для селфи вплотную к морде, спящий не просыпается от близости
+          if (ctx.posing) break;
           if (!this.photoPacified && playerActive && allowAggro && dist < this.aggroRadius && this.stateTime > 0.25) {
-            const sneaking = !!ctx.playerSneaking;
-            let wake = sneaking ? NIGHT.wakeSneak : NIGHT.wakeNormal;
+            // Селфи-режим: герой подкрадывается сам, без Shift, поэтому просыпает только вплотную.
+            // В остальных режимах спящего будит обычная дистанция (сзади - вдвое меньше).
+            const quiet = !!ctx.selfie;
+            let wake = quiet ? NIGHT.wakeQuiet : NIGHT.wakeNormal;
             const facing = Math.cos(wrapAngle(targetYaw - this.yaw));
             if (facing < -0.15) wake *= NIGHT.behindFactor;
             wake *= Math.min(1.15, this.aggroRadius / 8.2);
             if (dist < wake) {
-              // Селфи-режим: нарушил тишину рядом со спящим - мгновенно съеден, без погони
-              if (!sneaking && typeof ctx.onLoudWake === 'function') {
+              // Нарушил тишину в селфи-режиме (шум рядом со спящим) - мгновенно съеден, без погони
+              if (!quiet && typeof ctx.onLoudWake === 'function') {
                 ctx.onLoudWake(this);
                 break;
               }
@@ -1268,7 +1273,7 @@ export class Crocodile {
         if (playerActive) {
           const stopDist = 2.7 * this.worldScale;
           if (dist <= stopDist + 0.22) {
-            if (this.attackCooldown <= 0) {
+            if (this.attackCooldown <= 0 && !(ctx.attackBusy && ctx.attackBusy(this)) && !(ctx.windupThreat && !ctx.windupThreat(this))) {
               this.setState('windup');
               break;
             }

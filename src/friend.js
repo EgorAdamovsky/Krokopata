@@ -763,7 +763,7 @@ export function createFriend(scene) {
     // Поставить друга на место у игрока (старт ролика, возврат в меню).
     // Вперёд оператор не выходит никогда: fk/frontAngle оставлены в сигнатуре только
     // для старых вызовов и игнорируются, позиция всегда сзади на окружности BEHIND_RADIUS.
-    snapTo(px, pz, yaw, fk = 0, frontAngle = FRONT_ANGLE, at = null, stay = false) {
+    snapTo(px, pz, yaw, fk = 0, frontAngle = FRONT_ANGLE, at = null) {
       if (at) {
         // Явная точка: например, место оператора на вступительном перелазе
         this.x = at.x;
@@ -783,12 +783,9 @@ export function createFriend(scene) {
         this.z = _spot.z;
       }
       // Строгий запрет: даже явная точка не может оказаться ближе OP_MIN_DIST к герою.
-      // В режиме яиц оператор стоит на своём месте у входа и не отбегает от героя (stay).
-      if (!stay) {
-        keepAwayFromPlayer(px, pz, this.x, this.z, _spot);
-        this.x = _spot.x;
-        this.z = _spot.z;
-      }
+      keepAwayFromPlayer(px, pz, this.x, this.z, _spot);
+      this.x = _spot.x;
+      this.z = _spot.z;
       this.vx = 0;
       this.vz = 0;
       this.sideCooldown = 0;
@@ -1386,15 +1383,11 @@ export function createFriend(scene) {
         this.vz = 0;
       }
       // СТРОГИЙ ЗАПРЕТ (итоговая страховка для любого режима движения, включая
-      // скриптовый перелаз и финальный забег): оператор не ближе OP_MIN_DIST
-      // к герою ни в одном кадре. Исключение - режим яиц: там оператор стоит
-      // на фиксированной точке у входа (follow.stay), иначе он убегал бы от героя
-      // с яйцом и до сумки было бы не добраться.
-      if (!(follow && follow.stay)) {
-        keepAwayFromPlayer(p.x, p.z, this.x, this.z, _spot);
-        this.x = _spot.x;
-        this.z = _spot.z;
-      }
+      // скриптовый перелаз, финальный забег и режим яиц): оператор не ближе
+      // OP_MIN_DIST к герою ни в одном кадре, без исключений.
+      keepAwayFromPlayer(p.x, p.z, this.x, this.z, _spot);
+      this.x = _spot.x;
+      this.z = _spot.z;
 
       // Смотрит на игрока, а на бегу чуть доворачивается по ходу движения
       const speed = Math.hypot(this.vx, this.vz);
@@ -1473,7 +1466,7 @@ export function createFriend(scene) {
         clamp(wrapAngle(yawPlayer - this.yaw) * 0.45, -0.8, 0.8) * (follow ? 0.25 : 1) +
         Math.sin(time * 0.7) * 0.06 * (1 - this.moveK);
       const headPitchWant = clamp(
-        (p.crouch || 0) * 0.12 + Math.sin(time * 1.3) * 0.03 * (1 - this.moveK) + this.moveK * 0.04,
+        Math.sin(time * 1.3) * 0.03 * (1 - this.moveK) + this.moveK * 0.04,
         -0.5,
         0.5,
       );
@@ -1573,7 +1566,6 @@ export function createFriend(scene) {
       // в покое снимает героя крупным планом, а иногда отъезжает на селфи-палке и берёт в кадр обоих.
       const fwdX = -Math.sin(p.yaw);
       const fwdZ = -Math.cos(p.yaw);
-      const cr = clamp(p.crouch || 0, 0, 1);
       const lift = p.lift || 0;
       // На вступлении (разбег, перелаз и забег в вольер) камера смотрит прямо на героя:
       // в узком кадре 9:16 даже небольшой запас вперёд по взгляду уводит его к краю.
@@ -1620,7 +1612,7 @@ export function createFriend(scene) {
         + Math.sin(time * 7.1) * 0.0025 * shake + Math.sin(time * 12.7 + 1.3) * 0.0010 * shake
         + Math.sin(time * 23.3 + 0.4) * 0.002 * ak
         + clamp(this.vx, -6, 6) * 0.0022;
-      let lookY = 1.06 - cr * 0.38 + lift * 1.02
+      let lookY = 1.06 + lift * 1.02
         + Math.sin(time * 1.3 + 0.7) * 0.004 + Math.sin(time * 8.3 + 0.7) * 0.0025 * shake + Math.sin(time * 15.1) * 0.0010 * shake;
       let lookZ = p.z + fwdZ * lead
         + Math.sin(time * 1.4 + 2.1) * 0.005 + Math.sin(time * 2.9 + 2.1) * 0.002 * (0.4 + ak)
@@ -1658,7 +1650,7 @@ export function createFriend(scene) {
       const uz0 = hz0 / hd0;
       const halfV = Math.tan((this.zoomFov * Math.PI) / 360);
       const asp = clamp(camera.aspect || 9 / 16, 0.3, 3);
-      const anchorY = 1.06 - cr * 0.38 + lift * 1.02;
+      const anchorY = 1.06 + lift * 1.02;
       const clampLook = (lx, ly, lz, out) => {
         const ox = lx - p.x;
         const oz = lz - p.z;

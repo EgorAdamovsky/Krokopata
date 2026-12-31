@@ -134,7 +134,6 @@ async function boot() {
         pitch: +p.pitch.toFixed(3),
         combo: g.combo,
         night: g.night,
-        sneaking: !!g.keys.sneak,
         slowmo: +g.slowmoT.toFixed(2),
         pooped: g.pooped,
         poops: g.poops.length,

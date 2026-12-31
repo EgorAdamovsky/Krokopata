@@ -20,7 +20,6 @@ export default {
     close: 'Close',
     qteDodge: 'Dodge',
     btnSwing: 'Bonk, sand, throw',
-    btnSneak: 'Crouch',
   },
   title: {
     live: 'LIVE',
@@ -153,7 +152,7 @@ export default {
     },
     eggHud: {
       title: '🥚 EGG ON THE SHOVEL',
-      hint: 'Steer the mouse against the tilt - do not drop it! Shift: steadier steps. Bring it to the operator and throw it into his bag',
+      hint: 'Steer the mouse against the tilt - do not drop it! Bring it to the operator and throw it into his bag',
       hintMobile: 'Swipe against the tilt - do not drop it! Bring it to the operator and throw it into his bag',
       ready: 'LMB: throw it into the bag!',
       readyMobile: 'Shovel button: throw it into the bag!',
@@ -298,7 +297,6 @@ export default {
       cooldown: (s) => `${s}s`,
     },
     stealth: {
-      sneak: '🤫 QUIET: ×2',
       noise: '🔊 NOISY!',
     },
     tutorial: {
@@ -308,7 +306,7 @@ export default {
       },
       night: {
         title: '🤫 NIGHT: QUIET = ×2',
-        stepsHtml: '<span><kbd>SHIFT</kbd> crouch</span><span><kbd>LMB</kbd> on a 😴 sleeper → ×2</span>',
+        stepsHtml: '<span><kbd>LMB</kbd> on a 😴 sleeper → ×2</span>',
       },
     },
     aim: {
@@ -632,7 +630,7 @@ export default {
         kicker: 'HYPE RULES',
         chapter: 'ACTION!',
         title: 'FILM EVERYTHING',
-        text: '⛏️ LMB: bonk, sand and throw · 🎯 in slow-mo: LMB · 🤫 SHIFT',
+        text: '⛏️ LMB: bonk, sand and throw · 🎯 in slow-mo: LMB',
       },
     ],
     boss: [
@@ -648,7 +646,7 @@ export default {
         kicker: '23:40 · LIVE',
         chapter: 'NIGHT STREAM',
         title: 'THEY SLEEP. YOU DO NOT',
-        text: '🤫 SHIFT to crouch · 😴 hit the sleeper first · 🔊 noise wakes them up',
+        text: '😴 hit the sleeper first · 🔊 noise wakes them up',
       },
     ],
     next: 'NEXT ▶',

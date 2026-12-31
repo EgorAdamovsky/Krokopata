@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import './runStudio.css';
 import { ARENA, SLOWMO, SHOVEL, SAND, clamp, wrapAngle, isNightWeather } from './config.js';
 import { OP_MIN_DIST } from './friend.js';
+import { createRunBot } from './runBot.js';
 
 const FIXED = 1 / 60;
 
@@ -27,11 +28,14 @@ function aimAt(g, x, z, y = 1.1) {
 }
 
 function aimCore(g, c) {
+  // В закрытом прогоне рендера нет, поэтому мировую матрицу крокодила обновляем сами
+  if (c.root) c.root.updateMatrixWorld(true);
   c.getCoreWorld(_v);
   aimAt(g, _v.x, _v.z, _v.y);
 }
 
 function aimMouth(g, c) {
+  if (c.root) c.root.updateMatrixWorld(true);
   c.getMouthWorld(_v);
   aimAt(g, _v.x, _v.z, _v.y);
 }
@@ -46,7 +50,6 @@ function resetCombat(g) {
   p.dead = false;
   p.speedFactor = 0;
   p.bites = 0;
-  p.crouch = 0;
   p.sandLoaded = false;
   p.sandCooldown = 0;
   p.digT = -1;
@@ -845,8 +848,8 @@ const SCENARIOS = [
     },
   },
   {
-    id: 'night-shift', group: 'Смены', mode: 'normal', title: 'Ночь: тихий удар из присяда',
-    desc: 'Ночная погода, герой крадётся на Shift и бьёт крокодила: присед и крит.',
+    id: 'night-shift', group: 'Смены', mode: 'normal', title: 'Ночь: тихий удар по спящему',
+    desc: 'Ночная погода, герой подходит к спящему крокодилу и бьёт его: тихий бонк ×2.',
     view: 'orbit', cam: { yaw: 0.85, radius: 5.0, pitch: 0.28 }, dur: 3.2,
     setup(rs, S) {
       const g = S.game;
@@ -855,37 +858,34 @@ const SCENARIOS = [
       const c = g.crocs[0];
       spreadOthers(g, c);
       resetCombat(g);
-      setupCrocAt(g, c, 0, 4.6, 0, { state: 'recover', attackCooldown: 999, noFlee: true, sleepy: false });
+      setupCrocAt(g, c, 0, 4.6, 0, { state: 'idle', attackCooldown: 999, noFlee: true, sleepy: true });
       const p = g.player;
       p.x = 0; p.z = 8; p.yaw = 0; p.pitch = -0.07;
       rs.mainCroc = c;
-      g.keys.sneak = true;
       aimCore(g, c);
       g.startSwing();
     },
     tick(rs, dt, S) {
       const g = S.game;
       const c = rs.mainCroc;
-      const p = g.player;
-      g.keys.sneak = true;
       if (!c) return;
       if (!rs.data.hit) {
-        c.state = 'recover';
+        c.state = 'idle';
         c.stateTime = 0;
         c.attackCooldown = 999;
         c.noFlee = true;
-        c.sleepy = false;
+        c.sleepy = true;
         aimCore(g, c);
       }
       if (g.stats.bonks > 0 && rs.data.hitAt == null) rs.data.hitAt = rs.t;
-      if (p.crouch > 0.5 && rs.data.sawCrouchAt == null) rs.data.sawCrouchAt = rs.t;
+      if (rs.data.sawSleepAt == null && c.isSleeping()) rs.data.sawSleepAt = rs.t;
     },
     ended(rs) { return rs.data.hitAt != null && rs.t - rs.data.hitAt >= 0.45; },
     checks(rs, S) {
       const c = rs.croc;
       return [
         chk('Наступила ночь', S.game.night === true, `night=${S.game.night}, weather=${S.game.weather}`),
-        chk('Герой присел (крадётся)', rs.data.sawCrouchAt != null || S.game.player.crouch > 0.5, `crouch=${(S.game.player.crouch || 0).toFixed(2)}`),
+        chk('Крокодил спит', rs.data.sawSleepAt != null, `sleepy=${c.sleepy}, state=${c.state}`),
         chk('Удар засчитан', rs.stats.bonks > 0, `bonks=${rs.stats.bonks}, crits=${rs.stats.crits}`),
         chk('Крокодил получил урон', c.tracked && c.hpLast < c.hpStart, `HP ${c.hpStart} → ${c.hpLast}`),
       ];
@@ -1024,6 +1024,90 @@ const SCENARIOS = [
   },
 ];
 
+// ============================================================
+//  Полные прогоны: бот играет смену от старта до экрана результата
+// ============================================================
+
+function fullShift(id, mode, shift, title, desc, opts = {}) {
+  return {
+    id, group: 'Полные смены', mode, title,
+    desc: desc || 'Бот играет смену целиком: старт из меню/смены, бой, QTE, экран результата. Проверяются укусы, промахи QTE, режимные механики, дистанция оператора и аномалии.',
+    fullRun: true, autoQte: false, autoCutscene: false, view: 'game', dur: opts.dur || 360,
+    setup(rs, S) {
+      const g = S.game;
+      const bot = createRunBot();
+      bot.attach(g);
+      S._bot = bot;
+      rs.full = { bot, endMode: '' };
+      if (shift <= 1) g.startNewGame();
+      else g.startShift(shift, {});
+    },
+    tick(rs, dt, S) {
+      if (!rs.full) return;
+      rs.full.bot.step(S.game, dt, (gg) => { if (typeof gg.advanceCutscene === 'function') gg.advanceCutscene(); });
+    },
+    ended(rs, S) {
+      const g = S.game;
+      const d = g.dom || {};
+      if (g.mode === 'result' && !g.ending && d.screenResult && !d.screenResult.classList.contains('hidden')) { rs.full.endMode = 'result'; return true; }
+      if (g.mode === 'gameover' && d.screenGameover && !d.screenGameover.classList.contains('hidden')) { rs.full.endMode = 'gameover'; return true; }
+      return false;
+    },
+    checks(rs, S) {
+      const g = S.game;
+      const F = rs.full || {};
+      const bot = F.bot;
+      const c = (bot && bot.counters) || {};
+      const st = g.stats || {};
+      const out = [];
+      out.push(chk('Смена пройдена до экрана результата', F.endMode === 'result', 'итог: ' + (F.endMode || g.mode) + ', время ' + rs.t.toFixed(1) + ' с'));
+      out.push(chk('Герой не получил укусов', (c.bites || 0) === 0 && (st.hitsTaken || 0) === 0 && (c.deaths || 0) === 0, 'укусов ' + (c.bites || 0) + ', hitsTaken ' + (st.hitsTaken || 0) + ', смертей ' + (c.deaths || 0) + ', HP ' + rs.player.hpStart + ' → ' + rs.player.hpLast));
+      out.push(chk('Промахов QTE нет', (c.qteMiss || 0) === 0, 'QTE ' + (c.qteSeen || 0) + ', уворотов ' + (c.dodgeOk || 0) + ', контратак ' + (c.counterOk || 0) + ', промахов ' + (c.qteMiss || 0)));
+      out.push(chk('Начатые QTE учтены ботом', (c.qteSeen || 0) === (c.qteStart || 0), 'QTE начато ' + (c.qteStart || 0) + ', увидено ' + (c.qteSeen || 0) + ', уворотов ' + (c.dodgeOk || 0) + ', контратак ' + (c.counterOk || 0)));
+      if (mode === 'normal') out.push(chk('Бонки по крокодилам были', (st.bonks || 0) > 0, 'bonks ' + (st.bonks || 0) + ', критов ' + (st.crits || 0)));
+      if (mode === 'eggs') out.push(chk('Яйца собраны и брошены, ни одно не разбито', (c.eggBreak || 0) === 0 && (c.eggPick || 0) > 0 && (c.eggThrow || 0) > 0, 'собрано ' + (c.eggPick || 0) + ', брошено ' + (c.eggThrow || 0) + ', разбито ' + (c.eggBreak || 0) + ', осталось ' + (g.eggsLeft ? g.eggsLeft() : '—')));
+      if (mode === 'selfie') out.push(chk('Селфи-кадр снят, героя не съели', (c.selfieOk || 0) >= 1 && (c.selfieEaten || 0) === 0, 'кадров ' + (c.selfieOk || 0) + ', съеден ' + (c.selfieEaten || 0)));
+      if (mode === 'sand') out.push(chk('Песок попадал в пасть', (c.sandHit || 0) >= 1, 'попаданий ' + (c.sandHit || 0) + ', промахов ' + (c.sandMiss || 0)));
+      if (mode === 'poop') out.push(chk('Говно попадало в пасть', (c.poopHit || 0) >= 1, 'попаданий ' + (c.poopHit || 0) + ', промахов ' + (c.poopMiss || 0)));
+      if (opts.extra) for (const x of opts.extra(c, st, rs, g)) out.push(x);
+      const opMin = bot && Number.isFinite(bot.opMin) ? bot.opMin.toFixed(3) : '—';
+      out.push(chk('Оператор не ближе OP_MIN_DIST', !!bot && bot.opMin >= OP_MIN_DIST - 0.002, 'мин. дистанция ' + opMin + ' м (нужно ≥ ' + OP_MIN_DIST + ')' + (bot && bot.opMinAt ? ', t=' + bot.opMinAt + ' с (' + bot.opMinMode + ')' : '')));
+      out.push(chk('Аномалий бота нет', !!bot && bot.anomalies.length === 0 && !bot.decideErr, 'аномалий ' + (bot ? bot.anomalies.length : '—') + (bot && bot.anomalies.length ? ': ' + bot.anomalies.slice(0, 2).map((a) => a.type + ' ' + a.detail).join('; ') : '') + (bot && bot.decideErr ? ', decideErr' : '')));
+      return out;
+    },
+  };
+}
+
+const FULL_SCENARIOS = [
+  fullShift('full-normal-1', 'normal', 1, 'Полная смена: обычная 1 (старт из меню, перелаз)'),
+  fullShift('full-normal-2', 'normal', 2, 'Полная смена: обычная 2'),
+  fullShift('full-normal-3', 'normal', 3, 'Полная смена: обычная 3 (босс Гена)'),
+  fullShift('full-normal-4', 'normal', 4, 'Полная смена: обычная 4'),
+  fullShift('full-normal-5', 'normal', 5, 'Полная смена: обычная 5'),
+  fullShift('full-normal-6', 'normal', 6, 'Полная смена: обычная 6 (босс Клавдия)'),
+  fullShift('full-normal-7', 'normal', 7, 'Полная смена: обычная 7'),
+  fullShift('full-normal-8', 'normal', 8, 'Полная смена: обычная 8'),
+  fullShift('full-normal-9', 'normal', 9, 'Полная смена: обычная 9 (босс Борис, броня)'),
+  fullShift('full-normal-10', 'normal', 10, 'Полная смена: обычная 10'),
+  fullShift('full-normal-11', 'normal', 11, 'Полная смена: обычная 11'),
+  fullShift('full-normal-12', 'normal', 12, 'Полная смена: обычная 12 (босс Зина, ночь)', undefined, { dur: 420 }),
+  fullShift('full-eggs-1', 'eggs', 1, 'Полная смена: яйца 1'),
+  fullShift('full-eggs-2', 'eggs', 2, 'Полная смена: яйца 2'),
+  fullShift('full-eggs-3', 'eggs', 3, 'Полная смена: яйца 3'),
+  fullShift('full-eggs-4', 'eggs', 4, 'Полная смена: яйца 4'),
+  fullShift('full-eggs-5', 'eggs', 5, 'Полная смена: яйца 5'),
+  fullShift('full-selfie-1', 'selfie', 1, 'Полная смена: селфи 1'),
+  fullShift('full-selfie-2', 'selfie', 2, 'Полная смена: селфи 2'),
+  fullShift('full-selfie-3', 'selfie', 3, 'Полная смена: селфи 3'),
+  fullShift('full-selfie-4', 'selfie', 4, 'Полная смена: селфи 4'),
+  fullShift('full-sand-1', 'sand', 1, 'Полная смена: только песок 1'),
+  fullShift('full-sand-2', 'sand', 2, 'Полная смена: только песок 2'),
+  fullShift('full-sand-3', 'sand', 3, 'Полная смена: только песок 3'),
+  fullShift('full-poop-1', 'poop', 1, 'Полная смена: только говно 1'),
+  fullShift('full-poop-2', 'poop', 2, 'Полная смена: только говно 2'),
+  fullShift('full-poop-3', 'poop', 3, 'Полная смена: только говно 3'),
+];
+
 function chk(name, ok, detail = '') {
   return { name, ok: !!ok, detail: detail || '' };
 }
@@ -1043,10 +1127,21 @@ export class RunStudio {
     this.optAutoCutscene = true;
     this.optAutoTrailer = true;
     this.view = 'orbit';
-    this.orbit = { yaw: 0.6, pitch: 0.24, radius: 5.2, pan: 0 };
+    // fx/fy/fz — точка обзора в мире; follow=true — точка привязана к действию и едет за ним
+    this.orbit = { yaw: 0.6, pitch: 0.24, radius: 5.2, pan: 0, fx: 0, fy: 1, fz: 0, follow: true };
+    this._ptrs = new Map();
+    this._pinch = null;
     this.scenarios = SCENARIOS;
+    this.fullScenarios = FULL_SCENARIOS;
     this.results = {};
     this.allReports = null;
+    this.fullReports = null;
+    this.fullProgress = null;
+    this.fullMs = null;
+    this._bot = null;
+    this._fullRunning = false;
+    this._fullToken = 0;
+    this._fullMaxSteps = 0;
     this.current = null;
     this.currentId = '';
     this.rs = null;
@@ -1109,6 +1204,7 @@ export class RunStudio {
             </select>
           </label>
           <button class="runs-btn is-runall runs-runall" type="button" title="Прогнать все сценарии разом">Прогнать все</button>
+          <button class="runs-btn is-runall runs-runfull" type="button" title="Бот играет все полные смены от старта до экрана результата">Прогнать смены</button>
           <button class="runs-btn runs-anal-toggle" type="button">Анализ</button>
         </div>
         <input class="runs-progress" type="range" min="0" max="1000" value="0" step="1">
@@ -1127,7 +1223,7 @@ export class RunStudio {
           <button class="runs-btn runs-cam" data-cam="top" type="button">сверху</button>
           <button class="runs-btn runs-cam" data-cam="follow" type="button">следить</button>
           <button class="runs-btn runs-cam" data-cam="reset" type="button">сброс</button>
-          <span class="runs-hint">мышь — вращать, ПКМ или Shift+мышь — сдвигать, колесо — приблизить; F3 — студия, H — скрыть панели, Space — пауза, стрелки — кадр</span>
+          <span class="runs-hint">мышь — вращать, ПКМ или Shift+мышь — двигать обзор, колесо — приблизить, двойной клик — вернуть слежение за действием; F3 — студия, H — скрыть панели, Space — пауза, стрелки — кадр</span>
         </div>
       </div>
       <aside class="runs-anal">
@@ -1157,6 +1253,7 @@ export class RunStudio {
     this.loopEl = root.querySelector('.runs-loop');
     this.speedEl = root.querySelector('.runs-speed select');
     this.runAllBtn = root.querySelector('.runs-runall');
+    this.runFullBtn = root.querySelector('.runs-runfull');
     this.analToggleBtn = root.querySelector('.runs-anal-toggle');
     this.progressEl = root.querySelector('.runs-progress');
     this.autoQteEl = root.querySelector('.runs-autoqte');
@@ -1171,7 +1268,7 @@ export class RunStudio {
 
   #buildList() {
     const groups = [];
-    for (const sc of this.scenarios) {
+    for (const sc of this.scenarios.concat(this.fullScenarios)) {
       let g = groups.find((x) => x.name === sc.group);
       if (!g) { g = { name: sc.group, items: [] }; groups.push(g); }
       g.items.push(sc);
@@ -1213,6 +1310,7 @@ export class RunStudio {
     this.loopEl.addEventListener('change', () => { this.loop = this.loopEl.checked; });
     this.speedEl.addEventListener('change', () => { this.speed = Number(this.speedEl.value) || 1; });
     this.runAllBtn.addEventListener('click', () => { this.runAll(); });
+    if (this.runFullBtn) this.runFullBtn.addEventListener('click', () => { this.runFull(); });
     this.analToggleBtn.addEventListener('click', () => this.root.classList.toggle('runs-anal-open'));
     this.autoQteEl.addEventListener('change', () => { this.optAutoQte = this.autoQteEl.checked; });
     this.autoCutEl.addEventListener('change', () => { this.optAutoCutscene = this.autoCutEl.checked; });
@@ -1242,36 +1340,94 @@ export class RunStudio {
       });
     }
 
-    // Свободная камера: перетаскивание мышью вращает вокруг цели, колесо приближает
+    // Свободная камера: ЛКМ — вращать вокруг точки обзора, ПКМ или Shift+ЛКМ — двигать
+    // точку обзора по миру в плоскости кадра, колесо — плавный зум, два пальца — зум и сдвиг
     this.viewportEl.addEventListener('contextmenu', (e) => e.preventDefault());
+    const panBy = (dx, dy) => {
+      const o = this.orbit;
+      // Пока камера следит за действием, сдвиг сначала открепляет её от субъекта
+      if (o.follow) this.#lockFocus();
+      const h = Math.max(1, this.viewportEl.clientHeight || window.innerHeight);
+      const k = (2 * Math.tan(THREE.MathUtils.degToRad(this.optCam.fov / 2)) * o.radius) / h;
+      const cp = Math.cos(o.pitch), sp = Math.sin(o.pitch);
+      // Правый и верхний векторы камеры: обзор уезжает в плоскости кадра и не плывёт при вращении
+      const rx = -Math.cos(o.yaw), rz = -Math.sin(o.yaw);
+      const ux = -Math.sin(o.yaw) * sp, uy = cp, uz = Math.cos(o.yaw) * sp;
+      o.fx = clamp(o.fx + (-rx * dx + ux * dy) * k, -80, 80);
+      o.fy = clamp(o.fy + uy * dy * k, 0.1, 40);
+      o.fz = clamp(o.fz + (-rz * dx + uz * dy) * k, -80, 80);
+    };
     this.viewportEl.addEventListener('pointerdown', (e) => {
       if (this.view !== 'orbit') this.#adoptOrbit();
-      // Правая кнопка или Shift+ЛКМ сдвигают точку обзора вбок (панорама), обычная — вращают
-      this._drag = { x: e.clientX, y: e.clientY, id: e.pointerId, pan: e.button === 2 || e.shiftKey };
+      this._ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
       try { this.viewportEl.setPointerCapture(e.pointerId); } catch { /* нет захвата */ }
+      if (this._ptrs.size === 1) {
+        this._drag = { x: e.clientX, y: e.clientY, id: e.pointerId, pan: e.button === 2 || e.shiftKey };
+        this._pinch = null;
+      } else if (this._ptrs.size >= 2) {
+        const pts = [...this._ptrs.values()];
+        this._drag = null;
+        this._pinch = {
+          dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1,
+          cx: (pts[0].x + pts[1].x) / 2,
+          cy: (pts[0].y + pts[1].y) / 2,
+        };
+      }
     });
     this.viewportEl.addEventListener('pointermove', (e) => {
-      if (!this._drag) return;
+      if (!this._ptrs.has(e.pointerId)) return;
+      this._ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this._pinch && this._ptrs.size >= 2) {
+        const pts = [...this._ptrs.values()];
+        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1;
+        const cx = (pts[0].x + pts[1].x) / 2;
+        const cy = (pts[0].y + pts[1].y) / 2;
+        const p = this._pinch;
+        this.orbit.radius = clamp(this.orbit.radius * (p.dist / dist), 1.8, 18);
+        panBy(cx - p.cx, cy - p.cy);
+        p.dist = dist; p.cx = cx; p.cy = cy;
+        if (this.open) this.#draw();
+        return;
+      }
+      if (!this._drag || this._drag.id !== e.pointerId) return;
       const dx = e.clientX - this._drag.x;
       const dy = e.clientY - this._drag.y;
       this._drag.x = e.clientX;
       this._drag.y = e.clientY;
-      if (this._drag.pan) {
-        const k = 0.012 * Math.max(1.8, this.orbit.radius) / 5.2;
-        this.orbit.pan = clamp(this.orbit.pan - dx * k, -14, 14);
-      } else {
+      if (!dx && !dy) return;
+      if (this._drag.pan) panBy(dx, dy);
+      else {
         this.orbit.yaw -= dx * 0.008;
         this.orbit.pitch = clamp(this.orbit.pitch + dy * 0.006, -0.2, 1.35);
       }
+      if (this.open) this.#draw();
     });
-    const endDrag = () => { this._drag = null; };
+    const endDrag = (e) => {
+      const id = e && e.pointerId;
+      if (id != null) this._ptrs.delete(id); else this._ptrs.clear();
+      if (this._ptrs.size === 1) {
+        const [pid, p] = [...this._ptrs.entries()][0];
+        this._drag = { x: p.x, y: p.y, id: pid, pan: false };
+      } else {
+        this._drag = null;
+      }
+      if (this._ptrs.size < 2) this._pinch = null;
+    };
     this.viewportEl.addEventListener('pointerup', endDrag);
     this.viewportEl.addEventListener('pointercancel', endDrag);
     this.viewportEl.addEventListener('wheel', (e) => {
       e.preventDefault();
       if (this.view !== 'orbit') this.#adoptOrbit();
-      this.orbit.radius = clamp(this.orbit.radius * (1 + Math.sign(e.deltaY) * 0.08), 1.8, 18);
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+      const dy = clamp((e.deltaY || 0) * unit, -400, 400);
+      this.orbit.radius = clamp(this.orbit.radius * Math.exp(dy * 0.0012), 1.8, 18);
+      if (this.open) this.#draw();
     }, { passive: false });
+    this.viewportEl.addEventListener('dblclick', (e) => {
+      e.preventDefault();
+      this.#camPreset('follow');
+      this.#toast('Камера снова следит за действием');
+    });
 
     window.addEventListener('resize', () => { if (this.open) this.#draw(); });
 
@@ -1369,19 +1525,36 @@ export class RunStudio {
     return t;
   }
 
+  /** Зафиксировать текущую точку действия как мировую и открепить камеру от слежения. */
+  #lockFocus() {
+    const t = this.#orbitTarget();
+    this.orbit.fx = t.x;
+    this.orbit.fy = t.y;
+    this.orbit.fz = t.z;
+    this.orbit.follow = false;
+  }
+
   #applyOrbit() {
     const cam = this.optCam;
-    const t = this.#orbitTarget();
-    const yaw = this.orbit.yaw;
-    const pitch = this.orbit.pitch;
-    const r = this.orbit.radius;
+    const subj = this.#orbitTarget();
+    const o = this.orbit;
+    const yaw = o.yaw;
+    const pitch = o.pitch;
+    const r = o.radius;
     const cp = Math.cos(pitch);
     const sp = Math.sin(pitch);
     const rx = -Math.cos(yaw);
     const rz = -Math.sin(yaw);
-    const tx = t.x + rx * this.orbit.pan;
-    const ty = t.y;
-    const tz = t.z + rz * this.orbit.pan;
+    let tx, ty, tz;
+    if (o.follow || !Number.isFinite(o.fx) || !Number.isFinite(o.fz)) {
+      tx = subj.x; ty = subj.y; tz = subj.z;
+      o.fx = tx; o.fy = ty; o.fz = tz;
+      o.pan = 0;
+    } else {
+      tx = o.fx; ty = o.fy; tz = o.fz;
+      // Горизонтальный сдвиг обзора от субъекта — для сводки и тестов
+      o.pan = clamp((tx - subj.x) * rx + (tz - subj.z) * rz, -40, 40);
+    }
     cam.position.set(
       tx + Math.sin(yaw) * cp * r,
       Math.max(0.2, ty + sp * r),
@@ -1416,8 +1589,9 @@ export class RunStudio {
     this.orbit.yaw = Math.atan2(dx, -dz);
     this.orbit.pitch = clamp(Math.asin(clamp(dy / r, -1, 1)), -0.2, 1.35);
     this.orbit.radius = clamp(r, 1.8, 18);
-    // Сдвиг вдоль правого вектора камеры: панорама сохраняется при переходе в орбиту
-    this.orbit.pan = clamp(dx * -Math.cos(this.orbit.yaw) + dz * -Math.sin(this.orbit.yaw), -14, 14);
+    this.orbit.pan = 0;
+    this.orbit.follow = true;
+    this.orbit.fx = t.x; this.orbit.fy = t.y; this.orbit.fz = t.z;
     for (const b of this.root.querySelectorAll('.runs-view')) b.classList.toggle('is-active', b.dataset.view === 'orbit');
   }
 
@@ -1426,14 +1600,16 @@ export class RunStudio {
     const p = g.player;
     const face = p ? p.yaw : 0;
     if (this.view !== 'orbit') this.#adoptOrbit();
+    // Любой пресет возвращает камеру к слежению за действием и сбрасывает ручной сдвиг
+    this.orbit.follow = true;
+    this.orbit.pan = 0;
     if (name === 'front') this.orbit.yaw = -face;
     else if (name === 'three') this.orbit.yaw = -face + 0.6;
     else if (name === 'side') this.orbit.yaw = -face - Math.PI / 2;
     else if (name === 'back') this.orbit.yaw = -face + Math.PI;
     else if (name === 'top') this.orbit.pitch = 1.1;
     else if (name === 'follow') {
-      // «Следить»: центрируем камеру на действии и сбрасываем панораму
-      this.orbit.pan = 0;
+      // «Следить»: центрируем камеру на действии и сбрасываем ручной сдвиг
       this.orbit.pitch = clamp(this.orbit.pitch, 0.08, 0.9);
       if (this.view !== 'orbit') this.setView('orbit');
     }
@@ -1441,7 +1617,7 @@ export class RunStudio {
       this.orbit.yaw = -face + 0.6;
       this.orbit.pitch = 0.24;
       this.orbit.radius = 5.2;
-      this.orbit.pan = 0;
+      if (this.view !== 'orbit') this.setView('orbit');
     }
     this.#draw();
   }
@@ -1511,11 +1687,14 @@ export class RunStudio {
       events: [],
       mainCroc: null,
       qteCroc: null,
+      full: null,
     };
   }
 
   select(id) {
-    const sc = this.scenarios.find((s) => s.id === id) || this.scenarios[0];
+    if (this._bot) { try { this._bot.detach(); } catch { /* уже снят */ } this._bot = null; }
+    const all = this.scenarios.concat(this.fullScenarios);
+    const sc = all.find((s) => s.id === id) || this.scenarios[0];
     if (!sc) return;
     const g = this.game;
     this.currentId = sc.id;
@@ -1564,7 +1743,10 @@ export class RunStudio {
     this.orbit.pitch = sc.cam && sc.cam.pitch != null ? sc.cam.pitch : 0.24;
     this.orbit.radius = sc.cam && sc.cam.radius != null ? sc.cam.radius : 5.2;
     this.orbit.pan = 0;
+    this.orbit.follow = true;
     this._drag = null;
+    this._ptrs.clear();
+    this._pinch = null;
     this.#syncUi();
     this.#renderAnal();
     this.#draw();
@@ -1601,6 +1783,8 @@ export class RunStudio {
 
   close() {
     if (!this.open) return;
+    this._fullToken++;
+    if (this._bot) { try { this._bot.detach(); } catch { /* уже снят */ } this._bot = null; }
     const g = this.game;
     this.open = false;
     this._drag = null;
@@ -2089,6 +2273,88 @@ export class RunStudio {
     return out;
   }
 
+  /** Прогнать все полные смены (бот играет каждую до экрана результата). */
+  runFull() {
+    if (this._fullRunning) return Promise.resolve(this.fullReports || []);
+    const wasOpen = this.open;
+    const keep = this.currentId;
+    if (!wasOpen) this.openStudio(keep || undefined);
+    const token = ++this._fullToken;
+    this._fullRunning = true;
+    this.paused = true;
+    const out = [];
+    this.fullReports = out;
+    this.fullProgress = { done: 0, total: this.fullScenarios.length };
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const list = this.fullScenarios;
+    let idx = -1;
+    let curSc = null;
+    let guard = 0;
+    const store = (sc) => {
+      const rep = this.report();
+      if (!rep) return;
+      out.push(rep);
+      this.results[sc.id] = { checks: rep.checks, passed: rep.summary.passed, total: rep.summary.total, failed: rep.summary.failed, at: Date.now() };
+      this.fullProgress.done = out.length;
+    };
+    return new Promise((resolve) => {
+      const finish = () => {
+        this.fullMs = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
+        this._fullRunning = false;
+        if (this._bot) { try { this._bot.detach(); } catch { /* уже снят */ } this._bot = null; }
+        if (wasOpen) {
+          this.open = true;
+          const back = keep || (this.scenarios[0] && this.scenarios[0].id);
+          if (back) this.select(back);
+          this.tab = 'summary';
+          for (const t of this.root.querySelectorAll('.runs-tab')) t.classList.toggle('is-active', t.dataset.tab === 'summary');
+          this.#syncUi();
+          this.#renderAnal();
+        } else {
+          this.close();
+        }
+        resolve(out);
+      };
+      const slice = () => {
+        if (token !== this._fullToken || !this.open) { this._fullRunning = false; resolve(out); return; }
+        const slice0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        for (;;) {
+          if (!curSc || !this.rs || this.rs.ended) {
+            if (curSc) store(curSc);
+            idx++;
+            if (idx >= list.length) { finish(); return; }
+            curSc = list[idx];
+            this.open = true;
+            this.select(curSc.id);
+            this.paused = true;
+            guard = 0;
+            this._fullMaxSteps = Math.round(60 * (curSc.dur || 360)) + 240;
+            continue;
+          }
+          if (guard >= this._fullMaxSteps) {
+            // Смена не дошла до конца за отведённое время: отчёт сохраняем как есть, проверки покажут причину
+            this.rs.ended = true;
+            this.results[this.currentId] = this.#runChecks(this.rs, curSc);
+            continue;
+          }
+          this.#stepOnce(false);
+          guard++;
+          const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          if (now - slice0 > 45) {
+            this.#syncUi();
+            requestAnimationFrame(slice);
+            return;
+          }
+        }
+      };
+      slice();
+    });
+  }
+
+  fullList() {
+    return this.fullScenarios.map((s) => ({ id: s.id, title: s.title, group: s.group, mode: s.mode || 'normal', dur: s.dur || 360 }));
+  }
+
   // ---------- Интерфейс ----------
   #syncUi() {
     if (!this.current) return;
@@ -2116,6 +2382,11 @@ export class RunStudio {
       const fail = !!(res && res.passed !== res.total);
       b.classList.toggle('is-pass', pass);
       b.classList.toggle('is-fail', fail);
+    }
+    if (this.runFullBtn) {
+      const fp = this.fullProgress;
+      this.runFullBtn.disabled = !!this._fullRunning;
+      this.runFullBtn.textContent = this._fullRunning && fp ? 'Смены ' + fp.done + '/' + fp.total : 'Прогнать смены';
     }
     const app = this.game.app || document.getElementById('app');
     if (app) {
@@ -2161,7 +2432,7 @@ export class RunStudio {
       ['Режим игры', sc.mode || 'normal'],
       ['Время', `${fmt(rep.time)} / ${fmt(rep.dur)} с`],
       ['Состояние', `${rep.state.mode}${rep.paused ? ' · пауза' : ''}${rep.ended ? ' · завершён' : ''}`],
-      ['Камера', this.view === 'orbit' ? `свободная (yaw ${fmt(this.orbit.yaw)}, pitch ${fmt(this.orbit.pitch)}, r ${fmt(this.orbit.radius)}${this.orbit.pan ? `, сдвиг ${fmt(this.orbit.pan)}` : ''})` : this.view === 'operator' ? 'оператор' : 'игра'],
+      ['Камера', this.view === 'orbit' ? `свободная (${this.orbit.follow ? 'следит за действием' : 'ручной обзор'}, yaw ${fmt(this.orbit.yaw)}, pitch ${fmt(this.orbit.pitch)}, r ${fmt(this.orbit.radius)}${!this.orbit.follow ? `, сдвиг ${fmt(this.orbit.pan)}` : ''})` : this.view === 'operator' ? 'оператор' : 'игра'],
     ])}</div>`);
     parts.push(`<div class="runs-sec"><h4>Запись ролика</h4>${kv([
       ['Идёт запись', rep.state.recorder ? 'да' : 'нет'],
@@ -2216,11 +2487,22 @@ export class RunStudio {
         this.allReports.map((r) => `<div class="runs-all-row ${r && r.summary.passed === r.summary.total ? 'is-ok' : 'is-bad'}"><span>${esc(r ? r.scenario.id : '?')}</span><span>${r ? `${r.summary.passed}/${r.summary.total}` : '—'}</span></div>`).join('')
       }</div>`);
     }
+    if (this.fullReports && this.fullReports.length) {
+      const total = this.fullReports.length;
+      const okN = this.fullReports.filter((r) => r && r.summary.total > 0 && r.summary.passed === r.summary.total).length;
+      const fp = this.fullProgress;
+      parts.push('<div class="runs-sec"><h4>Полные смены: ' + okN + '/' + total + ' пройдено' + (this.fullMs != null ? ' · ' + this.fullMs + ' мс' : '') + (fp ? ' · ' + fp.done + '/' + fp.total : '') + '</h4>' + this.fullReports.map((r) => '<div class="runs-all-row ' + (r && r.summary.passed === r.summary.total ? 'is-ok' : 'is-bad') + '"><span>' + esc(r ? r.scenario.id : '?') + '</span><span>' + (r ? r.summary.passed + '/' + r.summary.total : '—') + '</span></div>').join('') + '</div>');
+    }
     body.innerHTML = parts.join('');
   }
 
   tick(dt) {
     if (!this.open) return;
+    if (this._fullRunning) {
+      this.#draw();
+      this.#syncUi();
+      return;
+    }
     const rs = this.rs;
     const sc = this.current;
     if (rs && sc) {
@@ -2300,6 +2582,9 @@ export class RunStudio {
       ended: !!(this.rs && this.rs.ended),
       results: Object.fromEntries(Object.entries(this.results).map(([k, v]) => [k, { passed: v.passed, total: v.total, failed: v.failed }])),
       allReports: this.allReports ? this.allReports.map((r) => r && ({ id: r.scenario.id, passed: r.summary.passed, total: r.summary.total, failed: r.summary.failed })) : null,
+      fullReports: this.fullReports ? this.fullReports.map((r) => r && ({ id: r.scenario.id, passed: r.summary.passed, total: r.summary.total, failed: r.summary.failed })) : null,
+      fullRunning: !!this._fullRunning,
+      fullProgress: this.fullProgress ? { ...this.fullProgress } : null,
     };
   }
 
@@ -2314,6 +2599,8 @@ export class RunStudio {
       advance: (seconds, draw = false) => self.advance(seconds, draw),
       report: () => self.report(),
       runAll: () => self.runAll(),
+      runFull: () => self.runFull(),
+      fullList: () => self.fullList(),
       pause: () => self.pause(),
       play: () => self.play(),
       setSpeed: (v) => self.setSpeed(v),

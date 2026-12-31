@@ -412,16 +412,6 @@ button {
   box-shadow: 0 0 8px #8fb0ff;
 }
 
-.stealth-hud.is-sneak {
-  color: #9ff0d8;
-  border-color: rgba(120, 230, 200, 0.55);
-}
-
-.stealth-hud.is-sneak i {
-  background: #7bf0c8;
-  box-shadow: 0 0 9px #7bf0c8;
-}
-
 .stealth-hud.is-noise {
   color: #ffb28a;
   border-color: rgba(255, 140, 100, 0.62);
@@ -2888,18 +2878,6 @@ html[lang='be'] .logo {
   animation: qte-key-pulse 0.34s ease-in-out infinite alternate;
 }
 
-.mobile-btn--sneak {
-  grid-area: 1 / 1;
-  background: linear-gradient(180deg, #9fb4e8, #7f9be0);
-  box-shadow: 0 4px 0 #3a4f8f, 0 8px 16px rgba(0, 0, 0, 0.3);
-  color: #1a1f3a;
-}
-
-.mobile-btn--sneak.is-active {
-  background: linear-gradient(180deg, #8ff0d0, #4fd1b0);
-  box-shadow: 0 0 0 3px rgba(140, 255, 220, 0.55), 0 4px 0 #1a6b5e;
-}
-
 /* ============ HUD на телефоне ============ */
 
 #app.is-mobile .hud { padding: 8px; }
@@ -3892,20 +3870,6 @@ a.title-kicker:hover {
 .stealth-hud i {
   width: 11px;
   height: 11px;
-}
-
-.stealth-hud.is-sneak {
-  color: #05231c;
-  background: linear-gradient(180deg, #8ff5da, #3fd3b4);
-  border-color: #d6fff4;
-  transform: scale(1.08);
-  box-shadow: 0 10px 28px rgba(40, 220, 180, 0.4), 0 0 0 4px rgba(80, 240, 200, 0.22);
-  text-shadow: none;
-}
-
-.stealth-hud.is-sneak i {
-  background: #04382c;
-  box-shadow: none;
 }
 
 .stealth-hud.is-noise {

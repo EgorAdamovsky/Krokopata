@@ -76,7 +76,6 @@ export function createViewmodelAnimator() {
   let heapScale = 0;
   let poopLoaded = false;
   let eggLoaded = false;
-  let sneakCur = 0;
   let carryCur = 0;
   let counterT = -1;
   let stinkT = 0;
@@ -113,7 +112,6 @@ export function createViewmodelAnimator() {
       heapScale = 0;
       digAnimT = -1;
       digDur = SAND.digTime;
-      sneakCur = 0;
       carryCur = 0;
       counterT = -1;
       poopLoaded = false;
@@ -160,8 +158,6 @@ export function createViewmodelAnimator() {
       const swayY = clamp(state.swayY ?? 0, -28, 28);
       const lowHealth = clamp(state.lowHealth ?? 0, 0, 1);
       const sandLoad = state.sandLoad !== undefined ? clamp(state.sandLoad, 0, 1) : 0;
-      const sneakTarget = state.sneaking ? clamp(state.sneaking, 0, 1) : 0;
-      sneakCur += (sneakTarget - sneakCur) * (1 - Math.exp(-dt * 10));
       if (poopLoaded) stinkT += dt;
       if (state.counter) counterT = 0.24;
       if (counterT >= 0) {
@@ -352,16 +348,6 @@ export function createViewmodelAnimator() {
         _pos.x += 0.1 * s + shake * 0.05;
         _pos.z += 0.1 * s;
         _euler.set((0.42 * s + shake * 0.09) * 1, 0, (-0.38 * s + shake * 0.12), 'XYZ');
-        _twist.setFromEuler(_euler);
-        _qa.multiply(_twist);
-      }
-
-      // Стелс: лопата опускается ниже и прижимается к корпусу, силуэт становится ниже
-      if (sneakCur > 0.001) {
-        _pos.y -= 0.2 * sneakCur;
-        _pos.x += 0.035 * sneakCur;
-        _pos.z += 0.07 * sneakCur;
-        _euler.set(0.12 * sneakCur, 0, 0.16 * sneakCur, 'XYZ');
         _twist.setFromEuler(_euler);
         _qa.multiply(_twist);
       }

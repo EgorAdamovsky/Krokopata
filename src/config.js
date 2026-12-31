@@ -92,13 +92,10 @@ export const SAND = {
   throwNoise: 1.6,
 };
 
-// Стелс: Shift, присесть и красться. Ночью тихий бонк спящего даёт двойной урон.
+// Ночь: спящие крокодилы и шум. Тихий бонк спящего даёт двойной урон.
 export const NIGHT = {
-  sneakSpeed: 1.9,
-  crouchEye: 0.54,
-  crouchFov: 5,
-  crouchLerp: 13,
-  wakeSneak: 1.5,
+  // В селфи-режиме герой крадётся к спящему сам, без отдельной клавиши: тихий радиус пробуждения
+  wakeQuiet: 1.5,
   wakeNormal: 6.2,
   behindFactor: 0.5,
   stirTime: 0.7,
