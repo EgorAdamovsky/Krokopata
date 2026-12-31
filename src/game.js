@@ -179,6 +179,8 @@ const EGG_THROW_COS = 0.85;
 const EGG_FLIGHT_MIN = 0.34;
 const EGG_FLIGHT_MAX = 0.72;
 const _eggTarget = new THREE.Vector3();
+const _eggAnchorPos = new THREE.Vector3();
+const _eggAnchorQuat = new THREE.Quaternion();
 const EGG_CARRY_X = 0.223;
 const EGG_CARRY_Y = -0.143;
 const EGG_CARRY_Z = -1.055;
@@ -922,6 +924,7 @@ export class Game {
     this.eggMouseDX = 0;
     this.eggCarryT = 0;
     if (this.eggCarryRig) this.eggCarryRig.visible = false;
+    this.viewmodel?.setEggLoaded?.(false);
     if (this.dom?.eggHud) this.dom.eggHud.classList.add('hidden');
     this.eggNest = null;
     this.eggs = [];
@@ -954,7 +957,8 @@ export class Game {
     const nestPos = this.eggNestPos || (this.eggNestPos = this.pickEggNest());
     const nx = nestPos.x;
     const nz = nestPos.z;
-    const count = Math.min(3 + this.shift + Math.floor((this.streak || 0) / 2), 8);
+    // В режиме яиц всегда ровно три яйца в кладке: не больше и не меньше
+    const count = 3;
     const group = new THREE.Group();
     group.position.set(nx, 0, nz);
 
@@ -1121,6 +1125,7 @@ export class Game {
     this.eggMouseDX = 0;
     this.eggCarryT = 0;
     if (this.eggCarryRig) this.eggCarryRig.visible = false;
+    this.viewmodel?.setEggLoaded?.(false);
     e.state = 'flying';
     e.alive = true;
     const g = e.group;
@@ -1251,17 +1256,30 @@ export class Game {
     }
     const rig = this.eggCarryRig;
     if (rig && rig.visible) {
-      const bob = p.bobPhase || 0;
-      const sf = p.speedFactor || 0;
-      rig.position.set(
-        EGG_CARRY_X + Math.sin(bob) * 0.008 * sf,
-        EGG_CARRY_Y + Math.abs(Math.sin(bob)) * 0.018 * sf,
-        EGG_CARRY_Z
-      );
-      rig.rotation.z = -this.eggTilt * 0.72;
-      rig.rotation.x = -0.12 + Math.cos(bob * 2) * 0.05 * sf;
       if (this.carriedEgg && this.carriedEgg.group) this.carriedEgg.group.rotation.y += dt * 0.25;
     }
+  }
+
+  /**
+   * Яйцо едет на настоящем штыке лопаты: каждый кадр риг ставится в точку
+   * на лице штыка (пространство камеры), поэтому яйцо качается вместе с
+   * лопатой, а не висит в фиксированной точке перед глазами.
+   */
+  syncEggCarry() {
+    const rig = this.eggCarryRig;
+    if (!rig || !rig.visible || !this.carriedEgg) return;
+    const vm = this.viewmodel;
+    if (!vm || typeof vm.getEggAnchor !== 'function') return;
+    vm.getEggAnchor(_eggAnchorPos, _eggAnchorQuat);
+    const p = this.player;
+    const bob = p.bobPhase || 0;
+    const sf = p.speedFactor || 0;
+    rig.position.copy(_eggAnchorPos);
+    rig.quaternion.copy(_eggAnchorQuat);
+    // Яйцо наклоняется относительно штыка: влево-вправо вокруг черенка и чуть
+    // вперёд-назад от шага, как живое яйцо на ладони
+    rig.rotateY(-this.eggTilt * 0.72);
+    rig.rotateX(-0.1 + Math.cos(bob * 2) * 0.05 * sf);
   }
 
   updateEggHud() {
@@ -1324,12 +1342,15 @@ export class Game {
     this.eggDriftPh = rand(0, Math.PI * 2);
     const rig = this.ensureEggCarryRig();
     e.group.parent?.remove(e.group);
-    e.group.position.set(0, -0.2, 0);
-    e.group.rotation.set(0, rand(0, Math.PI * 2), 0);
+    // Яйцо стоит на лице штыка: локальный +Y яйца (его длинная ось) смотрит
+    // по нормали штыка (+Z рига), низом касаясь стали
+    e.group.position.set(0, 0, 0.01);
+    e.group.rotation.set(Math.PI / 2, 0, rand(0, Math.PI * 2));
     if (e.ring) e.ring.visible = false;
     rig.add(e.group);
     rig.visible = true;
-    rig.rotation.set(0, 0, 0);
+    this.viewmodel.setEggLoaded(true);
+    this.syncEggCarry();
     this.eggCollectCd = 0.35;
     this.viewmodel.startDig(0.22);
     this.sound.play('swing', { vol: 0.26, rate: 0.9, minGap: 0 });
@@ -1412,6 +1433,7 @@ export class Game {
     e.alive = false;
     e.group.parent?.remove(e.group);
     if (this.eggCarryRig) this.eggCarryRig.visible = false;
+    this.viewmodel?.setEggLoaded?.(false);
     this.eggTilt = 0;
     this.eggTiltV = 0;
     this.eggMouseDX = 0;
@@ -2058,6 +2080,7 @@ export class Game {
       },
       onWindup: (c) => {
         if (this.mode === 'playing') this.sound.play('hiss', { vol: 1.0, rate: rand(0.9, 1.02), minGap: 0, pos: c });
+        this.handleWindup(c);
       },
       onSnap: (c) => {
         if (this.mode === 'playing') this.sound.play('snap', { vol: 1.0, minGap: 0, pos: c });
@@ -3287,7 +3310,7 @@ export class Game {
     this.commitShiftStats(false);
     this.runBest = this.recordBest();
     this.sound.setDuck(0.4);
-    this.sound.play('hurt', { vol: 1, rate: 0.82, minGap: 0, pos: { x: this.player.x, y: 1.2, z: this.player.z } });
+    // Звук смертельного укуса уже сыграл в handleBite (synthBiteHero); второй вскрик не нужен
 
     // Гибель пишется в ролик до конца: друг ругается, убегает, а если за ним
     // гонится крокодил, может и сам попасть в пасть.
@@ -3299,6 +3322,9 @@ export class Game {
     }
     this.deathBiteT = -1;
     this.deathEater = null;
+    // При гибели оператор скажет ровно одну (случайную) из заготовленных фраз, а не все
+    this._deathLineIdx = Math.floor(Math.random() * DEATH_LINES.length);
+    this._deathLineSaid = false;
     // Двое-трое ближайших сухопутных крокодилов (кроме того, что погнался за оператором)
     // остаются у тела и рвут героя на части после приземления
     if (land.length > 1) {
@@ -3542,10 +3568,9 @@ export class Game {
     // Укус засчитывается в середине выпада: biteResolved встаёт не на первом кадре
     const bitNow = e.state === 'lunge' && e.biteResolved;
     if (bitNow && !this._eaterBit) {
-      // Крокодил добрался до оператора
+      // Крокодил добрался до оператора: тот же сочный укус, но ниже тоном
       this.deathBiteT = this.deathT;
-      this.sound.play('snap', { vol: 1, rate: 0.78, minGap: 0, pos: e });
-      this.sound.play('hurt', { vol: 0.95, rate: 1.25, minGap: 0, pos: f });
+      this.sound.synthBiteHero({ vol: 0.9, rate: 0.82, pos: e });
       this.pushChat(TEXTS.death.operatorEaten, true);
     }
     this._eaterBit = bitNow;
@@ -5322,11 +5347,29 @@ export class Game {
     return croc.willLungeBite(p.x, p.z);
   }
 
-  /** Запуск QTE на уже замершего в выпаде крокодила: слоу-мо, камера, полоса. */
+  /** Крокодил начал замах. В записи ролика слоу-мо нет, поэтому полоса уворота
+   *  открывается уже на замахе: бегунок доходит до зоны как раз к выпаду, а сам
+   *  крокодил идёт в реальном времени, без заморозки в выпаде. */
+  handleWindup(croc) {
+    if (this.mode !== 'playing') return;
+    const recNow = !!(this.recorder && this.recorder.recording);
+    if (!recNow) return;
+    if (this.qte || this.slowmoCd > 0) return;
+    if (!this.lungeThreatens(croc)) return;
+    this.beginLungeQte(croc);
+  }
+
+  /** Запуск QTE на крокодиле: слоу-мо, камера, полоса (в записи — с замаха, без замедления). */
   beginLungeQte(croc) {
-    this.slowmoT = SLOWMO.duration;
-    this.slowmoCd = SLOWMO.cooldown;
-    if (this.app) this.app.classList.add('is-slowmo');
+    const recNow = !!(this.recorder && this.recorder.recording);
+    if (recNow) {
+      // В записи с оператора замедления и вспышек слоу-мо нет: только короткая пауза
+      this.slowmoCd = 0.35;
+    } else {
+      this.slowmoT = SLOWMO.duration;
+      this.slowmoCd = SLOWMO.cooldown;
+      if (this.app) this.app.classList.add('is-slowmo');
+    }
     // Импульс камеры, дрожь и вспышка фокуса
     this.fovPunch += 11;
     this.trauma = Math.min(1, this.trauma + 0.34);
@@ -5342,18 +5385,26 @@ export class Game {
   /** Бросок крокодила вблизи: время почти встаёт, камера наезжает, чтобы игрок успел среагировать. */
   handleLunge(croc) {
     if (this.mode !== 'playing') return;
+    const recNow = !!(this.recorder && this.recorder.recording);
+    // QTE на этого крокодила уже открыто (в записи — ещё на замахе): второй раз не запускаем
+    if (this.qte && this.qte.croc === croc) return;
     if (!this.lungeThreatens(croc)) return;
-    // Полоса уже идёт или ещё держится пауза после прошлой: крокодил не кусает молча,
-    // а замирает в выпаде и ждёт своей очереди (см. updateQteQueue и holdLunge)
     if (this.qte || this.slowmoCd > 0) {
-      if (!this._qtePending.includes(croc)) this._qtePending.push(croc);
+      if (!recNow && !this._qtePending.includes(croc)) this._qtePending.push(croc);
       return;
     }
+    // В записи QTE возможно только с замаха: если полоса не успела открыться, крокодил
+    // просто кусает, как обычная атака, без слоу-мо и заморозки задним числом
+    if (recNow) return;
     this.beginLungeQte(croc);
   }
 
   /** Очередь выпадов: отцепляет тех, кто уже не опасен, и запускает QTE следующему. */
   updateQteQueue() {
+    if (this.recorder && this.recorder.recording) {
+      if (this._qtePending.length) this._qtePending.length = 0;
+      return;
+    }
     if (!this._qtePending.length) return;
     for (let i = this._qtePending.length - 1; i >= 0; i--) {
       const c = this._qtePending[i];
@@ -5397,6 +5448,19 @@ export class Game {
     q.window = cfg.window;
     q.z0 = cfg.zone[0];
     q.z1 = cfg.zone[1];
+    // В записи первая полоса стартует с замаха крокодила: подгоняем бегунок так, чтобы
+    // зона заканчивалась ровно к началу выпада (укус случается уже через пару кадров после него)
+    if (q.phase === 1 && q.rec && q.croc) {
+      const W = Math.max(0.2, q.croc.windupTime || 1);
+      let win = SLOWMO.dodge.window;
+      let delay = W - q.z1 * win;
+      if (delay < SLOWMO.dodge.delay) {
+        delay = SLOWMO.dodge.delay;
+        win = Math.max(0.32, (W - delay) / q.z1);
+      }
+      q.delay = delay;
+      q.window = win;
+    }
     // Каждая фаза начинается с чистого таймера: иначе вторая полоса стартует уже за серединой
     q.t = 0;
     q.lock = 0;
@@ -5422,8 +5486,11 @@ export class Game {
   startQte(croc) {
     const d = this.dom;
     if (!d.qteOverlay) return;
+    const recNow = !!(this.recorder && this.recorder.recording);
     this.qte = {
       croc,
+      // В записи QTE идёт в реальном времени: с замаха, без слоу-мо и заморозки крокодила
+      rec: recNow,
       phase: 1,
       t: 0,
       delay: SLOWMO.dodge.delay,
@@ -5466,7 +5533,7 @@ export class Game {
     if (this.app) this.app.classList.add('is-qte');
     this.qteShowPhase();
     this.sound.play('swing', { vol: 0.5, rate: 0.42, minGap: 0, pos: p });
-    this.sound.synthSlowIn({ vol: 0.8 });
+    if (!recNow) this.sound.synthSlowIn({ vol: 0.8 });
     this.clipPulse(0.8, '#00f2ea', 'qte');
     this.operatorSay('qte');
   }
@@ -5539,7 +5606,9 @@ export class Game {
       if (q.finishing <= 0) this.clearQte();
       return;
     }
-    if (!q.croc || q.croc.state !== 'lunge' || q.croc.inPool) {
+    const cst = q.croc ? q.croc.state : '';
+    const crocOk = !!q.croc && !q.croc.inPool && (cst === 'lunge' || (q.rec && (cst === 'windup' || cst === 'recover')));
+    if (!crocOk) {
       this.clearQte();
       return;
     }
@@ -5597,12 +5666,18 @@ export class Game {
     const q = this.qte;
     if (!q || q.stage !== 'bar' || q.failed || q.phase !== 1) return false;
     const croc = q.croc;
-    if (!croc || croc.state !== 'lunge' || croc.inPool) {
+    const cst = croc ? croc.state : '';
+    // В записи полоса уворота заканчивается к началу выпада, поэтому нажать можно ещё
+    // на замахе — крокодил всё равно не укусит: выпад пойдёт в реальном времени мимо
+    const stateOk = cst === 'lunge' || (q.rec && cst === 'windup');
+    if (!croc || !stateOk || croc.inPool) {
       this.clearQte();
       return false;
     }
-    // Укус уже не засчитается: крокодил проскакивает мимо, а герой готовит лопату
+    // Укус уже не засчитается: крокодил проскакивает мимо, а герой готовит лопату.
+    // biteImmune переживает setState('lunge'), который сбрасывает biteResolved
     croc.biteResolved = true;
+    croc.biteImmune = true;
     const p = this.player;
     // Линия атаки: от крокодила к герою. Уходим вбок именно от неё (в сторону q.side)
     // и чуть назад, чтобы пасть пронеслась мимо, а не по тому месту, где стоял герой.
@@ -5708,7 +5783,11 @@ export class Game {
       return false;
     }
     const croc = q.croc;
-    if (!croc || croc.state !== 'lunge' || croc.inPool) {
+    // В записи выпад успевает закончиться, пока горит вторая полоса: бить можно и
+    // по оглушённому промахом крокодилу в «recover», пока он не ушёл в погоню
+    const qst = croc ? croc.state : '';
+    const stateOk = qst === 'lunge' || (q.rec && qst === 'recover');
+    if (!croc || !stateOk || croc.inPool) {
       this.clearQte();
       return false;
     }
@@ -5899,7 +5978,8 @@ export class Game {
     this.fx.sandBurst(mouth, { count: 10, power: 3.4 });
     this.fx.bloodBurst(mouth, new THREE.Vector3(dx, 0.65, dz), p.bites >= 3 ? 16 : 13);
     this.popup(this.frontPopupPos(2.2), TEXTS.popups.bite, 'hurt', TEXTS.popups.damage(damage));
-    this.sound.play('hurt', { vol: 1, minGap: 0, pos: mouth });
+    // Сочный укус: щелчок пасти, вскрик, мокрый чавк, хруст и низкий удар
+    this.sound.synthBiteHero({ vol: 1, pos: mouth });
     // Отлёт: герой не переставляется рывком, а летит спиной назад с затухающей скоростью.
     // Модель со стороны стартует с места укуса и приземляется туда, куда отбросило игрока,
     // а камера от первого лица едет вместе с игроком — без телепорта в момент удара.
@@ -6099,13 +6179,15 @@ export class Game {
     if (this.qte && !this.qte.failed && this.qte.croc) {
       const qst = this.qte.stage;
       // В обычной игре крокодил замирает только пока горит первая полоса: потом мир
-      // и так в слоу-мо. В записи с оператора слоу-мо нет, поэтому в реальном времени
-      // держим его всю полосу (обе фазы) и замах, иначе выпад проскочит до контратаки
+      // и так в слоу-мо. В записи с оператора не замораживаем никого: QTE открывается
+      // с замаха, и выпад с укусом/промахом идёт в реальном времени
       const recNow = !!(this.recorder && this.recorder.recording);
-      const hold = recNow ? (qst === 'bar' || qst === 'swing') : (this.qte.phase === 1 && qst === 'bar');
+      const hold = !recNow && this.qte.phase === 1 && qst === 'bar';
       if (hold) holdLunge.add(this.qte.croc);
     }
-    for (const c of this._qtePending) holdLunge.add(c);
+    if (!(this.recorder && this.recorder.recording)) {
+      for (const c of this._qtePending) holdLunge.add(c);
+    }
     const ctx = {
       playerPos: this.player,
       playerActive,
@@ -7734,7 +7816,7 @@ export class Game {
       dot.className = i === c.index ? 'is-on' : i < c.index ? 'is-done' : '';
       d.csDots.appendChild(dot);
     }
-    d.csNext.innerHTML = `${c.index === c.slides.length - 1 ? TEXTS.cutscenes.go : TEXTS.cutscenes.next} <span class="btn__key">Enter</span>`;
+    d.csNext.textContent = c.index === c.slides.length - 1 ? TEXTS.cutscenes.go : TEXTS.cutscenes.next;
     d.screenCutscene.classList.remove('is-entering');
     void d.screenCutscene.offsetWidth;
     d.screenCutscene.classList.add('is-entering');
@@ -7907,12 +7989,14 @@ export class Game {
       // Селфи: ролика нет, реакция всегда операторская
       const dieHead = this.clipCam === 'head' && this.gameMode !== 'selfie';
       const dieLines = dieHead ? HERO.deathLines : DEATH_LINES;
-      while (this._deathChat < dieLines.length && this.deathT >= dieLines[this._deathChat][0]) {
-        const dieText = dieLines[this._deathChat][1];
+      // Одна случайная реплика гибели, а не весь заготовленный список подряд
+      if (!this._deathLineSaid && dieLines.length && this.deathT >= dieLines[0][0]) {
+        this._deathLineSaid = true;
+        const idx = clamp(this._deathLineIdx | 0, 0, dieLines.length - 1);
+        const dieText = (dieLines[idx] || dieLines[0])[1];
         this.pushChat(dieText, false, dieHead ? HERO.name : TEXTS.death.operatorName);
-        if (dieHead) this._heroSpeak(dieText, 'deathLine', this._deathChat);
-        else this._operatorSpeak(dieText, 'deathLine', this._deathChat);
-        this._deathChat += 1;
+        if (dieHead) this._heroSpeak(dieText, 'deathLine', idx);
+        else this._operatorSpeak(dieText, 'deathLine', idx);
       }
       this.updateDeathFlight(deathSimDt);
       this.world.update(realDt, time);
@@ -7921,22 +8005,10 @@ export class Game {
       this.updateCamera(realDt, time, true);
       this.camera.updateMatrixWorld(true);
       this.updateFriend(realDt, time);
-      // Смена фаз друга: реплики в чат в ключевые моменты
+      // Смена фаз друга: при гибели оператор не выдаёт реплики перелаза
+      // («я на заборе, снимаю!») — в записи гибели звучит только его реплика гибели
       const fp = this.friend ? this.friend._deathPhase : '';
-      if (fp !== this._prevFriendPhase) {
-        if (fp === 'turn') {
-          const ci = this.deathFriendEaten ? 1 : 0;
-          if (dieHead) {
-            const hl = HERO.climbLines[ci] || HERO.climbLines[0];
-            this.pushChat(hl, false, HERO.name);
-            this._heroSpeak(hl, 'climbLine', ci);
-          } else {
-            this.pushChat(TEXTS.tiktok.climbLines[ci], false, TEXTS.tiktok.operatorName);
-            this._operatorSpeak(TEXTS.tiktok.climbLines[ci], 'climbLine', ci);
-          }
-        }
-        this._prevFriendPhase = fp;
-      }
+      if (fp !== this._prevFriendPhase) this._prevFriendPhase = fp;
       // После укуса другу хватает пары секунд на песке, дольше ждать нечего
       // Только пока смерть ещё не дотянулась до этого потолка: иначе deathDur = deathT + fadeT
       // каждый кадр обгоняет deathT и экран «ТЕБЯ СЪЕЛИ» никогда не наступает
@@ -8028,7 +8100,9 @@ export class Game {
     // QTE: если игрок стоял спиной или боком к крокодилу в момент броска, герой
     // плавно разворачивается к пасти, чтобы контратака не пришлась по воздуху.
     // На удержании кадра и промахе доворот не нужен: крокодил уже отлетает
-    const qTurn = !!(this.qte && !this.qte.failed && this.qte.croc && this.qte.croc.state === 'lunge' && !this.qte.croc.inPool &&
+    const qCrocState = this.qte && this.qte.croc ? this.qte.croc.state : '';
+    const qCrocRecOk = !!(this.qte && this.qte.rec && (qCrocState === 'windup' || qCrocState === 'recover'));
+    const qTurn = !!(this.qte && !this.qte.failed && this.qte.croc && (qCrocState === 'lunge' || qCrocRecOk) && !this.qte.croc.inPool &&
       (this.qte.stage === 'bar' || this.qte.stage === 'swing' || this.qte.stage === 'dodged'));
     if (qTurn) {
       const cf = this.qte.croc;
@@ -8042,7 +8116,7 @@ export class Game {
     // в боевой стойке на месте удара, не разворачиваясь вслед за ним
     const holdAim = !!(this.qte && this.qte.stage === 'hold');
     let aimTarget = 0;
-    if (!holdAim && this.qte && !this.qte.failed && this.qte.phase === 2 && this.qte.croc && this.qte.croc.state === 'lunge' && !this.qte.croc.inPool) {
+    if (!holdAim && this.qte && !this.qte.failed && this.qte.phase === 2 && this.qte.croc && (this.qte.croc.state === 'lunge' || (this.qte.rec && this.qte.croc.state === 'recover')) && !this.qte.croc.inPool) {
       const cp = this.qte.croc;
       aimTarget = clamp(wrapAngle(Math.atan2(-(cp.x - this.player.x), -(cp.z - this.player.z)) - this.player.yaw), -0.85, 0.85);
     }
@@ -8147,6 +8221,8 @@ export class Game {
       crouch: this.player.crouch || 0,
       counter: this.counterT > 0 ? 1 : 0,
     });
+    // Яйцо на штыке: после шага анимации лопаты переставляем риг яйца на штык
+    if (this.eggCarryRig && this.eggCarryRig.visible) this.syncEggCarry();
 
     this.camera.updateMatrixWorld(true);
     this.updateFriend(realDt, time);

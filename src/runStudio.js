@@ -102,6 +102,7 @@ function clearCroc(g, c) {
   c.mouthTarget = 0.02;
   c.mouthOpen = 0.02;
   c.biteResolved = false;
+  c.biteImmune = false;
   c.flash = 0;
   c.squash = 0;
   c.hitWhip = 0;
@@ -198,8 +199,12 @@ function setupLunge(rs, S, croc, opts = {}) {
   p.pitch = -0.07;
   const cx = hx - Math.sin(attYaw) * dist;
   const cz = hz - Math.cos(attYaw) * dist;
+  // В записи ролика замедления нет, поэтому QTE открывается ещё на замахе, а крокодил
+  // сам доходит до выпада в реальном времени; без записи (селфи) — как раньше, с выпада
+  const recNow = !!(g.recorder && g.recorder.recording);
+  const windupQte = !!(qte && recNow);
   setupCrocAt(g, c, cx, cz, attYaw, {
-    state: 'lunge',
+    state: windupQte ? 'windup' : 'lunge',
     mouthOpen: 0.94,
     mouthTarget: 0.94,
     attackCooldown: 999,
@@ -209,7 +214,11 @@ function setupLunge(rs, S, croc, opts = {}) {
   rs.mainCroc = c;
   rs.qteCroc = c;
   rs.qte.initialYawErr = Math.abs(wrapAngle(attYaw - p.yaw));
-  if (qte && g.beginLungeQte) g.beginLungeQte(c);
+  if (windupQte) {
+    if (g.handleWindup) g.handleWindup(c);
+  } else if (qte && g.beginLungeQte) {
+    g.beginLungeQte(c);
+  }
   return c;
 }
 
@@ -292,6 +301,9 @@ const SCENARIOS = [
       out.push(chk('Кольца и маркеры QTE скрыты в кадре', rs.probe.ringsHidden > 0, `колец скрыто в ${rs.probe.ringsHidden} кадрах, маркеров в ${rs.probe.markersHidden}`));
       out.push(chk('Крокодил не белеет в кадре', rs.probe.captures > 0 && rs.probe.emissiveRestored >= rs.probe.emissiveLit, `emissive: зажжено ${rs.probe.emissiveLit}, погашено ${rs.probe.emissiveZeroed}, возвращено ${rs.probe.emissiveRestored}`));
       out.push(chk('В записи нет слоу-мо и стоп-кадров', rs.rec.slowFrames === 0 && rs.rec.freezeFrames === 0 && rs.rec.minRatio > 0.999, `слоу-кадров ${rs.rec.slowFrames}, стоп-кадров ${rs.rec.freezeFrames}, min ratio ${rs.rec.minRatio.toFixed(3)}, hitStop-кадров ${rs.rec.hitStopFrames}`));
+      const st = rs.qte.recStates || [];
+      out.push(chk('Крокодил в записи не заморожен: замах → выпад', st.includes('windup') && st.includes('lunge') && (rs.qte.recCrocMove || 0) > 0.5, `состояния ${st.join(' → ') || '—'}, прошёл ${(rs.qte.recCrocMove || 0).toFixed(2)} м`));
+      out.push(chk('В записи нет вспышки и глитча на QTE', (rs.probe.strongFrames || 0) === 0 && (rs.probe.flashMax || 0) < 0.2, `сильных ударов ${rs.probe.strongFrames || 0}, макс. засветка ${(rs.probe.flashMax || 0).toFixed(3)}`));
       return out;
     },
   },
@@ -1778,6 +1790,10 @@ export class RunStudio {
         if (probe.emissiveRestored > 0) rs.probe.emissiveRestored += probe.emissiveRestored;
         rs._probePrev = probe.frames;
       }
+      if (probe.flashMax) rs.probe.flashMax = Math.max(rs.probe.flashMax || 0, probe.flashMax);
+      const strongNow = probe.strongFrames || 0;
+      if (strongNow > (rs._strongPrev || 0)) rs.probe.strongFrames = (rs.probe.strongFrames || 0) + (strongNow - (rs._strongPrev || 0));
+      rs._strongPrev = strongNow;
     }
     // Игрок
     if (p) {
@@ -1808,6 +1824,14 @@ export class RunStudio {
       rs.qte.seen = true;
       const cr = q.croc || rs.qteCroc || rs.mainCroc;
       if (cr) { rs.qte.croc = cr; rs.qteCroc = cr; }
+      // Телеметрия QTE в записи: крокодил должен пройти замах и выпад в реальном времени
+      if (q.rec && fi && fi.recNow && cr) {
+        rs.qte.recFrames = (rs.qte.recFrames || 0) + 1;
+        if (!rs.qte.recCrocStart) rs.qte.recCrocStart = { x: cr.x, z: cr.z };
+        rs.qte.recCrocMove = Math.max(rs.qte.recCrocMove || 0, Math.hypot(cr.x - rs.qte.recCrocStart.x, cr.z - rs.qte.recCrocStart.z));
+        rs.qte.recStates = rs.qte.recStates || [];
+        if (cr.state && !rs.qte.recStates.includes(cr.state)) rs.qte.recStates.push(cr.state);
+      }
       if (q.phase === 2 && !rs.qte.phase2) {
         rs.qte.phase2 = true;
         if (rs.qte.counterHpBefore == null && cr) rs.qte.counterHpBefore = cr.hp;

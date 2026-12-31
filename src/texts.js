@@ -565,7 +565,7 @@ const RU = {
       eggsSuffix: (n) => `Яиц сдано: ${n}.`,
       selfiesSuffix: (n) => `Селфи сделано: ${n}.`,
       streakSuffix: (n) => `Серия побед: ${n}.`,
-      next: (n) => `СЛЕДУЮЩИЙ РОЛИК ${String(n).padStart(2, '0')} ▶ <span class="btn__key">Enter</span>`,
+      next: (n) => `СЛЕДУЮЩИЙ РОЛИК ${String(n).padStart(2, '0')} ▶`,
       stats: {
         time: '⏱ Время',
         views: '👁 Просмотры',
@@ -582,7 +582,7 @@ const RU = {
 
   pause: {
     title: 'ПАУЗА',
-    resumeHtml: '▶ СМОТРЕТЬ <span class="btn__key">Enter</span>',
+    resumeHtml: '▶ СМОТРЕТЬ',
     restart: '↻ ЗАНОВО',
     menu: '🏠 МЕНЮ',
   },
@@ -592,7 +592,6 @@ const RU = {
     title: 'ЭФИР ЗАВЕРШЁН!',
     watch: '📹 ВИДЕО ДЛЯ TIKTOK',
     menu: '🏠 МЕНЮ',
-    nextSuffix: ' <span class="btn__key">Enter</span>',
   },
 
   gameover: {

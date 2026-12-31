@@ -75,6 +75,7 @@ export function createViewmodelAnimator() {
   let idleTime = 0;
   let heapScale = 0;
   let poopLoaded = false;
+  let eggLoaded = false;
   let sneakCur = 0;
   let carryCur = 0;
   let counterT = -1;
@@ -116,6 +117,7 @@ export function createViewmodelAnimator() {
       carryCur = 0;
       counterT = -1;
       poopLoaded = false;
+      eggLoaded = false;
       stinkT = 0;
     },
 
@@ -125,6 +127,12 @@ export function createViewmodelAnimator() {
     setPoopLoaded(v) {
       poopLoaded = !!v;
       if (poopLoaded) stinkT = 0;
+    },
+
+    // Яйцо на штыке: как и говно с песком, лопата поднимает штык «на весу»,
+    // чтобы яйцо стояло на лице штыка, а не висело перед камерой.
+    setEggLoaded(v) {
+      eggLoaded = !!v;
     },
 
     startSwing() { swingT = 0; },
@@ -164,7 +172,7 @@ export function createViewmodelAnimator() {
       // Груз на штыке: лопата сама переходит в позу «на весу», чтобы песок и говно не сыпались
       // Пока идёт замах, груз ещё на штыке: не опускаем лопату до самого выпуска
       const holdCargo = sandT >= 0 && sandT < SAND.release;
-      const carryTarget = sandLoad > 0.05 || poopLoaded || holdCargo ? 1 : 0;
+      const carryTarget = sandLoad > 0.05 || poopLoaded || eggLoaded || holdCargo ? 1 : 0;
       carryCur += (carryTarget - carryCur) * (1 - Math.exp(-dt * 11));
       if (Math.abs(carryCur - carryTarget) < 0.01) carryCur = carryTarget;
       blendPose(_restPos, _restQuat, POSE.idle, POSE.carry, carryCur);

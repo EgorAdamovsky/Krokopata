@@ -2225,3 +2225,30 @@ pm run build ок (3.81 с, предупреждение о размере ча�
 - `live74modes`: 67 PASS, 0 FAIL, `ERRS []`. `live74death`: `gameover`, экран `screenGameover`, `ERRS []`. `live74phone`: PASS, кроме прежнего FAIL `mobile selfie qte dodge no phase2` (`isSuccess null`, не регрессия), `ERRS []`.
 
 Не проверено: звук на слух, реальный телефон/GPU, живой GitHub Pages.
+
+### Заметка 78: яйцо на лопате, звук укуса героя, кнопки без Enter, 3 яйца, оператор при гибели, QTE в записи без слоу-мо и вспышки (31.12.2026)
+
+Запрос пользователя (дословно):
+- «яйцо ненатурально держится на лопате»
+- «нет сочного звука укуса по герою»
+- «почему на некоторых кнопках до сих пор надпись Enter еб твою мать»
+- «надо 3 яйца не больше в режиме яиц»
+- «схуяли оператор выдает вообще все фразы заготовленные под гибель героя? еще и застревает и не убегает»
+- «все равно есть момент со слоу мо на записи и вспышка экрана когда qte начинается - портит всё»
+
+Что сделано:
+- Яйцо на лопате: яйцо больше не висит в фиксированной точке перед камерой (`EGG_CARRY_X/Y/Z`), а привязано к штыку лопаты. `viewmodel.getEggAnchor` отдаёт позицию и кватернион точки на широкой части штыка (`EGG_ANCHOR_LOCAL = (0, 1.27, 0.05)`), `anim/viewmodelAnim.setEggLoaded` включает позу `POSE.carry`, `game.syncEggCarry` после шага анимации переставляет риг яйца на якорь; от мыши яйцо наклоняется вокруг черенка (`rotateY(-eggTilt*0.72)`), при ходьбе покачивается; в `pickupEgg` группа яйца кладётся на штык, при броске/сбросе `setEggLoaded(false)`. CDP-проба `live78eggs`: риг совпадает с якорем (`anchorErr 0`), яйцо на якоре (`eggAnchorErr 0.007 м`), при ходьбе не отрывается, скриншоты просмотрены.
+- Звук укуса по герою: в `audio.js` добавлен `synthBiteHero` (шлепок, чавк, хруст, низкий удар поверх сэмплов); `handleBite` играет его вместо плоского `hurt`, дублирующий `hurt` убран из `startDeath`; укус оператора тоже идёт через `synthBiteHero`.
+- Кнопки: все подсказки `<span class="btn__key">Enter</span>` убраны из `index.html`, `game.js`, `texts.js` и локалей EN/BE; `csNext` ставит текст через `textContent`; мёртвый ключ `resultScreen.nextSuffix` удалён; состояние i18n закреплено `npm run i18n:accept`, `npm run i18n:check` — 0 новых / 0 устаревших.
+- Яйца: `spawnEggs` всегда `count = 3` на любой смене; `live78eggs` (смены 1, 4, 9, 15) — везде 3, старт режима — 3.
+- Оператор при гибели: выдаёт одну случайную реплику гибели (`_deathLineIdx`, `_deathLineSaid`) вместо всего списка; реплики перелаза на фазе `turn` убраны; точку выхода у забора ищет перебором 72 точек периметра (`exitR = FRIEND_BOUND - 0.12`, `dp >= OP_MIN_DIST + 0.6`, штраф за путь через героя), бежит по касательной вокруг героя с доворотом `yaw`. `live78death` (съеден / убежал): фраза гибели одна, `fd >= 7.0` во всех кадрах, выход достигается, `gameover` наступает; `live74death` — `gameover`, `screenGameover`.
+- QTE в записи: полоса уворота открывается на замахе (`handleWindup` из `onWindup`), бегунок доходит до зоны к началу выпада (`qteShowPhase`: `win = SLOWMO.dodge.window`, `delay = W - z1*win`, при `delay < SLOWMO.dodge.delay` — `delay = 0.06`, `win = max(0.32, (W-delay)/z1)`), крокодил и герой идут в реальном времени без заморозки (`holdLunge` и `_qtePending` в записи пусты, `beginLungeQte` не ставит слоу-мо и `is-slowmo` в записи, `synthSlowIn` пропускается); `crocodile.js` получил `biteImmune` (переживает `windup → lunge`), `qteDodgeSuccess`/`qteSuccess`/`updateQte`/`qTurn`/`qteAimCur` учитывают `windup`/`recover` при `q.rec`, `handleLunge` в записи не запускает QTE с выпада; `clip.js` `pulse()` для `qte`/`dodge` даёт только стикер/эмодзи без вспышки, глитча, зума и тряски; `runStudio.js` `setupLunge` в записи ставит крокодила в `windup` и зовёт `handleWindup`, `clearCroc` сбрасывает `biteImmune`; проба записи и сценарий `qte-record` считают `strongFrames`/`flashMax` и `qte.recStates/recCrocMove/recFrames`, добавлены проверки «Крокодил в записи не заморожен: замах → выпад» и «В записи нет вспышки и глитча на QTE».
+
+Проверки (после последних правок):
+- `node --check` game.js, friend.js, audio.js, viewmodel.js, viewmodelAnim.js, texts.js, locales/en.js, locales/be.js, crocodile.js, clip.js, runStudio.js — exit 0; `npm run i18n:check` — 0/0; `voicecheck.mjs` — exit 0 (431 ключ, 254 строки оператора, пропусков 0); `npm run build` — ок; dev 5173 — 200.
+- `live78qte` (покадрово): `qte-record` 16/16, `ERRORS []`: `windup → lunge → recover → stunned` (3.46 м), сильных ударов 0, макс. засветка 0.000, слоу-кадров 0, hitStop-кадров 0, min ratio 1.000, отлёт 2.98 м, HP 100 → 100, HP крокодила 3 → 2. Кадры клипа просмотрены: без засветки/глитча, виден стикер «ЩУСТРО!».
+- `live76a`: `runAll` из закрытой студии 26/26 (32.4 с) с восстановлением состояния, `qte-record` 16/16; `live75b`: 26/26 (82.5 с, все пишущие сценарии без слоу/стоп/hit-stop кадров), `live75d`: ок, ошибок 0.
+- `live74modes`: PASS, `FAILS []`, `ERRS []`; `live74death`: `gameover`, `screenGameover`, `ERRS []`; `live74phone`: PASS, кроме прежнего FAIL `mobile selfie qte dodge no phase2` (`isSuccess null`, описан в заметке 74, не регрессия), `ERRS []`.
+- `live78eggs`: 3 яйца на всех проверенных сменах; яйцо на якоре штыка, наклон от мыши и ходьба — по скриншотам и геометрии. `live78death`: одна реплика гибели в каждом случае, `fd >= 7.0` везде.
+
+Не проверено: звук на слух (только синтез/ключи и `voicecheck`), реальный телефон/GPU, живой GitHub Pages.

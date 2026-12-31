@@ -6,6 +6,9 @@ import { createViewmodelAnimator } from './anim/viewmodelAnim.js';
 
 const SHOVEL_SCALE = 0.58;
 const SAND_DUR = SAND.throwDur;
+// Точка на лице штыка (в локальных координатах модели лопаты, до масштаба),
+// где стоит яйцо: центр широкой части штыка, чуть выше настила. Штык смотрит +Z.
+const EGG_ANCHOR_LOCAL = new THREE.Vector3(0, 1.27, 0.05);
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -123,6 +126,10 @@ export function createViewmodel(camera) {
       poopHeap.visible = anim.poopLoaded;
     },
 
+    setEggLoaded(v) {
+      anim.setEggLoaded(v);
+    },
+
     reset() {
       anim.reset();
       poopHeap.visible = false;
@@ -160,6 +167,14 @@ export function createViewmodel(camera) {
       camera.updateMatrixWorld(true);
       root.updateMatrixWorld(true);
       return sandTip.getWorldPosition(out);
+    },
+
+    // Точка на штыке для яйца в пространстве камеры: яйцо должно лежать ровно на лопате
+    // и ехать вместе с ней при покачивании, замахе и копании.
+    getEggAnchor(outPos, outQuat) {
+      outPos.copy(EGG_ANCHOR_LOCAL).multiplyScalar(SHOVEL_SCALE).applyQuaternion(shovel.quaternion).add(shovel.position);
+      if (outQuat) outQuat.copy(shovel.quaternion);
+      return outPos;
     },
 
     update(dt, state = {}) {

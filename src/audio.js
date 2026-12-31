@@ -824,6 +824,37 @@ export class AudioManager {
     this.play('squelch', { vol: opts.vol ?? 0.8, rate: opts.rate, pos: opts.pos, minGap: 0 });
   }
 
+  /**
+   * Сочный укус по герою: записанный щелчок пасти, вскрик и мокрый чавк, поверх —
+   * низкий удар, мясистый хруст и костяной скрип. Слышно, что крокодил реально
+   * вцепился зубами, а не просто «ойкнул» герой.
+   */
+  synthBiteHero(opts = {}) {
+    const baseVol = Math.max(0, Math.min(1, opts.vol ?? 1));
+    const r = opts.rate ?? 1;
+    // Записанные слои: щелчок пасти, вскрик героя, мокрый чавк
+    this.play('snap', { vol: baseVol * 1.15, rate: r * (0.86 + Math.random() * 0.08), pos: opts.pos, minGap: 0 });
+    this.play('hurt', { vol: baseVol, rate: r * (0.9 + Math.random() * 0.08), pos: opts.pos, minGap: 0 });
+    this.play('squelch', { vol: baseVol * 0.95, rate: r * (0.82 + Math.random() * 0.12), pos: opts.pos, minGap: 0 });
+    const s = this._synthStart({ vol: baseVol, pos: opts.pos });
+    if (!s) return;
+    const { ctx, out, vol } = s;
+    try {
+      // Мясистый шлепок-прокус: низкий шумовой удар
+      this._noiseBurst(ctx, out, { dur: 0.16, freq: 640 * r, sweepTo: 140 * r, q: 1.4, type: 'lowpass', vol: vol * 0.78, attack: 0.004, curve: 1.1 });
+      // Мокрый разрыв: влажный чавк в середине
+      this._noiseBurst(ctx, out, { dur: 0.2, freq: 900 * r, sweepTo: 230 * r, q: 2.6, type: 'bandpass', vol: vol * 0.58, attack: 0.008, delay: 0.035, curve: 1.3 });
+      // Костяной хруст сверху: два коротких щелчка
+      this._noiseBurst(ctx, out, { dur: 0.085, freq: 3200 * r, sweepTo: 1400 * r, q: 1.1, type: 'bandpass', vol: vol * 0.36, attack: 0.003, delay: 0.018, curve: 1.6 });
+      this._noiseBurst(ctx, out, { dur: 0.07, freq: 2400 * r, sweepTo: 900 * r, q: 1.3, type: 'bandpass', vol: vol * 0.28, attack: 0.003, delay: 0.11, curve: 1.5 });
+      // Низкий удар в грудь: от него и «сочность», и вес
+      this._toneSweep(ctx, out, { from: 145 * r, to: 42 * r, dur: 0.24, vol: vol * 0.55, type: 'triangle' });
+      this._distTone(ctx, out, { from: 90 * r, to: 38 * r, dur: 0.3, vol: vol * 0.34, drive: 5, cutoff: 360, attack: 0.006 });
+    } catch {
+      /* звук не повод ронять игру */
+    }
+  }
+
   /** Перелаз через забор: скрежет по железу и глухой удар, с приземлением тяжелее. */
   synthClimb(opts = {}) {
     const s = this._synthStart(opts);

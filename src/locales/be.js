@@ -427,7 +427,7 @@ export default {
       eggsSuffix: (n) => `Яек здадзена: ${n}.`,
       selfiesSuffix: (n) => `Сэлфі зроблена: ${n}.`,
       streakSuffix: (n) => `Серыя перамог: ${n}.`,
-      next: (n) => `НАСТУПНЫ РОЛІК ${String(n).padStart(2, '0')} ▶ <span class="btn__key">Enter</span>`,
+      next: (n) => `НАСТУПНЫ РОЛІК ${String(n).padStart(2, '0')} ▶`,
       stats: {
         time: '⏱ Час',
         views: '👁 Прагляды',
@@ -443,7 +443,7 @@ export default {
   },
   pause: {
     title: 'ПАЎЗА',
-    resumeHtml: '▶ ГЛЯДЗЕЦЬ <span class="btn__key">Enter</span>',
+    resumeHtml: '▶ ГЛЯДЗЕЦЬ',
     restart: '↻ СПАЧАТКУ',
     menu: '🏠 МЕНЮ',
   },
@@ -452,7 +452,6 @@ export default {
     title: 'ЭФІР ЗАВЕРШАНЫ!',
     watch: '📹 ВІДЭА ДЛЯ TIKTOK',
     menu: '🏠 МЕНЮ',
-    nextSuffix: ' <span class="btn__key">Enter</span>',
   },
   gameover: {
     kickerSuffix: ' · эфір перарваны',

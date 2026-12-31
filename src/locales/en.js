@@ -427,7 +427,7 @@ export default {
       eggsSuffix: (n) => `Eggs delivered: ${n}.`,
       selfiesSuffix: (n) => `Selfies taken: ${n}.`,
       streakSuffix: (n) => `Win streak: ${n}.`,
-      next: (n) => `NEXT CLIP ${String(n).padStart(2, '0')} ▶ <span class="btn__key">Enter</span>`,
+      next: (n) => `NEXT CLIP ${String(n).padStart(2, '0')} ▶`,
       stats: {
         time: '⏱ Time',
         views: '👁 Views',
@@ -443,7 +443,7 @@ export default {
   },
   pause: {
     title: 'PAUSED',
-    resumeHtml: '▶ WATCH <span class="btn__key">Enter</span>',
+    resumeHtml: '▶ WATCH',
     restart: '↻ RESTART',
     menu: '🏠 MENU',
   },
@@ -452,7 +452,6 @@ export default {
     title: 'STREAM IS OVER!',
     watch: '📹 VIDEO FOR TIKTOK',
     menu: '🏠 MENU',
-    nextSuffix: ' <span class="btn__key">Enter</span>',
   },
   gameover: {
     kickerSuffix: ' · stream interrupted',

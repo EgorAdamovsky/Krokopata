@@ -153,6 +153,8 @@ export class Crocodile {
     this.headShakeT = 0;
     this.attackCooldown = rand(0.35, 0.75);
     this.biteResolved = false;
+    // Уворот в QTE: этот выпад уже не укусит, даже если герой ушёл с линии до старта выпада
+    this.biteImmune = false;
 
     this.blinkTimer = rand(1.2, 4.0);
     this.blink = 0;
@@ -609,6 +611,7 @@ export class Crocodile {
         this.mouthTarget = 0.025;
         this.baskOpen = false;
         this.alertRing.visible = false;
+        this.biteImmune = false;
         break;
       case 'windup':
         this.attackCooldown = 0;
@@ -617,7 +620,8 @@ export class Crocodile {
         this.hooks.onWindup?.(this);
         break;
       case 'lunge':
-        this.biteResolved = false;
+        // Если герой уже увернулся в QTE на замахе, выпад не кусает
+        this.biteResolved = this.biteImmune;
         this.mouthTarget = 0.01;
         this.alertRing.visible = false;
         this.hooks.onSnap?.(this);

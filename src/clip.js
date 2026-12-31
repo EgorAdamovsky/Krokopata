@@ -218,6 +218,13 @@ export class ClipRecorder {
    */
   pulse(amount = 0.6, color = '#ffe600', kind = '') {
     if (!this.recording || this.paused) return;
+    // QTE и уворот в ролике не дают вспышки, глитча, зума и тряски: только стикер с эмодзи,
+    // чтобы начало полосы не «портило» кадр резкой засветкой
+    if (kind === 'qte' || kind === 'dodge') {
+      this._hitSeq += 1;
+      this._onEdit(kind, amount, color || '#ffe600');
+      return;
+    }
     this._pulse = Math.min(1.35, (this._pulse || 0) + amount);
     this._pulseColor = color || '#ffe600';
     const fresh = this._hitT > 0.14;
@@ -836,6 +843,7 @@ export class ClipRecorder {
     const hitAmt = this._hitAmt;
     // Сильный удар: короткий глитч с RGB-расслоением и полосами плюс один инвертированный кадр
     const strongHit = hitAmt >= 0.7 && hitAge < 0.18;
+    if (strongHit) probe.strongFrames = (probe.strongFrames || 0) + 1;
     const glitchK = strongHit ? clamp(1 - hitAge / 0.18, 0, 1) : 0;
     // Средний удар: слабый RGB-сдвиг без полос, чтобы монтаж не был плоским
     const softHit = hitAmt >= 0.34 && hitAmt < 0.7 && hitAge < 0.09;
@@ -920,6 +928,7 @@ export class ClipRecorder {
     // Цветная засветка от импульса, вспышка входа реплики и линии скорости на сильном ударе.
     // На инвертированном кадре и в глитче засветку гасим, иначе картинка уходит в белое
     const flashPulse = invertK ? 0 : pulse * (1 - glitchK);
+    probe.flashMax = Math.max(probe.flashMax || 0, flashPulse);
     const flashEntry = entryK * (1 - 0.7 * glitchK);
     if (flashPulse > 0.015 || flashEntry > 0.015 || glitchK > 0.05) {
       ctx.save();

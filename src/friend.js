@@ -853,10 +853,38 @@ export function createFriend(scene) {
         this._fallSet = false;
         this._deathPhase = 'shock';
         this._deathPhaseT = 0;
-        // Точка у забора, куда друг бежит от крокодилов: по радиусу от центра арены
+        // Точка у забора, куда друг бежит от крокодилов. Не просто по радиусу от центра:
+        // если герой упал рядом с забором, радиальная точка может оказаться ближе OP_MIN_DIST
+        // к нему, и друг упрётся в запрет. Перебираем точки по всему периметру и берём
+        // ближайшую, от которой до героя не меньше OP_MIN_DIST + запас, а путь не идёт сквозь него
         const rr = Math.hypot(this.x, this.z) || 1;
-        const exitR = FRIEND_BOUND - 0.35;
-        this._deathExit = { x: (this.x / rr) * exitR, z: (this.z / rr) * exitR };
+        const exitR = FRIEND_BOUND - 0.12;
+        let bestExit = null;
+        let bestCost = Infinity;
+        for (let i = 0; i < 72; i++) {
+          const a = (i / 72) * Math.PI * 2;
+          const cx = Math.cos(a) * exitR;
+          const cz = Math.sin(a) * exitR;
+          if (!spotValid(cx, cz)) continue;
+          const dp = Math.hypot(cx - p.x, cz - p.z);
+          if (dp < OP_MIN_DIST + 0.6) continue;
+          const dSelf = Math.hypot(cx - this.x, cz - this.z);
+          // Если прямой путь к точке проходит вплотную к герою, слегка штрафуем такую точку
+          const stepDist = 1.8;
+          let pathPenalty = 0;
+          for (let k = 1; k <= 6; k++) {
+            const u = k / 6;
+            const qx = this.x + (cx - this.x) * u;
+            const qz = this.z + (cz - this.z) * u;
+            if (Math.hypot(qx - p.x, qz - p.z) < OP_MIN_DIST + 0.45) pathPenalty += stepDist;
+          }
+          const cost = dSelf + pathPenalty + (dp < OP_MIN_DIST + 2 ? 2.5 : 0);
+          if (cost < bestCost) {
+            bestCost = cost;
+            bestExit = { x: cx, z: cz };
+          }
+        }
+        this._deathExit = bestExit || { x: (this.x / rr) * exitR, z: (this.z / rr) * exitR };
         this.vx = 0;
         this.vz = 0;
         this.phase = 0;
@@ -896,13 +924,33 @@ export function createFriend(scene) {
           this.yaw = Math.atan2(-eX, -eZ);
           if (eD > 0.12) {
             const sp = Math.min(DEATH.runSpeed, eD / Math.max(stepDt, 0.001));
-            this.x += (eX / eD) * sp * stepDt;
-            this.z += (eZ / eD) * sp * stepDt;
+            let dirX = eX / eD;
+            let dirZ = eZ / eD;
+            // Строгий запрет не должен останавливать бег: если шаг к забору упирается
+            // в круговую зону вокруг упавшего героя, обегаем её по касательной
+            const nx = this.x + dirX * sp * stepDt;
+            const nz = this.z + dirZ * sp * stepDt;
+            if (Math.hypot(nx - p.x, nz - p.z) < OP_MIN_DIST + 0.12) {
+              const rx = this.x - p.x;
+              const rz = this.z - p.z;
+              const rl = Math.hypot(rx, rz) || 1;
+              let tx = -rz / rl;
+              let tz = rx / rl;
+              if (tx * eX + tz * eZ < 0) { tx = -tx; tz = -tz; }
+              dirX = tx + (rx / rl) * 0.22;
+              dirZ = tz + (rz / rl) * 0.22;
+              const dl = Math.hypot(dirX, dirZ) || 1;
+              dirX /= dl;
+              dirZ /= dl;
+              this.yaw = Math.atan2(-dirX, -dirZ);
+            }
+            this.x += dirX * sp * stepDt;
+            this.z += dirZ * sp * stepDt;
           }
           clampToArena(this.x, this.z, _spot);
           this.x = _spot.x;
           this.z = _spot.z;
-          // Строгий запрет: бег к забору тоже не приближает к герою
+          // Страховка строгого запрета (после обхода по касательной уже не срабатывает)
           keepAwayFromPlayer(p.x, p.z, this.x, this.z, _spot);
           this.x = _spot.x;
           this.z = _spot.z;
