@@ -503,7 +503,7 @@ export class AudioManager {
         post.gain.value = 1.35;
         src.connect(shelf).connect(shaper).connect(post).connect(gain).connect(out);
       } else if (opts.lowpass > 0) {
-        // Присед и тихий шаг: срезаем верх, шаг звучит глуше
+        // Мягкий/приглушённый звук: срезаем верх
         const lp = ctx.createBiquadFilter();
         lp.type = 'lowpass';
         lp.frequency.value = Math.max(120, Math.min(16000, opts.lowpass));
@@ -796,7 +796,7 @@ export class AudioManager {
 
   /**
    * Шаг по песку: только живые сэмплы Fantozzi's Footsteps (CC0, 6 вариантов).
-   * Никакого синтеза; в приседе тише и чуть глуше, чтобы не выдавать игрока.
+   * Никакого синтеза; мягкий вариант тише и чуть глуше.
    */
   synthStep(opts = {}) {
     const soft = !!opts.soft;
@@ -807,7 +807,7 @@ export class AudioManager {
     this.play('step', {
       vol: baseVol * (soft ? 0.68 : 1),
       rate,
-      // Мягкий срез верха, чтобы песок шуршал, а не резал уши; в приседе ещё глуше
+      // Мягкий срез верха, чтобы песок шуршал, а не резал уши; у мягкого шага ещё глуше
       lowpass: soft ? 1400 : 4200,
       minGap: 0,
       pos: opts.pos,

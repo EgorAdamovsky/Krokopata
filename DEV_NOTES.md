@@ -2281,3 +2281,27 @@ pm run build ок (3.81 с, предупреждение о размере ча�
 - `live74phone` в этом раунде не перезапускался (game.js с прошлого запуска не менялся); его единственный FAIL `mobile selfie qte dodge no phase2` (`isSuccess null`) — предсуществующий, не регрессия.
 
 Не проверено: звук на слух (только ключи/синтез и `voicecheck`), реальный телефон/GPU, живой GitHub Pages.
+
+### Заметка 80: аудит после полных смен — остатки Shift, гонки runFull, мелкие комментарии (31.12.2026)
+
+Запрос: «а теперь давай гоняй и ищи как можно сделать лучше и ищи ошибки».
+
+Что найдено и исправлено:
+- Студия, свободная камера: панорама всё ещё висела на Shift (подсказка «ПКМ или Shift+мышь», комментарий «ПКМ или Shift+ЛКМ», условие pan: e.button === 2 || e.shiftKey). Shift убран: панорама — ПКМ или средняя кнопка (e.button === 2 || e.button === 1), подсказка «ПКМ или средняя кнопка — двигать обзор», комментарий обновлён.
+- Гонки полного прогона runFull() в runStudio.js:
+  * select() во время прогона отцеплял бота и переключал игру, но токен _fullToken не менялся — следующий slice продолжал шагать чужой сценарий и сохранял отчёт не по тому id; кнопка оставалась «Смены N/27» и disabled. Теперь select() при _fullRunning вне внутреннего выбора вызывает #cancelFull() (токен++, _fullRunning=false, fullProgress=null, detach бота), внутренний select в runFull идёт через _fullSelect.
+  * close() раньше только увеличивал токен, оставляя _fullRunning=true до следующего rAF; теперь закрытие во время прогона тоже зовёт #cancelFull().
+  * runAll() во время полного прогона: теперь сначала отменяет его (26/26 отрабатывает, прогон корректно завершает promise).
+  * Устаревший slice при несовпадении токена больше не пишет _fullRunning=false (мог сбить новый запуск) — просто resolve(out).
+  * В фоновой вкладке requestAnimationFrame может не тикать — slice переключается на setTimeout(0), если document.hidden.
+- Устаревшие комментарии про Shift/присед: game.js (updateEggBalance «Shift снижает раскачку», шаги в селфи «без Shift»), audio.js (3 комментария про присед/тихий шаг у synthStep/lowpass), crocodile.js (селфи «без Shift»). Функциональность не менялась.
+- Проверено, что в src/index.html не осталось Shift/Crouch в управлении и подсказках (омонимы shift = ролик и позы приседа в анимациях/студии — не управление).
+
+Проверки (после последних правок):
+- node --check runStudio.js, game.js, audio.js, crocodile.js — 0; npm run i18n:check — 0/0; voicecheck.mjs — exit 0 (431 ключ); npm run build — ✓ (8.57 с); dev 5173 — 200.
+- live81edge (новый CDP-тест, 1280x800, порт 9434): панорама ПКМ pan 0→0.464 и СКМ pan→0.696, Shift+ЛКМ теперь вращает (yaw 0.78→1.42), подсказка без Shift; отмена runFull через select() — promise resolved (len 0), fullRunning=false, fullProgress=null, кнопка enabled «Прогнать смены», текущий сценарий qte-record; отмена через close() — promise resolved, open=false, mode title; повторный runFull() во время прогона возвращает текущий список и не сбрасывает progress; runAll() во время прогона — 26/26, прогон отменён, кнопка активна; errors [].
+- live80studio: полный прогон 27/27 смен за 305 с, провалов 0, после прогона студия открыта на прежнем сценарии, fullRunning=false, mode climb/normal. (Первый запуск сорвался из-за HMR-перезагрузки от моей же правки crocodile.js во время прогона — не баг игры.)
+- live76a: runAll 26/26 (37 с), UI-кнопка 26/26 (dotsPass 26/53), панорама, мобильная 390 — ок, errors []. live75b: 26/26 (38 с), ошибок 0. live75d: errors []. live74modes: 67 PASS, 0 FAIL, ERRS [].
+- live74phone в этом раунде не перезапускался; его единственный FAIL mobile selfie qte dodge no phase2 (isSuccess null) — предсуществующий.
+
+Не проверено: звук на слух (только ключи/синтез и voicecheck), реальный телефон/GPU, живой GitHub Pages.

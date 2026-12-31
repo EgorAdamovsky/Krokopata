@@ -1141,6 +1141,7 @@ export class RunStudio {
     this._bot = null;
     this._fullRunning = false;
     this._fullToken = 0;
+    this._fullSelect = false;
     this._fullMaxSteps = 0;
     this.current = null;
     this.currentId = '';
@@ -1223,7 +1224,7 @@ export class RunStudio {
           <button class="runs-btn runs-cam" data-cam="top" type="button">сверху</button>
           <button class="runs-btn runs-cam" data-cam="follow" type="button">следить</button>
           <button class="runs-btn runs-cam" data-cam="reset" type="button">сброс</button>
-          <span class="runs-hint">мышь — вращать, ПКМ или Shift+мышь — двигать обзор, колесо — приблизить, двойной клик — вернуть слежение за действием; F3 — студия, H — скрыть панели, Space — пауза, стрелки — кадр</span>
+          <span class="runs-hint">мышь — вращать, ПКМ или средняя кнопка — двигать обзор, колесо — приблизить, двойной клик — вернуть слежение за действием; F3 — студия, H — скрыть панели, Space — пауза, стрелки — кадр</span>
         </div>
       </div>
       <aside class="runs-anal">
@@ -1340,7 +1341,7 @@ export class RunStudio {
       });
     }
 
-    // Свободная камера: ЛКМ — вращать вокруг точки обзора, ПКМ или Shift+ЛКМ — двигать
+    // Свободная камера: ЛКМ — вращать вокруг точки обзора, ПКМ или средняя кнопка — двигать
     // точку обзора по миру в плоскости кадра, колесо — плавный зум, два пальца — зум и сдвиг
     this.viewportEl.addEventListener('contextmenu', (e) => e.preventDefault());
     const panBy = (dx, dy) => {
@@ -1362,7 +1363,7 @@ export class RunStudio {
       this._ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
       try { this.viewportEl.setPointerCapture(e.pointerId); } catch { /* нет захвата */ }
       if (this._ptrs.size === 1) {
-        this._drag = { x: e.clientX, y: e.clientY, id: e.pointerId, pan: e.button === 2 || e.shiftKey };
+        this._drag = { x: e.clientX, y: e.clientY, id: e.pointerId, pan: e.button === 2 || e.button === 1 };
         this._pinch = null;
       } else if (this._ptrs.size >= 2) {
         const pts = [...this._ptrs.values()];
@@ -1691,7 +1692,16 @@ export class RunStudio {
     };
   }
 
+  // Прервать полный прогон: следующий тик slice увидит новый токен и разрешит promise
+  #cancelFull() {
+    this._fullToken++;
+    this._fullRunning = false;
+    this.fullProgress = null;
+    if (this._bot) { try { this._bot.detach(); } catch { /* уже снят */ } this._bot = null; }
+  }
+
   select(id) {
+    if (this._fullRunning && !this._fullSelect) this.#cancelFull();
     if (this._bot) { try { this._bot.detach(); } catch { /* уже снят */ } this._bot = null; }
     const all = this.scenarios.concat(this.fullScenarios);
     const sc = all.find((s) => s.id === id) || this.scenarios[0];
@@ -1783,7 +1793,7 @@ export class RunStudio {
 
   close() {
     if (!this.open) return;
-    this._fullToken++;
+    if (this._fullRunning) this.#cancelFull(); else this._fullToken++;
     if (this._bot) { try { this._bot.detach(); } catch { /* уже снят */ } this._bot = null; }
     const g = this.game;
     this.open = false;
@@ -2236,6 +2246,7 @@ export class RunStudio {
   runAll() {
     const wasOpen = this.open;
     const keep = this.currentId;
+    if (this._fullRunning) this.#cancelFull();
     // Прогон из закрытой студии (например, через API) открывает её по-настоящему:
     // так сохраняются и восстанавливаются режим, камера ролика и звук, а игра возвращается в меню
     if (!wasOpen) this.openStudio(keep || undefined);
@@ -2316,7 +2327,7 @@ export class RunStudio {
         resolve(out);
       };
       const slice = () => {
-        if (token !== this._fullToken || !this.open) { this._fullRunning = false; resolve(out); return; }
+        if (token !== this._fullToken || !this.open) { resolve(out); return; }
         const slice0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
         for (;;) {
           if (!curSc || !this.rs || this.rs.ended) {
@@ -2325,7 +2336,8 @@ export class RunStudio {
             if (idx >= list.length) { finish(); return; }
             curSc = list[idx];
             this.open = true;
-            this.select(curSc.id);
+            this._fullSelect = true;
+            try { this.select(curSc.id); } finally { this._fullSelect = false; }
             this.paused = true;
             guard = 0;
             this._fullMaxSteps = Math.round(60 * (curSc.dur || 360)) + 240;
@@ -2342,7 +2354,9 @@ export class RunStudio {
           const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
           if (now - slice0 > 45) {
             this.#syncUi();
-            requestAnimationFrame(slice);
+            // В фоновой вкладке requestAnimationFrame может не тикать: переходим на таймер
+            if (typeof document != "undefined" && document.hidden) setTimeout(slice, 0);
+            else requestAnimationFrame(slice);
             return;
           }
         }

@@ -1194,7 +1194,7 @@ export class Crocodile {
           // Пока герой позирует для селфи вплотную к морде, спящий не просыпается от близости
           if (ctx.posing) break;
           if (!this.photoPacified && playerActive && allowAggro && dist < this.aggroRadius && this.stateTime > 0.25) {
-            // Селфи-режим: герой подкрадывается сам, без Shift, поэтому просыпает только вплотную.
+            // Селфи-режим: герой подкрадывается сам, поэтому крокодил просыпает только вплотную.
             // В остальных режимах спящего будит обычная дистанция (сзади - вдвое меньше).
             const quiet = !!ctx.selfie;
             let wake = quiet ? NIGHT.wakeQuiet : NIGHT.wakeNormal;
