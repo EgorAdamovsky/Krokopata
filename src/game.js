@@ -50,7 +50,7 @@ const BEST_KEY = 'krokopata.best.v1';
 const MODE_KEY = 'krokopata.mode.v1';
 // Выбор камеры ролика: оператор со стороны или камера на лбу героя
 const CLIP_CAM_KEY = 'krokopata.clipcam.v1';
-const GAME_MODES = ['normal', 'eggs', 'selfie', 'sand', 'poop', 'boss'];
+const GAME_MODES = ['normal', 'eggs', 'selfie', 'sand', 'poop'];
 
 // Единица измерения рекорда (просмотры) в нужной форме для числа
 function bestUnitText(n) {
@@ -182,6 +182,10 @@ const EGG_CARRY_Z = -1.055;
 const EGG_CENTER = 0.28;
 const EGG_EDGE = 0.65;
 const EGG_DANGER = 0.58;
+// Мышь качает яйцо только резкими рывками (быстрее EGG_MOUSE_RATE px/с): обычное
+// прицеливание не мешает нести яйцо, а дёрганье камерой раскачивает и роняет.
+const EGG_MOUSE_RATE = 900;
+const EGG_KICK = 0.0018;
 
 // Плавный переход 0..1 (smoothstep) для наклона яйца
 function eggSmooth(a, b, x) {
@@ -656,6 +660,8 @@ export class Game {
   /** Карточки выбора режима на титульном экране. Строятся один раз, дальше только подсветка. */
   renderModePicker() {
     const box = this.dom.modePicker;
+    // В селфи-режиме лопаты нет нигде: ни в руках, ни в иконках интерфейса
+    if (this.app) this.app.classList.toggle('is-selfie', this.gameMode === 'selfie');
     if (!box) return;
     const list = TEXTS.modes.list;
     if (box.children.length !== GAME_MODES.length) {
@@ -701,11 +707,10 @@ export class Game {
     return TEXTS.modes.hud[this.gameMode] || TEXTS.modes.hud.normal;
   }
 
-  /** Какой босс выходит в этой смене: в обычном режиме каждый третий ролик, в режиме босса каждый ролик. */
+  /** Какой босс иногда выходит в обычном режиме: каждый третий ролик, начиная с третьего. */
   bossForShift(n, gm = this.gameMode) {
     const list = TEXTS.bosses || [];
     if (!list.length) return null;
-    if (gm === 'boss') return list[(Math.max(1, n) - 1) % list.length];
     if (gm === 'normal' && n >= 3 && n % 3 === 0) return list[Math.floor((n - 3) / 3) % list.length];
     return null;
   }
@@ -1201,22 +1206,40 @@ export class Game {
   }
 
   /**
-   * Яйцо на штыке: спокойно лежит и лишь чуть покачивается в такт шагам.
-   * Мышь, повороты камеры и ветер его не роняют: сорвать яйцо может только укус
-   * (или жёсткий толчок), поэтому мини-игра простая и не мешает целиться.
+   * Мини-игра «не урони»: резкое движение мыши качает яйцо на штыке, шаги и дрейф
+   * подталкивают наклон к краю. Пока яйцо близко к центру, пружина возвращает его
+   * обратно, а у края становится опрокидывающей. Ведём мышь против наклона, Shift
+   * снижает раскачку. Без ввода и при плавном прицеливании яйцо устойчиво; роняют
+   * его только резкие дёрганья (или бег с дёрганьем).
    */
   updateEggBalance(dt, time) {
     const p = this.player;
+    // Мышь качает яйцо только рывками быстрее EGG_MOUSE_RATE px/с: плавное прицеливание
+    // (и обычные повороты камеры) яйцо не трогает. На мобилке то же самое для свайпов.
+    const over = Math.max(0, Math.abs(this.eggMouseDX) - EGG_MOUSE_RATE * Math.max(dt, 1e-4));
+    const kick = clamp(Math.sign(this.eggMouseDX) * over, -140, 140);
     this.eggMouseDX = 0;
     this.eggCarryT += dt;
-    const speed = clamp(p.speedFactor || 0, 0, 1);
+    // Первые полсекунды после подхвата яйцо спокойно: дай игроку освоиться
+    const ramp = clamp((this.eggCarryT - 0.5) / 1.1, 0, 1);
+    // Shift - красться: шаги реже, яйцо качается почти вдвое слабее
     const steady = this.keys.sneak ? 0.55 : 1;
-    // Крепкая пружина возвращает яйцо в центр; остаётся только лёгкое покачивание для вида
-    this.eggTiltV += (-this.eggTilt * 8.0) * dt;
-    this.eggTiltV *= Math.exp(-dt * 5.2);
-    this.eggTilt += this.eggTiltV * dt;
+    const speed = clamp(p.speedFactor || 0, 0, 1);
+    // Медленный ветерок и быстрый шорох качают яйцо в разные стороны;
+    // бег раскачивает сильнее, красться (Shift) - почти вдвое ровнее
+    const drift = Math.sin(time * 0.9 + this.eggDriftPh) * 0.30 + Math.sin(time * 2.3 + 1.7) * 0.22;
+    const walk = Math.sin((p.bobPhase || 0) * 2) * 0.30 * speed;
+    const sway = (drift + walk) * ramp * steady * (1 + 0.45 * speed);
+    // Наклон ведёт себя как яйцо на ладони: пока оно близко к центру (EGG_CENTER),
+    // пружина сама возвращает его обратно, а ближе к краю (EGG_EDGE) пружина слабеет
+    // и становится опрокидывающей. Мышь двигает яйцо в сторону движения: веди её
+    // против наклона, чтобы выровнять, и не дёргай резко у самого края.
+    const edge = eggSmooth(EGG_CENTER, EGG_EDGE, Math.abs(this.eggTilt));
+    this.eggTiltV += (-this.eggTilt * (0.8 * (1 - edge) - 0.45 * edge) + sway) * dt;
+    this.eggTiltV *= Math.exp(-dt * 1.3);
+    this.eggTilt += this.eggTiltV * dt + kick * EGG_KICK;
     if (Math.abs(this.eggTilt) >= 1) {
-      this.eggTilt = clamp(this.eggTilt, -0.999, 0.999);
+      this.eggTilt = clamp(this.eggTilt, -1, 1);
       this.breakEgg();
       return;
     }
@@ -1224,13 +1247,12 @@ export class Game {
     if (rig && rig.visible) {
       const bob = p.bobPhase || 0;
       const sf = p.speedFactor || 0;
-      const sway = Math.cos(bob * 2) * 0.05 * speed * steady;
       rig.position.set(
         EGG_CARRY_X + Math.sin(bob) * 0.008 * sf,
         EGG_CARRY_Y + Math.abs(Math.sin(bob)) * 0.018 * sf,
         EGG_CARRY_Z
       );
-      rig.rotation.z = -clamp(this.eggTilt + sway, -1, 1) * 0.72;
+      rig.rotation.z = -this.eggTilt * 0.72;
       rig.rotation.x = -0.12 + Math.cos(bob * 2) * 0.05 * sf;
       if (this.carriedEgg && this.carriedEgg.group) this.carriedEgg.group.rotation.y += dt * 0.25;
     }
@@ -1455,8 +1477,6 @@ export class Game {
     croc.mouthOverride = null;
     if (typeof croc.setState === 'function') croc.setState('lunge');
     p.invuln = 0;
-    const P = TEXTS.modes.popups;
-    this.pushChat(P.selfieEaten, false);
     this.sound.play('hiss', { vol: 0.5, rate: 0.8, minGap: 0, pos: croc });
     this.handleBite(croc, 999);
     return this.mode === 'dying';
@@ -1888,7 +1908,6 @@ export class Game {
     }
     const remaining = this.landCount();
     const total = this.crocs.length;
-    if (this.gameMode === 'boss') return { remaining: Math.min(1, remaining), total: total ? 1 : 0, progress: remaining === 0 ? 100 : 0 };
     return { remaining, total, progress: total ? Math.round(((total - remaining) / total) * 100) : 0 };
   }
 
@@ -1992,7 +2011,7 @@ export class Game {
     const lvl = n + streak;
     const bossDef = demo ? null : this.bossForShift(n, gm);
     this.bossDef = bossDef;
-    const count = bossDef && gm === 'boss' ? 1 : Math.min(4 + n + Math.floor(streak / 2), 11);
+    const count = Math.min(4 + n + Math.floor(streak / 2), 11);
     // Режим яиц: первые два крокодила — охрана гнезда, они дремлют у кладки
     const guardNest = !demo && gm === 'eggs' ? this.eggNestPos || (this.eggNestPos = this.pickEggNest()) : null;
     let points;
@@ -2432,6 +2451,8 @@ export class Game {
       p.pitch = clamp(p.pitch - my * 0.0021, -1.15, 0.9);
       this.swayX = clamp(this.swayX + mx, -45, 45);
       this.swayY = clamp(this.swayY + my, -45, 45);
+      // Резкое движение мыши качает яйцо на лопате (мини-игра «не урони»)
+      if (this.carriedEgg) this.eggMouseDX += mx;
     });
 
     document.addEventListener('mousedown', (e) => {
@@ -2705,6 +2726,7 @@ export class Game {
           p.pitch = clamp(p.pitch - my * 0.0052, -1.15, 0.9);
           this.swayX = clamp(this.swayX + mx * 0.8, -45, 45);
           this.swayY = clamp(this.swayY + my * 0.8, -45, 45);
+          if (this.carriedEgg) this.eggMouseDX += mx * 0.9;
         }
         e.preventDefault();
       }, { passive: false });
@@ -2856,7 +2878,7 @@ export class Game {
     this.dom.btnSneak?.classList.remove('is-active');
 
     // Первые секунды смены крокодилы только принюхиваются и не бросаются в атаку
-    this.crocGrace = gm === 'boss' ? 2.4 : CROC_GRACE;
+    this.crocGrace = CROC_GRACE;
     this.populateShift(n, false);
     this.spawnPoops();
     if (gm === 'eggs') this.spawnEggs();
@@ -2907,10 +2929,7 @@ export class Game {
     const gm = this.gameMode;
     const bossDef = this.bossForShift(n, gm);
     let cut = null;
-    if (gm === 'boss') {
-      // В режиме «1 на 1 с боссом» каждый новый ролик начинается с представления нового босса
-      cut = 'boss';
-    } else if (bossDef && !this._bossCutsceneSeen) {
+    if (bossDef && !this._bossCutsceneSeen) {
       cut = 'boss';
       this._bossCutsceneSeen = true;
     } else if (gm === 'selfie' && !this._nightCutsceneSeen) {
@@ -2924,7 +2943,8 @@ export class Game {
   /** Основной вид в игре: от первого лица, модель героя скрыта, лопата в руках видна. */
   showFirstPersonView() {
     if (this.avatar) this.avatar.group.visible = false;
-    this.viewmodel.setVisible(true);
+    // В селфи-режиме лопаты нет ни в руках, ни в кадре: вид от первого лица без неё
+    this.viewmodel.setVisible(this.gameMode !== 'selfie');
   }
 
   /** Телефон в портрете: показать «поверни телефон» и поставить игру на паузу. */
@@ -3628,7 +3648,8 @@ export class Game {
       }
     }
     // Камера на лбу героя: первая реплика от лица героя, а не оператора
-    const headCam = this.clipCam === 'head';
+    // В селфи ролика нет и камера всегда операторская: реплики оператора, а не героя
+    const headCam = this.clipCam === 'head' && this.gameMode !== 'selfie';
     const openLine = (headCam ? HERO.climbLines : TEXTS.tiktok.climbLines)[0];
     this.pushChat(openLine, false, headCam ? HERO.name : TEXTS.tiktok.operatorName);
     if (headCam) this._heroSpeak(openLine, 'climbLine', 0);
@@ -4050,7 +4071,7 @@ export class Game {
     // В режиме яиц оператор сразу встаёт у входа снимать оттуда
     if (this.gameMode === 'eggs' && this.friend) {
       const sp = this.eggOperatorSpot();
-      this.friend.snapTo(p.x, p.z, p.yaw, 0, 0, sp);
+      this.friend.snapTo(p.x, p.z, p.yaw, 0, 0, sp, true);
     } else if (this.friend) {
       // Строгий запрет: после перелаза оператор и так сзади на ≈7.35 м. SnapTo — только
       // если дистанция вдруг оказалась меньше OP_MIN_DIST (нарушение недопустимо).
@@ -4331,7 +4352,7 @@ export class Game {
         };
       } else if (eggOps) {
         const sp = this.eggOperatorSpot();
-        follow = { x: sp.x, z: sp.z, yaw: sp.yaw, vx: 0, vz: 0, climb: -1, lift: 0, lead: 0.35 };
+        follow = { x: sp.x, z: sp.z, yaw: sp.yaw, vx: 0, vz: 0, climb: -1, lift: 0, lead: 0.35, stay: true };
       }
       this.friend.update(dt, time, {
         mode,
@@ -4427,7 +4448,7 @@ export class Game {
         tearK: this.deathTear || 0,
         // Оторванные части тела (только в сцене гибели): имя, возраст, прогресс поедания, пасть
         parts: mode === 'dying' ? this.deathParts || [] : [],
-        selfieMode: mode === 'playing' && this.gameMode === 'selfie',
+        selfieMode: this.gameMode === 'selfie',
         selfieK: posing ? 1 : 0,
         selfiePose: posing ? this.selfiePose.pose : 0,
         selfieT: posing ? this.selfiePose.t : 0,
@@ -4806,11 +4827,9 @@ export class Game {
     const target = this.getAimedCroc('shovel');
     if (!target) return;
 
-    // В «только песок» и «только говно» лопата не бьёт, а в селфи нельзя бить спящего
-    // (его надо фотографировать). Зато проснувшегося крокодила в селфи можно огреть лопатой,
-    // чтобы отогнать: до бассейна он не убежит, а когда герой отойдёт, снова уснёт.
-    const selfieSleep = this.gameMode === 'selfie' && target.isSleeping();
-    if (this.gameMode === 'sand' || this.gameMode === 'poop' || selfieSleep) {
+    // В «только песок» и «только говно» лопата не бьёт, а в селфи её нет вовсе:
+    // ни спящего, ни проснувшегося лопатой не ударить, только фотографировать и прятаться.
+    if (this.gameMode === 'sand' || this.gameMode === 'poop' || this.gameMode === 'selfie') {
       const impact = target.getImpactWorld(new THREE.Vector3());
       const which = this.gameMode === 'sand' ? 'onlySand' : this.gameMode === 'poop' ? 'onlyPoop' : 'onlySelfie';
       this.modeBlocked(which, impact);
@@ -5319,9 +5338,19 @@ export class Game {
 
   /** Что показать в центре кольца QTE: на компьютере ЛКМ, на телефоне кнопку с лопатой. */
   qteKeyHtml() {
-    return this.mobile
-      ? '<span class="qte__tap"><span class="shovel-ico" aria-hidden="true"></span></span>'
-      : `<span class="qte__kbd">${TEXTS.qte.mouseKey}</span>`;
+    if (!this.mobile) return `<span class="qte__kbd">${TEXTS.qte.mouseKey}</span>`;
+    // В селфи лопаты нет: на телефоне в кольце палец, а не штык
+    if (this.gameMode === 'selfie') return '<span class="qte__tap"><span class="qte__finger" aria-hidden="true">👆</span></span>';
+    return '<span class="qte__tap"><span class="shovel-ico" aria-hidden="true"></span></span>';
+  }
+
+  /** Можно ли сейчас контратаковать лопатой во второй фазе QTE. */
+  canCounterAttack() {
+    // Селфи: лопаты нет вовсе. Песок и говно: бить лопатой запрещено правилами.
+    // Яйца: пока яйцо на штыке, им не ударить - только уйти от пасти.
+    if (this.gameMode === 'selfie' || this.gameMode === 'sand' || this.gameMode === 'poop') return false;
+    if (this.gameMode === 'eggs' && this.carriedEgg) return false;
+    return true;
   }
 
   /** Показать фазу QTE: 1 это уворот, 2 это контратака. */
@@ -5329,6 +5358,10 @@ export class Game {
     const q = this.qte;
     const d = this.dom;
     if (!q || !d.qteOverlay) return;
+    if (q.phase === 2 && !this.canCounterAttack()) {
+      this.clearQte();
+      return;
+    }
     const cfg = q.phase === 2 ? SLOWMO.counter : SLOWMO.dodge;
     q.delay = cfg.delay;
     q.window = cfg.window;
@@ -5420,7 +5453,7 @@ export class Game {
     if (this.app) this.app.classList.remove('is-qte');
     // QTE закончилось: герой снова смотрит от первого лица, модель для кадра со стороны прячется
     if (this.avatar) this.avatar.group.visible = false;
-    if (this.mode === 'playing' || this.mode === 'paused') this.viewmodel.setVisible(true);
+    if ((this.mode === 'playing' || this.mode === 'paused') && this.gameMode !== 'selfie') this.viewmodel.setVisible(true);
     const o = this.dom.qteOverlay;
     if (!o) return;
     o.classList.add('hidden');
@@ -5458,6 +5491,14 @@ export class Game {
       // Кадр удара держится: крокодил отлетает в лёгком замедлении, камера догорает
       q.hitT += realDt;
       this.slowmoT = Math.max(this.slowmoT, 0.45);
+      q.finishing -= realDt;
+      if (q.finishing <= 0) this.clearQte();
+      return;
+    }
+    if (q.stage === 'dodged') {
+      // Контратака недоступна (селфи, песок, говно, яйцо на штыке): уворот засчитан,
+      // коротко держим кадр уворота и закрываем QTE без удара
+      this.slowmoT = Math.max(this.slowmoT, 0.3);
       q.finishing -= realDt;
       if (q.finishing <= 0) this.clearQte();
       return;
@@ -5565,6 +5606,20 @@ export class Game {
     this.clipPulse(0.7, '#00f2ea', 'dodge');
     this.operatorSay('dodge');
     this.slowmoT = Math.max(this.slowmoT, 1.45);
+    // Контратаки нет: в селфи лопаты нет, в песке и говне бить нельзя, а с яйцом
+    // на штыке удар его уронит. Уворот уже прошёл - закрываем QTE без второй фазы.
+    if (!this.canCounterAttack()) {
+      q.stage = 'dodged';
+      q.finishing = SLOWMO.dodgeHold;
+      const el = this.dom.qteOverlay;
+      if (el) {
+        el.classList.add('is-success');
+        el.classList.remove('is-live', 'is-urgent', 'is-locked', 'is-early', 'is-fail', 'is-phase2');
+      }
+      if (this.dom.qteLabel) this.dom.qteLabel.textContent = TEXTS.qte.dodge;
+      if (this.dom.qteSub) this.dom.qteSub.textContent = '';
+      return true;
+    }
     q.phase = 2;
     this.qteCamPhaseK = 0;
     this.qteOrbitT = Math.min(this.qteOrbitT || 0, 0.9);
@@ -5577,6 +5632,10 @@ export class Game {
   qteSuccess() {
     const q = this.qte;
     if (!q || q.stage !== 'bar' || q.failed) return false;
+    if (!this.canCounterAttack()) {
+      this.clearQte();
+      return false;
+    }
     const croc = q.croc;
     if (!croc || croc.state !== 'lunge' || croc.inPool) {
       this.clearQte();
@@ -5629,7 +5688,7 @@ export class Game {
   applyCounterImpact(q) {
     const croc = q && q.croc;
     const p = this.player;
-    if (!croc) return;
+    if (!croc || !this.canCounterAttack()) return;
     const impact = croc.getImpactWorld(new THREE.Vector3());
     let dirX = croc.x - p.x;
     let dirZ = croc.z - p.z;
@@ -5704,7 +5763,9 @@ export class Game {
     const p = this.player;
     const mouth = croc.getMouthWorld(new THREE.Vector3());
 
-    if (p.invuln > 0) {
+    // В селфи-режиме любой укус смертелен: неуязвимость от уворота не спасает,
+    // если пасть всё-таки дотянулась (сам уворот в QTE закрывает укус через biteResolved)
+    if (p.invuln > 0 && this.gameMode !== 'selfie') {
       this.fx.ring(mouth, 0x9cecff, 1.0, 0.2);
       this.popup(this.frontPopupPos(2.2), pick(DODGE_WORDS), 'dodge', '');
       this.trauma = Math.min(1, this.trauma + 0.08);
@@ -5712,6 +5773,11 @@ export class Game {
     }
 
     p.hp = Math.max(0, p.hp - damage);
+    // Селфи: пасть дотянулась - исход один, и оператор реагирует как на съеденного
+    if (this.gameMode === 'selfie') {
+      p.hp = 0;
+      this.pushChat(TEXTS.modes.popups.selfieEaten, false);
+    }
     // Неуязвимость на весь полёт-мячик и короткую передышку после подъёма
     p.invuln = HIT_T + 0.25;
     p.bites = (p.bites || 0) + 1;
@@ -7312,8 +7378,6 @@ export class Game {
       if (sp && sp.done) modeText = `📸 ${poseName}`;
       else if (sp && sp.pose !== this.selfieTask) modeText = `${tgtTag}🤳 ${SP.task}: ${taskName} · ${poseName}`;
       else modeText = `${tgtTag}🤳 ${SP.task}: ${taskName}`;
-    } else if (gm === 'boss' && this.bossDef) {
-      modeText = `👑 ${this.bossDef.name}: ${this.bossDef.trait}`;
     }
     const streakOn = this.streak > 0;
     if (streakOn) modeText = modeText ? `${TEXTS.modes.streak(this.streak)} · ${modeText}` : TEXTS.modes.streak(this.streak);
@@ -7744,7 +7808,8 @@ export class Game {
         }
       }
       // Друг ругается в чат по ходу гибели; с камерой на лбу герой говорит сам
-      const dieHead = this.clipCam === 'head';
+      // Селфи: ролика нет, реакция всегда операторская
+      const dieHead = this.clipCam === 'head' && this.gameMode !== 'selfie';
       const dieLines = dieHead ? HERO.deathLines : DEATH_LINES;
       while (this._deathChat < dieLines.length && this.deathT >= dieLines[this._deathChat][0]) {
         const dieText = dieLines[this._deathChat][1];
@@ -7867,7 +7932,7 @@ export class Game {
     // Супер-слоу-мо: пока открыто окно уворота, мир почти замирает, камера подъезжает ближе
     const qFailed = !!(this.qte && this.qte.failed);
     const qFinisher = !!(this.qte && (this.qte.stage === 'swing' || this.qte.stage === 'hold'));
-    const superActive = slowActive && !qFailed && !!this.qte && !qFinisher && !!this.qte.croc && this.qte.croc.state === 'lunge';
+    const superActive = slowActive && !qFailed && !!this.qte && !qFinisher && this.qte.stage !== 'dodged' && !!this.qte.croc && this.qte.croc.state === 'lunge';
     this.superZoom += ((superActive ? 1 : 0) - this.superZoom) * (1 - Math.exp(-realDt * 20));
     if (this.app) this.app.classList.toggle('is-super', superActive);
 

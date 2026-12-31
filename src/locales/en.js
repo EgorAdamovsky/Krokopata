@@ -69,11 +69,6 @@ export default {
         name: 'POOP ONLY',
         desc: 'The shovel is cursed: you cannot hit with it, but you can throw poop.',
       },
-      boss: {
-        chip: '👑 BOSS',
-        name: 'VENDETTA',
-        desc: 'Just one crocodile, but what a crocodile!',
-      },
     },
     hud: {
       normal: {
@@ -95,10 +90,6 @@ export default {
       poop: {
         label: '💩 Poop only',
         word: 'on land',
-      },
-      boss: {
-        label: '👑 Boss',
-        word: 'boss on land',
       },
     },
     popups: {

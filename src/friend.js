@@ -763,7 +763,7 @@ export function createFriend(scene) {
     // Поставить друга на место у игрока (старт ролика, возврат в меню).
     // Вперёд оператор не выходит никогда: fk/frontAngle оставлены в сигнатуре только
     // для старых вызовов и игнорируются, позиция всегда сзади на окружности BEHIND_RADIUS.
-    snapTo(px, pz, yaw, fk = 0, frontAngle = FRONT_ANGLE, at = null) {
+    snapTo(px, pz, yaw, fk = 0, frontAngle = FRONT_ANGLE, at = null, stay = false) {
       if (at) {
         // Явная точка: например, место оператора на вступительном перелазе
         this.x = at.x;
@@ -782,10 +782,13 @@ export function createFriend(scene) {
         this.x = _spot.x;
         this.z = _spot.z;
       }
-      // Строгий запрет: даже явная точка не может оказаться ближе OP_MIN_DIST к герою
-      keepAwayFromPlayer(px, pz, this.x, this.z, _spot);
-      this.x = _spot.x;
-      this.z = _spot.z;
+      // Строгий запрет: даже явная точка не может оказаться ближе OP_MIN_DIST к герою.
+      // В режиме яиц оператор стоит на своём месте у входа и не отбегает от героя (stay).
+      if (!stay) {
+        keepAwayFromPlayer(px, pz, this.x, this.z, _spot);
+        this.x = _spot.x;
+        this.z = _spot.z;
+      }
       this.vx = 0;
       this.vz = 0;
       this.sideCooldown = 0;
@@ -1335,11 +1338,15 @@ export function createFriend(scene) {
         this.vz = 0;
       }
       // СТРОГИЙ ЗАПРЕТ (итоговая страховка для любого режима движения, включая
-      // скриптовый перелаз, финальный забег и режим яиц): оператор не ближе OP_MIN_DIST
-      // к герою ни в одном кадре.
-      keepAwayFromPlayer(p.x, p.z, this.x, this.z, _spot);
-      this.x = _spot.x;
-      this.z = _spot.z;
+      // скриптовый перелаз и финальный забег): оператор не ближе OP_MIN_DIST
+      // к герою ни в одном кадре. Исключение - режим яиц: там оператор стоит
+      // на фиксированной точке у входа (follow.stay), иначе он убегал бы от героя
+      // с яйцом и до сумки было бы не добраться.
+      if (!(follow && follow.stay)) {
+        keepAwayFromPlayer(p.x, p.z, this.x, this.z, _spot);
+        this.x = _spot.x;
+        this.z = _spot.z;
+      }
 
       // Смотрит на игрока, а на бегу чуть доворачивается по ходу движения
       const speed = Math.hypot(this.vx, this.vz);

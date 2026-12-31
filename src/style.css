@@ -4860,6 +4860,13 @@ a.title-kicker:hover {
   vertical-align: middle;
 }
 
+/* --- Селфи-режим: лопаты нет ни в руках, ни в иконках интерфейса --- */
+#app.is-selfie .shovel-ico { display: none; }
+#app.is-selfie #sandPanel { display: none; }
+#app.is-selfie .mobile-btn--swing::before { content: "📸"; font-size: 21px; line-height: 1; }
+#app.is-selfie.is-qte .mobile-btn--swing::before { content: "👆"; }
+.qte__finger { font-size: 22px; line-height: 1; vertical-align: middle; }
+
 /* --- Справка: короткие карточки с картинками в стиле TikTok --- */
 
 #screenGuide {
