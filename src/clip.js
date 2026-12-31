@@ -491,12 +491,16 @@ export class ClipRecorder {
     }
     if (!url) return null;
     this._urls.push(url);
+    // Средняя кадровая частота: столько кадров ролика реально нарисовано за его длительность
+    const frames = Math.max(0, this._frame || 0);
+    const fps = frames > 0 && duration > 0.5 ? Math.max(1, Math.min(CAPTURE_FPS, Math.round(frames / duration))) : CAPTURE_FPS;
     const clip = {
       url,
       blob,
       mime: type,
       ext,
       duration,
+      fps,
       size: blob.size,
       w: this.w,
       h: this.h,

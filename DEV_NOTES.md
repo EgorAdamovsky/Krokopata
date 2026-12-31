@@ -2102,3 +2102,27 @@ pm run build ок (3.81 с, предупреждение о размере ча�
 - `npm run i18n:check`: 0/0 по EN и BE; `npm run build`: OK; dev на `http://127.0.0.1:5173/` отвечает.
 
 Не проверено: звучание новых голосов на слух (проверены только наличие файлов, метаданные и запуск через WebAudio), реальный телефон/GPU и живой GitHub Pages.
+
+### Сообщение 73: дожат черновик второй сессии — FPS ролика в мете, короче заголовок, новый текст про сбор и голос (31.12.2026)
+
+Что просил пользователь: «дальше» (после того, как вторая сессия оставила незакоммиченный черновик и остановилась).
+
+Что сделано:
+- Приняты и дожаты незакоммиченные правки второй сессии: в `src/clip.js` в clip пишется средняя частота кадров ролика `fps = round(кадры / длительность)` (ограничена 1..CAPTURE_FPS); в `src/game.js` мета экрана ролика теперь `Ш×В · N FPS · время` (имя смены и размер файла из меты убраны); в `src/style.css` заголовок `.modal--clip .modal__title` уменьшен (десктоп `clamp(18px, 1.8vw, 22px)`, телефон 18px, отступы 10/12 и 7px); в `src/texts.js` ru-строка смерти оператора `death.operatorLines[3][1]` стала «срочный сбор на операцию», переписаны `death.result.leads.clean/flawless/crits`.
+- Переводы для этих 4 строк в `src/locales/en.js` и `src/locales/be.js`, затем `npm run i18n:accept`; `src/locales/i18n-state.json` обновлён.
+- Озвучка под новый текст: `op-deathLine-3` перегенерирована во всех вариантах — ru (Brian Multilingual, +10%/+4Hz), en (Brian, +10%/+5Hz), be (Brian Multilingual, +8%/+2Hz) MP3 и ru legacy WAV (SAPI Irina, Rate 3, 22050 моно). Длительности в `src/voice.js` обновлены: `VOICE` 1.87→2.35, `VOICE_EN` 1.87→1.92, `VOICE_BE` 1.94→2.38, `VOICE_RU_LEGACY` 1.65→2.08.
+
+Замеры и проверки после последней правки:
+- `node --check` (texts, clip, game, voice, opRecorded, friend, locales en/be) — OK; `npm run i18n:check`: 0 новых / 0 устаревших по EN и BE.
+- `test71_friend.mjs`: `RESULT fails=0` (random_walk min 7.01 max 10.52); `test65_friend.mjs`: `RESULT fails=0 OP_MIN=7` (snapAtTooClose 7.040); `voicecheck.mjs`: operator lines 254 missing 0, total VOICE keys 431, exit 0.
+- `run_all63.ps1`: OK — selfiestate 18/0, aimcheck 15/0, qtestate 26/0, poopcheck 17/0, voicecheck 0/0, rigtest, climbcheck, avcheck; падают только давно устаревшие `eggcheck` 5 FAIL, `selfiepose` 3 FAIL, `bitecheck` 8 FAIL — не связаны с правками.
+- `run_actual63.ps1`: p62_probe_fine, p62_live, p59_verify, p61_geo, p60_live — все exit 0, `ERRORS []`.
+- Живые прогоны оператора `live71a/b/c`: ERRS [] и ERRORS [] (рывков 0, мин. дистанция 7.00, камера на действие героя).
+- Живой десктоп 1280×800 (`live63f`): 57.2 fps, ролик 36.33 с, 1.69 МБ, 540×960 mp4 с аудио (декод 36.27 с, peak 1.049, rms 0.1026), экран ролика играет, мета «540×960 · 7 FPS · 00:36»; 7 FPS — честная средняя частота кадров именно записи (в headless кадр ролика стоит дольше 13 мс, адаптивный интервал доходит до потолка 1/11 с), а не частота игры (57 fps). Голоса/субтитры совпадают, `SYNTH_HOT 0`, `ERRS []`, `ERRORS []`. Просмотрены `f_clip_screen.png` (новый короткий заголовок и мета помещаются) и кадр `f_clip_frame1.jpg` — без крупного плана оператора.
+- Телефон 844×390 dpr 2 (`live63g2`): в портрете показывается штатная просьба повернуть телефон, в альбоме игра идёт, ролик 15.36 с, 1.22 МБ, 540×960 mp4 с аудио (peak 0.932, rms 0.1016), голоса и чат совпадают; `ERRS []`, `ERRORS []`.
+- Все 6 режимов и гибель (`live63modes`): normal/eggs/selfie/sand/poop/boss — старт, перелаз, playing, result; ролик с аудио у всех кроме selfie (запись отключена намеренно); смерть — `gameover` с роликом 5.11 с и аудио; `ERRS []`, `ERRORS []`.
+- Голоса (`live63voice`): ru/en/be — по 431/431 декодировано, `bad/silent/short` пустые; legacy — 300/300; студия `?studio`: 57 клипов, canvas 800×560; `ERRS []`, `ERRORS []`.
+- Касание на телефоне (`live63h`): тап по `#btnSwing` даёт `load`, затем `throw` (штатно); `ERRS []`, `ERRORS []`.
+- `npm run build`: OK (38.77 с, только предупреждение о размере чанка); dev `http://127.0.0.1:5173/` — 200.
+
+Не проверено: звучание новых голосов на слух, реальный телефон/GPU и живой GitHub Pages в этом прогоне.

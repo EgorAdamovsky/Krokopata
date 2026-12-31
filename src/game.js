@@ -3738,12 +3738,11 @@ export class Game {
     }
     const clipMeta = clip.meta || {};
     if (meta) {
-      const name = clipMeta.name ? `«${clipMeta.name}» · ` : '';
-      const sizeMb = (clip.size / (1024 * 1024)).toFixed(1).replace('.', ',');
       const dur = clip.duration || 0;
       const w = clip.w;
       const h = clip.h;
-      meta.textContent = `${name}${formatTime(dur)} · 9:16 · ${w}×${h} · ${sizeMb} ${TEXTS.clip.metaSize}`;
+      const fps = Math.max(1, Math.round(clip.fps || 20));
+      meta.textContent = `${w}×${h} · ${fps} FPS · ${formatTime(dur)}`;
     }
     if (link) {
       const num = String(clipMeta.shift || this.shift).padStart(2, '0');

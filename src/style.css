@@ -4440,8 +4440,9 @@ a.title-kicker:hover {
 }
 
 .modal--clip .modal__title {
-  margin: 4px 0 6px;
-  font-size: clamp(28px, 3.2vw, 42px);
+  margin: 10px 0 12px;
+  font-size: clamp(18px, 1.8vw, 22px);
+  line-height: 1.15;
   white-space: nowrap;
 }
 
@@ -4525,8 +4526,9 @@ a.title-kicker:hover {
 
   .modal--clip .modal__title {
     grid-area: title;
-    font-size: 30px;
-    margin: 4px 0 2px;
+    font-size: 18px;
+    line-height: 1.15;
+    margin: 7px 0;
   }
 
   .modal--clip .clip-player {

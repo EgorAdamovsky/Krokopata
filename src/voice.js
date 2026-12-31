@@ -421,7 +421,7 @@ export const VOICE = {
   'op-selfie-1': { file: 'ru/op-selfie-1.mp3', dur: 1.87, voice: 'operator' },
   'op-selfie-2': { file: 'ru/op-selfie-2.mp3', dur: 2.21, voice: 'operator' },
   'op-deathLine-2': { file: 'ru/op-deathLine-2.mp3', dur: 1.97, voice: 'operator' },
-  'op-deathLine-3': { file: 'ru/op-deathLine-3.mp3', dur: 1.87, voice: 'operator' },
+  'op-deathLine-3': { file: 'ru/op-deathLine-3.mp3', dur: 2.35, voice: 'operator' },
   'hero-start-12': { file: 'ru/hero-start-12.mp3', dur: 2.33, voice: 'hero' },
   'hero-bonk-10': { file: 'ru/hero-bonk-10.mp3', dur: 1.75, voice: 'hero' },
   'hero-crit-8': { file: 'ru/hero-crit-8.mp3', dur: 1.87, voice: 'hero' },
@@ -855,7 +855,7 @@ export const VOICE_EN = {
   'op-selfie-1': { file: 'op-selfie-1.mp3', dur: 1.87 },
   'op-selfie-2': { file: 'op-selfie-2.mp3', dur: 1.87 },
   'op-deathLine-2': { file: 'op-deathLine-2.mp3', dur: 1.87 },
-  'op-deathLine-3': { file: 'op-deathLine-3.mp3', dur: 1.87 },
+  'op-deathLine-3': { file: 'op-deathLine-3.mp3', dur: 1.92 },
   'hero-start-12': { file: 'hero-start-12.mp3', dur: 2.69 },
   'hero-bonk-10': { file: 'hero-bonk-10.mp3', dur: 2.23 },
   'hero-crit-8': { file: 'hero-crit-8.mp3', dur: 2.14 },
@@ -1289,7 +1289,7 @@ export const VOICE_BE = {
   'op-selfie-1': { file: 'op-selfie-1.mp3', dur: 1.87 },
   'op-selfie-2': { file: 'op-selfie-2.mp3', dur: 3.07 },
   'op-deathLine-2': { file: 'op-deathLine-2.mp3', dur: 1.94 },
-  'op-deathLine-3': { file: 'op-deathLine-3.mp3', dur: 1.94 },
+  'op-deathLine-3': { file: 'op-deathLine-3.mp3', dur: 2.38 },
   'hero-start-12': { file: 'hero-start-12.mp3', dur: 2.26 },
   'hero-bonk-10': { file: 'hero-bonk-10.mp3', dur: 1.87 },
   'hero-crit-8': { file: 'hero-crit-8.mp3', dur: 1.87 },
@@ -1611,7 +1611,7 @@ export const VOICE_RU_LEGACY = {
   'op-selfie-1': { file: 'op-selfie-1.wav', dur: 1.17, voice: 'operator' },
   'op-selfie-2': { file: 'op-selfie-2.wav', dur: 1.88, voice: 'operator' },
   'op-deathLine-2': { file: 'op-deathLine-2.wav', dur: 1.83, voice: 'operator' },
-  'op-deathLine-3': { file: 'op-deathLine-3.wav', dur: 1.65, voice: 'operator' },
+  'op-deathLine-3': { file: 'op-deathLine-3.wav', dur: 2.08, voice: 'operator' },
 };
 
 /**
