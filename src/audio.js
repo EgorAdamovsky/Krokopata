@@ -525,30 +525,96 @@ export class AudioManager {
     return defs || null;
   }
 
+  /** Петля белого шума для шипения линии камеры наблюдения: генерируется один раз. */
+  _cctvHissBuf(ctx) {
+    try {
+      const sr = ctx.sampleRate || 44100;
+      if (this._cctvHiss && this._cctvHiss.sampleRate === sr) return this._cctvHiss;
+      const len = Math.floor(sr * 1.6);
+      const buf = ctx.createBuffer(1, len, sr);
+      const d = buf.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < len; i += 1) {
+        // Чуть сглаженный белый шум: ровное «шшш» без резких щелчков
+        const w = Math.random() * 2 - 1;
+        last = last * 0.35 + w * 0.65;
+        d[i] = last;
+      }
+      this._cctvHiss = buf;
+      return buf;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Включить запись звука в ролик (п.16): в дорожку идут только эффекты,
    * шаги, удары, песок и прочие звуки с шины sfxBus. Фоновая музыка и эмбиент
    * (loopBus) в ролик не пишутся. Возвращает объект с дорожкой track.
+   * opts.cctv — сразу включить «глухой» тракт камеры наблюдения: звук будто
+   * издалека (полоса ~190–2300 Гц, тише) и с шипением линии.
    */
-  beginCapture() {
+  beginCapture(opts = {}) {
     const ctx = this._makeCtx();
     if (!ctx || !this.sfxBus) return null;
     if (this.capture) this.endCapture();
     try {
       const dest = ctx.createMediaStreamDestination();
+      // Прямой тракт: чистая дорожка эффектов и голоса (оператор, налобная, кинокамера)
       const gain = ctx.createGain();
       gain.gain.value = 1;
       this.sfxBus.connect(gain);
       if (this.voiceBus) this.voiceBus.connect(gain);
       gain.connect(dest);
+      // Тракт наблюдения: те же шины, но через полосу «телефонной линии» и тише
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 2300;
+      lp.Q.value = 0.6;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 190;
+      hp.Q.value = 0.5;
+      const cctvIn = ctx.createGain();
+      cctvIn.gain.value = 0.5;
+      const cctvOut = ctx.createGain();
+      cctvOut.gain.value = 0;
+      this.sfxBus.connect(lp);
+      if (this.voiceBus) this.voiceBus.connect(lp);
+      lp.connect(hp);
+      hp.connect(cctvIn);
+      cctvIn.connect(cctvOut);
+      cctvOut.connect(dest);
+      // Шипение линии: петля сглаженного шума через полосу, тихо, только в тракте наблюдения
+      let hiss = null;
+      const hissBuf = this._cctvHissBuf(ctx);
+      if (hissBuf) {
+        hiss = ctx.createBufferSource();
+        hiss.buffer = hissBuf;
+        hiss.loop = true;
+        const hpf = ctx.createBiquadFilter();
+        hpf.type = 'highpass';
+        hpf.frequency.value = 1700;
+        hpf.Q.value = 0.4;
+        const hgain = ctx.createGain();
+        hgain.gain.value = 0.017;
+        hiss.connect(hpf);
+        hpf.connect(hgain);
+        hgain.connect(cctvOut);
+        try {
+          hiss.start();
+        } catch {
+          hiss = null;
+        }
+      }
       const track = dest.stream.getAudioTracks()[0] || null;
       if (!track) {
-        this.sfxBus.disconnect(gain);
-        if (this.voiceBus) this.voiceBus.disconnect(gain);
-        gain.disconnect();
+        this._dropCaptureNodes({ gain, lp, cctvIn, cctvOut, hiss });
         return null;
       }
-      this.capture = { dest, gain, track };
+      const capture = { dest, gain, track, lp, hp, cctvIn, cctvOut, hiss, cctv: false };
+      this.capture = capture;
+      if (opts && opts.cctv) this.setCaptureCctv(true);
       return this.capture;
     } catch {
       this.capture = null;
@@ -556,27 +622,69 @@ export class AudioManager {
     }
   }
 
-  endCapture() {
+  /** Переключить звук записи между прямым трактом и «глухим» трактом камеры наблюдения. */
+  setCaptureCctv(on) {
     const c = this.capture;
-    if (!c) return;
-    this.capture = null;
+    if (!c || !c.cctvOut) return;
+    const want = !!on;
+    if (c.cctv === want) return;
+    c.cctv = want;
     try {
-      this.sfxBus.disconnect(c.gain);
+      const now = this.ctx ? this.ctx.currentTime : 0;
+      const ramp = 0.06;
+      const direct = c.gain.gain;
+      const cctv = c.cctvOut.gain;
+      direct.cancelScheduledValues(now);
+      cctv.cancelScheduledValues(now);
+      direct.setValueAtTime(direct.value, now);
+      cctv.setValueAtTime(cctv.value, now);
+      direct.linearRampToValueAtTime(want ? 0 : 1, now + ramp);
+      cctv.linearRampToValueAtTime(want ? 1 : 0, now + ramp);
     } catch {
-      /* уже отключено */
-    }
-    if (this.voiceBus) {
       try {
-        this.voiceBus.disconnect(c.gain);
+        c.gain.gain.value = want ? 0 : 1;
+        c.cctvOut.gain.value = want ? 1 : 0;
       } catch {
         /* уже отключено */
       }
     }
-    try {
-      c.gain.disconnect();
-    } catch {
-      /* уже отключено */
+  }
+
+  /** Отключить и остановить все узлы тракта записи. */
+  _dropCaptureNodes(c) {
+    const cut = (node, target) => {
+      if (!node) return;
+      try {
+        if (target) node.disconnect(target);
+        else node.disconnect();
+      } catch {
+        /* уже отключено */
+      }
+    };
+    cut(this.sfxBus, c.gain);
+    if (this.voiceBus) cut(this.voiceBus, c.gain);
+    cut(c.gain);
+    cut(this.sfxBus, c.lp);
+    if (this.voiceBus) cut(this.voiceBus, c.lp);
+    cut(c.lp);
+    cut(c.hp);
+    cut(c.cctvIn);
+    cut(c.cctvOut);
+    if (c.hiss) {
+      try {
+        c.hiss.stop();
+      } catch {
+        /* уже остановлен */
+      }
+      cut(c.hiss);
     }
+  }
+
+  endCapture() {
+    const c = this.capture;
+    if (!c) return;
+    this.capture = null;
+    this._dropCaptureNodes(c);
   }
 
   /** Щелчок интерфейса: настоящий короткий клик кнопки (CC0), для крупных кнопок ниже тоном. */

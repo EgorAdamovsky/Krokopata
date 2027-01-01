@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import './runStudio.css';
 import { ARENA, SLOWMO, SHOVEL, SAND, clamp, wrapAngle, isNightWeather, ALL_WEATHERS, NIGHT_WEATHERS, NIGHT, BOSS_RULES, weatherForMode } from './config.js';
-import { OP_MIN_DIST } from './friend.js';
+import { OP_MIN_DIST, EGG_HAND_MIN, EGG_HAND_MAX } from './friend.js';
 import { createRunBot } from './runBot.js';
 import { TEXTS } from './texts.js';
 
@@ -1665,7 +1665,7 @@ const SCENARIOS = [
   },
   {
     id: 'egg-break', group: 'Яйца', mode: 'eggs', title: 'Яйца: яйцо сорвалось и разбилось, можно взять следующее',
-    desc: 'При падении яйцо разбивается: счётчик яиц уменьшается, яйцо исчезает с лопаты, можно подобрать другое из гнезда; оператор держит дистанцию.',
+    desc: 'При падении яйцо разбивается: счётчик яиц уменьшается, яйцо исчезает с лопаты, можно подобрать другое из гнезда. Вне передачи яйца оператор держит дистанцию, а с яйцом на штыке подбегает с сумкой.',
     view: 'orbit', cam: { yaw: 0.6, radius: 6.0, pitch: 0.3 }, dur: 3,
     setup(rs, S) {
       const g = S.game;
@@ -1683,12 +1683,18 @@ const SCENARIOS = [
       rs.data.stateAfterBreak = e ? e.state : '';
       rs.data.ph = 'wait';
       rs.data.minOp = null;
+      rs.data.minHand = null;
     },
     tick(rs, dt, S) {
       const g = S.game;
       if (g.friend && g.player) {
-        const fd = Math.hypot(g.friend.x - g.player.x, g.friend.z - g.player.z);
-        if (rs.data.minOp == null || fd < rs.data.minOp) rs.data.minOp = fd;
+        const f = g.friend;
+        const fd = Math.hypot(f.x - g.player.x, f.z - g.player.z);
+        // Пока герой несёт яйцо, оператор нарочно подбегает с сумкой: это окно передачи
+        const hand = !!g.carriedEgg || (f.eggHandActive && fd < OP_MIN_DIST + 0.5);
+        if (hand) {
+          if (rs.data.minHand == null || fd < rs.data.minHand) rs.data.minHand = fd;
+        } else if (rs.data.minOp == null || fd < rs.data.minOp) rs.data.minOp = fd;
       }
       if (rs.data.ph === 'wait' && rs.t >= 0.4) {
         const e2 = (g.eggs || []).find((x) => g.eggState(x) === 'nest');
@@ -1706,7 +1712,8 @@ const SCENARIOS = [
         chk('Яйцо разбилось и пропало с лопаты', d.picked === true && d.carriedAfterBreak === false && d.stateAfterBreak === 'broken', 'carried=' + d.carriedAfterBreak + ', state=' + d.stateAfterBreak),
         chk('Счётчик яиц уменьшился на одно', d.before > 0 && d.after === d.before - 1, d.before + ' → ' + d.after + ' из ' + d.total),
         chk('Можно взять следующее яйцо', d.picked2 === true && !!g.carriedEgg && g.carriedEgg !== d.egg, 'picked2=' + d.picked2),
-        chk('Оператор не ближе OP_MIN_DIST', d.minOp == null || d.minOp >= OP_MIN_DIST - 0.002, 'минимум ' + (d.minOp == null ? '—' : d.minOp.toFixed(3)) + ' м'),
+        chk('Оператор не ближе OP_MIN_DIST вне передачи яйца', d.minOp == null || d.minOp >= OP_MIN_DIST - 0.002, 'минимум ' + (d.minOp == null ? '—' : d.minOp.toFixed(3)) + ' м'),
+        chk('С сумкой оператор не лезет вплотную', d.minHand == null || d.minHand >= EGG_HAND_MIN - 0.15, 'минимум ' + (d.minHand == null ? '—' : d.minHand.toFixed(3)) + ' м'),
       ];
     },
   },
@@ -1899,7 +1906,7 @@ const SCENARIOS = [
   },
   {
     id: 'cctv-raw', group: 'Ракурсы', mode: 'normal', clipCam: 'cctv', title: 'Камера наблюдения: вертикальный сырой кадр с артефактами CCTV',
-    desc: 'Ролик пишется с неподвижной камеры наблюдения: вертикальный кадр 9:16 с типичными артефактами CCTV — зерно матрицы, строки развёртки, виньетка, плывущая полоса синхронизации, редкие срывы строк, мигающая метка REC, номер камеры и часы. Монтажа нет: стикеров, конфетти, эмодзи, вспышек и субтитров оператора нет. Снизу одна подпись камеры, она не меняется за ролик. Запись идёт в реальном времени.',
+    desc: 'Ролик пишется с камеры наблюдения: вертикальный кадр 9:16 с реалистичными артефактами CCTV — мягкое зерно матрицы, тонкие строки развёртки, виньетка, плавная полоса синхронизации, редкие срывы строк, лёгкое мерцание, мигающая метка REC, номер камеры и часы. Камера медленно доворачивается (PTZ) за героем в пределах лимитов. Звук глухой, будто издалека, с шипением линии. Монтажа нет: стикеров, конфетти, эмодзи, вспышек, субтитров и подписи-комментария под кадром нет. Запись идёт в реальном времени.',
     view: 'orbit', cam: { yaw: 0.78, radius: 5.6, pitch: 0.26 }, dur: 4.2,
     setup(rs, S) {
       const g = S.game;
@@ -1920,6 +1927,9 @@ const SCENARIOS = [
         rec.pulse(0.9, '#ffe600', 'win');
         rec.showLine('Проверка субтитра оператора', '', 1.2);
         rs.data.lineNull = rec._line === null;
+        // Звук записи в наблюдении должен идти по «глухому» тракту (lowpass/highpass + шипение)
+        const cap = g.sound && g.sound.capture;
+        rs.data.soundCctv = !!(cap && cap.cctv === true && cap.lp && cap.hp && cap.hiss);
       }
     },
     ended(rs, S) { return (rs.qte.counterHit && !S.game.qte && rs.t > 1.8) || rs.t >= 4.0; },
@@ -1930,7 +1940,9 @@ const SCENARIOS = [
       return [
         chk('Ракурс — камера наблюдения', g.clipCam === 'cctv' && !!rec && rec.clipCam === 'cctv', `clipCam=${g.clipCam}, recorder=${rec ? rec.clipCam : '—'}`),
         chk('Сырые кадры идут в ролик в реальном времени', rs.probe.cctvFrames > 10 && rs.probe.captures > 10 && rs.rec.frames > 10, `кадров наблюдения ${rs.probe.cctvFrames}, захватов ${rs.probe.captures}, кадров записи ${rs.rec.frames}`),
-        chk('Подпись камеры есть и не меняется', (d.cctvCaption || '').length > 5 && d.cctvCaptionChanged !== true, `подпись «${d.cctvCaption || '—'}», менялась=${d.cctvCaptionChanged === true}`),
+        chk('Подписи-комментария под кадром нет', !rs.probe.caption, `подпись «${rs.probe.caption || '—'}»`),
+        chk('PTZ-камера живая и в пределах лимитов', rs.probe.cctvYawMin !== undefined && Math.abs(rs.probe.cctvYawMin) <= 0.44 && Math.abs(rs.probe.cctvYawMax) <= 0.44 && Math.abs(rs.probe.cctvPitchMin) <= 0.19 && Math.abs(rs.probe.cctvPitchMax) <= 0.19, `yaw ${Number(rs.probe.cctvYawMin || 0).toFixed(3)}…${Number(rs.probe.cctvYawMax || 0).toFixed(3)} рад, pitch ${Number(rs.probe.cctvPitchMin || 0).toFixed(3)}…${Number(rs.probe.cctvPitchMax || 0).toFixed(3)} рад`),
+        chk('Звук записи глухой, как из камеры наблюдения', d.soundCctv === true, `глухой тракт=${d.soundCctv === true}`),
         chk('Субтитр оператора подавлен', d.probed === true && d.lineNull === true && !!rec && rec._line === null, `проверено=${d.probed}, lineNull=${d.lineNull}, _line=${rec && rec._line ? 'есть' : 'нет'}`),
         chk('Монтажа нет: ни стикеров, ни конфетти, ни эмодзи, ни вспышек', !!rec && rec._stamps.length === 0 && rec._confetti.length === 0 && (rec._emojiBursts || []).length === 0 && (rs.probe.flashMax || 0) === 0, `стикеров ${rec ? rec._stamps.length : '—'}, конфетти ${rec ? rec._confetti.length : '—'}, эмодзи ${rec ? (rec._emojiBursts || []).length : '—'}, вспышка ${rs.probe.flashMax || 0}`),
         chk('Кадр вертикальный 9:16', !!rec && rec.h > rec.w && Math.abs(rec.w / rec.h - 9 / 16) < 0.01, rec ? `${rec.w}×${rec.h}` : '—'),
@@ -2051,6 +2063,12 @@ function fullShift(id, mode, shift, title, desc, opts = {}) {
       if (opts.extra) for (const x of opts.extra(c, st, rs, g)) out.push(x);
       const opMin = bot && Number.isFinite(bot.opMin) ? bot.opMin.toFixed(3) : '—';
       out.push(chk('Оператор не ближе OP_MIN_DIST', !!bot && bot.opMin >= OP_MIN_DIST - 0.002, 'мин. дистанция ' + opMin + ' м (нужно ≥ ' + OP_MIN_DIST + ')' + (bot && bot.opMinAt ? ', t=' + bot.opMinAt + ' с (' + bot.opMinMode + ')' : '')));
+      if (mode === 'eggs') {
+        // Пока герой несёт яйцо, оператор подбегает с сумкой впереди-справа: ближе
+        // EGG_HAND_MAX, но не ближе EGG_HAND_MIN — с этой дистанции яйцо долетает
+        const hMin = bot && Number.isFinite(bot.opHandMin) ? bot.opHandMin : null;
+        out.push(chk('Оператор подставляет сумку на дистанции броска', !!bot && hMin !== null && hMin >= EGG_HAND_MIN - 0.02 && hMin <= EGG_HAND_MAX + 0.6, 'ближе всего ' + (hMin === null ? '—' : hMin.toFixed(3)) + ' м (нужно ' + EGG_HAND_MIN + '–' + (EGG_HAND_MAX + 0.6).toFixed(1) + ')' + (bot && bot.opHandAt ? ', t=' + bot.opHandAt + ' с' : '')));
+      }
       out.push(chk('Аномалий бота нет', !!bot && bot.anomalies.length === 0 && !bot.decideErr, 'аномалий ' + (bot ? bot.anomalies.length : '—') + (bot && bot.anomalies.length ? ': ' + bot.anomalies.slice(0, 2).map((a) => a.type + ' ' + a.detail).join('; ') : '') + (bot && bot.decideErr ? ', decideErr' : '')));
       return out;
     },
@@ -2986,10 +3004,16 @@ export class RunStudio {
       if (probe.cctvFx) rs.probe.cctvFx = Math.max(rs.probe.cctvFx || 0, probe.cctvFx);
       if (probe.cctvSize) rs.probe.cctvSize = probe.cctvSize;
       if (probe.cctvNight !== undefined) rs.probe.cctvNight = !!probe.cctvNight;
-      if (probe.caption) {
-        if (!rs.data.cctvCaption) rs.data.cctvCaption = probe.caption;
-        else if (rs.data.cctvCaption !== probe.caption) rs.data.cctvCaptionChanged = true;
-        rs.probe.caption = probe.caption;
+      // Подписи-комментария у наблюдения нет: probe.caption всегда пустая строка
+      rs.probe.caption = probe.caption || '';
+      // Доворот PTZ за весь ролик: минимум и максимум yaw/pitch
+      if (probe.cctvYaw !== undefined) {
+        const ymin = probe.cctvYawMin !== undefined ? probe.cctvYawMin : probe.cctvYaw;
+        const ymax = probe.cctvYawMax !== undefined ? probe.cctvYawMax : probe.cctvYaw;
+        if (rs.probe.cctvYawMin === undefined || ymin < rs.probe.cctvYawMin) rs.probe.cctvYawMin = ymin;
+        if (rs.probe.cctvYawMax === undefined || ymax > rs.probe.cctvYawMax) rs.probe.cctvYawMax = ymax;
+        if (rs.probe.cctvPitchMin === undefined || probe.cctvPitch < rs.probe.cctvPitchMin) rs.probe.cctvPitchMin = probe.cctvPitch;
+        if (rs.probe.cctvPitchMax === undefined || probe.cctvPitch > rs.probe.cctvPitchMax) rs.probe.cctvPitchMax = probe.cctvPitch;
       }
       if (probe.cineFrames) rs.probe.cineFrames = Math.max(rs.probe.cineFrames || 0, probe.cineFrames);
       if (probe.cineShot) rs.probe.cineShot = probe.cineShot;

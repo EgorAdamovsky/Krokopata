@@ -3,6 +3,7 @@
 // Тот же алгоритм, что проверялся внешним CDP-ботом, но без привязки к DOM:
 // поза селфи выставляется через game.setSelfiePose/completeSelfie, QTE — через pressAction.
 import { ARENA, clamp, SAND } from './config.js';
+import { EGG_HAND_MIN, EGG_HAND_MAX, OP_MIN_DIST } from './friend.js';
 
 const POOL = ARENA.pool;
 const EYE = ARENA.eyeHeight;
@@ -13,6 +14,8 @@ export function createRunBot() {
     csCool: 0.45, throwTarget: null, throwAim: 'mouth', lastThrowT: -99,
     decideErr: null, stallKey: '', stallSince: 0, qteTrace: [], lastQte: null, qteInfo: null,
     lastDodge: null, opMin: Infinity, opMinAt: 0, opMinMode: '',
+    // Режим яиц: пока идёт передача яйца в сумку, оператор нарочно впереди героя
+    opHandOn: false, opHandMin: Infinity, opHandMax: 0, opHandAt: 0,
     _detach: null,
   };
 
@@ -472,8 +475,12 @@ export function createRunBot() {
         }
         return;
       }
-      // Цели в пасть нет: держим Гену на прицеле и ждём окно (замах, промах, солнце)
-      setKeys(g, false, false);
+      // Цели в пасть нет: держим Гену на прицеле и ждём окно (замах, промах, солнце).
+      // Если Гена появился далеко на суше, подходим на дистанцию броска — иначе заряда
+      // песка некуда деть и смена стоит на месте.
+      const dG = hyp(p.x, p.z, gena.x, gena.z);
+      if (onLand(gena) && dG > 14.5) steerWalk(g, gena.x, gena.z, 13.0);
+      else setKeys(g, false, false);
       aimMouth(g, gena);
       return;
     }
@@ -574,15 +581,19 @@ export function createRunBot() {
       if (tilt > 0.8) {
         setKeys(g, false, false);
         B.counters.eggHold = (B.counters.eggHold || 0) + 1;
-      } else if (dist > 7.44) {
-        steerWalk(g, v.x, v.z, 0);
+      } else if (dist > EGG_HAND_MAX + 0.35) {
+        // Оператор сам подбегает с сумкой впереди-справа: ждём его на месте, а не
+        // бросаем яйцо с семи метров; идём навстречу только если он всё ещё далеко
+        if (dist > 7.44) steerWalk(g, v.x, v.z, 0);
+        else setKeys(g, false, false);
         p.pitch = -0.07;
       } else {
         setKeys(g, false, false);
       }
       p.yaw = Math.atan2(-(v.x - p.x), -(v.z - p.z));
       p.pitch = -0.07;
-      if (!g.pendingThrow) {
+      // Бросаем только когда оператор с сумкой уже рядом (иначе яйцо летит впустую)
+      if (!g.pendingThrow && dist <= EGG_HAND_MAX + 0.4) {
         const aim = g.eggThrowAim();
         if (aim.ok) {
           const r = g.pressAction();
@@ -821,8 +832,22 @@ export function createRunBot() {
       const d = Math.hypot(f.x - p.x, f.z - p.z);
       // Постановочный перелаз не считается: там оператор лезет вплотную за героем
       if (g.mode !== 'climb') {
-        if (d < B.opMin) { B.opMin = +d.toFixed(3); B.opMinAt = Math.round(B.time); B.opMinMode = g.gameMode + '/' + g.mode; }
-        if (d < 6.5) anom('opClose', g.gameMode + '/' + g.mode + ' d=' + d.toFixed(2));
+        // Режим яиц: пока герой несёт яйцо (и пока оператор не вернулся за спину),
+        // он нарочно подбегает впереди-справа с сумкой — это не нарушение дистанции
+        if (g.mode === 'playing' && g.gameMode === 'eggs') {
+          if (g.carriedEgg || (f.eggHandActive && d < OP_MIN_DIST + 0.5)) B.opHandOn = true;
+          else if (d >= OP_MIN_DIST + 0.05) B.opHandOn = false;
+        } else {
+          B.opHandOn = false;
+        }
+        if (B.opHandOn) {
+          if (d < B.opHandMin) { B.opHandMin = +d.toFixed(3); B.opHandAt = Math.round(B.time); }
+          if (d > B.opHandMax) B.opHandMax = +d.toFixed(3);
+          if (d < EGG_HAND_MIN - 0.15) anom('opHandClose', g.gameMode + '/' + g.mode + ' d=' + d.toFixed(2));
+        } else {
+          if (d < B.opMin) { B.opMin = +d.toFixed(3); B.opMinAt = Math.round(B.time); B.opMinMode = g.gameMode + '/' + g.mode; }
+          if (d < 6.5) anom('opClose', g.gameMode + '/' + g.mode + ' d=' + d.toFixed(2));
+        }
       }
     }
   };

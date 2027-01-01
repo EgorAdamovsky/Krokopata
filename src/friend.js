@@ -19,6 +19,11 @@ const POOL = ARENA.pool;
 export const OP_MIN_DIST = 7.0;
 // Небольшой запас, чтобы зазор не проседал на округлениях.
 const OP_SAFE_GAP = OP_MIN_DIST + 0.04;
+// Режим яиц: пока герой несёт яйцо на лопате, оператор подбегает впереди-справа
+// и подставляет сумку. С такой дистанции яйцо долетает до горловины броском,
+// поэтому в этом случае запрет «не ближе OP_MIN_DIST» не действует.
+export const EGG_HAND_MIN = 2.3;
+export const EGG_HAND_MAX = 3.0;
 const BEHIND_RIGHT = 5.0;
 const BEHIND_BACK = 5.6;
 // Радиус окружности вокруг героя, на которой стоит оператор (hypot(5.0, 5.6) ≈ 7.508 м).
@@ -402,6 +407,36 @@ function clampToArena(x, z, out) {
   return out;
 }
 
+// Ближайшая к желаемой точка, где оператор не в бассейне и не за забором:
+// если желаемая занята водой или за оградой, отжимаем внутрь вольера, а не отбрасываем
+// вариант целиком — иначе у бассейна и забора не остаётся ни одного места с сумкой.
+function pushInsideArena(x, z, out) {
+  let cx = x;
+  let cz = z;
+  const bound = FRIEND_BOUND - 0.15;
+  const rr = Math.hypot(cx, cz);
+  if (rr > bound) {
+    cx *= bound / rr;
+    cz *= bound / rr;
+  }
+  const dx = cx - POOL.x;
+  const dz = cz - POOL.z;
+  const dr = Math.hypot(dx, dz) || 0.001;
+  const minR = POOL.r + 1.45;
+  if (dr < minR) {
+    cx = POOL.x + (dx / dr) * minR;
+    cz = POOL.z + (dz / dr) * minR;
+    const r2 = Math.hypot(cx, cz);
+    if (r2 > bound) {
+      cx *= bound / r2;
+      cz *= bound / r2;
+    }
+  }
+  out.x = cx;
+  out.z = cz;
+  return out;
+}
+
 // Допустима ли точка для оператора с учётом запрета приближаться к герою.
 function spotFreeForOp(x, z, px, pz, minDist = OP_MIN_DIST) {
   if (!spotValid(x, z)) return false;
@@ -412,12 +447,12 @@ function spotFreeForOp(x, z, px, pz, minDist = OP_MIN_DIST) {
 // к герою, отодвигаем его на ближайшую допустимую точку окружности вокруг героя
 // (в пределах арены и вне бассейна). Сначала пробуем текущее направление от героя,
 // затем соседние — выбираем ближайшую по радиусу.
-function keepAwayFromPlayer(px, pz, x, z, out) {
+function keepAwayFromPlayer(px, pz, x, z, out, minDist = OP_MIN_DIST, safeGap = OP_SAFE_GAP) {
   const dx = x - px;
   const dz = z - pz;
   const rr = Math.hypot(dx, dz);
-  // Строго: любое значение меньше OP_MIN_DIST уже нарушение и отодвигается на OP_SAFE_GAP
-  if (rr >= OP_MIN_DIST) {
+  // Строго: любое значение меньше minDist уже нарушение и отодвигается на safeGap
+  if (rr >= minDist) {
     out.x = x;
     out.z = z;
     return out;
@@ -426,8 +461,8 @@ function keepAwayFromPlayer(px, pz, x, z, out) {
   // Вне вольера (вступительный перелаз через забор): отодвигаем просто по лучу от героя,
   // ограничение арены здесь не действует — забор ещё впереди.
   if (Math.hypot(x, z) > FRIEND_BOUND + 1e-3) {
-    out.x = px + Math.cos(base) * OP_SAFE_GAP;
-    out.z = pz + Math.sin(base) * OP_SAFE_GAP;
+    out.x = px + Math.cos(base) * safeGap;
+    out.z = pz + Math.sin(base) * safeGap;
     return out;
   }
   let bestX = null;
@@ -439,7 +474,7 @@ function keepAwayFromPlayer(px, pz, x, z, out) {
     const k = i === 0 ? 0 : (i % 2 ? 1 : -1) * Math.ceil(i / 2);
     const ang = base + k * (Math.PI / 180);
     for (let ring = 0; ring < 8; ring++) {
-      const r = OP_SAFE_GAP + ring * 0.35;
+      const r = safeGap + ring * 0.35;
       const cx = px + Math.cos(ang) * r;
       const cz = pz + Math.sin(ang) * r;
       if (!spotValid(cx, cz)) continue;
@@ -457,7 +492,7 @@ function keepAwayFromPlayer(px, pz, x, z, out) {
     out.z = bestZ;
     return out;
   }
-  clampToArena(px + Math.cos(base) * OP_SAFE_GAP, pz + Math.sin(base) * OP_SAFE_GAP, out);
+  clampToArena(px + Math.cos(base) * safeGap, pz + Math.sin(base) * safeGap, out);
   return out;
 }
 
@@ -694,6 +729,7 @@ export function createFriend(scene) {
 
   const _spot = { x: 0, z: 0 };
   const _spotTry = { x: 0, z: 0 };
+  const _spotFree = { x: 0, z: 0 };
 
   const friend = {
     group,
@@ -1171,6 +1207,9 @@ export function createFriend(scene) {
       // Точка, выбранная игрой (оператор сам выбирает ракурс у спящего крокодила):
       // идёт туда обычным шагом, глядя на героя, без обхода сбоку и отбегания.
       const spotInfo = !follow ? info.spot || null : null;
+      // Режим яиц: у героя на штыке яйцо — оператор бежит впереди-справа с сумкой
+      const eggHand = !!info.eggHand && !follow && !spotInfo;
+      this.eggHandActive = eggHand;
 
       // Куда встать: сзади-справа или впереди-справа. У забора или бассейна меняем сторону,
       // а если некуда совсем, аккуратно прижимаемся к арене.
@@ -1277,6 +1316,53 @@ export function createFriend(scene) {
           dvx = uxP * vr + txP * vt;
           dvz = uzP * vr + tzP * vt;
         }
+        if (eggHand) {
+          // Герой несёт яйцо на лопате: оператор подбегает впереди-справа и подставляет
+          // сумку, чтобы яйцо долетело броском. Из нескольких мест спереди выбираем
+          // то, что дальше от крокодилов (у бассейна и забора места отсеиваются).
+          const fx = -Math.sin(p.yaw);
+          const fz = -Math.cos(p.yaw);
+          const rx = Math.cos(p.yaw);
+          const rz = -Math.sin(p.yaw);
+          pushInsideArena(p.x + fx * 2.55 + rx * 0.55, p.z + fz * 2.55 + rz * 0.55, _spotFree);
+          let bestX = _spotFree.x;
+          let bestZ = _spotFree.z;
+          let bestScore = -Infinity;
+          const cand = [[2.55, 0.55], [2.5, -0.6], [2.45, 0.0], [2.25, 0.35], [2.9, 0.4], [2.9, -0.5], [2.2, -0.3]];
+          for (let ci = 0; ci < cand.length; ci++) {
+            // Точка у бассейна или забора отжимается внутрь вольера, а не выбрасывается:
+            // иначе у воды с сумкой встать некуда и герой не может отдать яйцо
+            pushInsideArena(p.x + fx * cand[ci][0] + rx * cand[ci][1], p.z + fz * cand[ci][0] + rz * cand[ci][1], _spotFree);
+            const cx = _spotFree.x;
+            const cz = _spotFree.z;
+            const dHero = Math.hypot(cx - p.x, cz - p.z);
+            if (dHero < EGG_HAND_MIN - 0.2 || dHero > EGG_HAND_MAX + 0.9) continue;
+            let score = -ci * 0.12;
+            if (dangers) {
+              for (let j = 0; j < dangers.length; j++) {
+                const dd = Math.hypot(cx - dangers[j].x, cz - dangers[j].z);
+                score += Math.min(dd, dangers[j].asleep ? 3.2 : 4.4);
+              }
+            }
+            if (score > bestScore) {
+              bestScore = score;
+              bestX = cx;
+              bestZ = cz;
+            }
+          }
+          const dxT = bestX - this.x;
+          const dzT = bestZ - this.z;
+          const dT = Math.hypot(dxT, dzT);
+          if (dT > 0.06) {
+            const want = Math.min(maxSpeed, dT * 3.4);
+            dvx = (dxT / dT) * want;
+            dvz = (dzT / dT) * want;
+          } else {
+            // Уже на месте с сумкой: держимся рядом с героем, не откатываясь назад
+            dvx = hvx;
+            dvz = hvz;
+          }
+        }
         // Отталкивание от крокодилов: даже по пути оператор обходит их стороной
         if (dangers) {
           let pushed = 0;
@@ -1331,7 +1417,7 @@ export function createFriend(scene) {
             const needR = hvx * uxP + hvz * uzP + Math.max(0, corr);
             const curR = dvx * uxP + dvz * uzP;
             const def = needR - curR;
-            if (def > 0.05) {
+            if (def > 0.05 && !eggHand) {
               const txB = -nz;
               const tzB = nx;
               const tu = txB * uxP + tzB * uzP;
@@ -1356,7 +1442,9 @@ export function createFriend(scene) {
         // После скольжения по границе и обхода крокодилов ещё раз проверяем, что
         // оператор не сближается с героем быстрее допустимого (страховка от рывков).
         if (!spotInfo) {
-          const room2 = Math.max(0, distP - (OP_MIN_DIST + 0.05));
+          // С яйцом в руках героя оператор смеет подходить ближе OP_MIN_DIST, но не ближе EGG_HAND_MIN
+          const minD2 = eggHand ? EGG_HAND_MIN : OP_MIN_DIST;
+          const room2 = Math.max(0, distP - (minD2 + 0.05));
           const maxIn2 = room2 / moveDt;
           const relR = (dvx - hvx) * uxP + (dvz - hvz) * uzP;
           if (relR < -maxIn2) {
@@ -1388,7 +1476,8 @@ export function createFriend(scene) {
       // финальный забег и режим яиц): оператор не ближе OP_MIN_DIST к герою.
       // Исключение одно: постановочный перелаз, где оператор лезет за героем вплотную.
       if (!(follow && follow.noMin)) {
-        keepAwayFromPlayer(p.x, p.z, this.x, this.z, _spot);
+        const minD = eggHand ? EGG_HAND_MIN : OP_MIN_DIST;
+        keepAwayFromPlayer(p.x, p.z, this.x, this.z, _spot, minD, minD + 0.04);
         this.x = _spot.x;
         this.z = _spot.z;
       }

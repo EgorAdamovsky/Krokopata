@@ -187,6 +187,7 @@ export function createHeroAnimator(rig) {
   const _avIkE = new THREE.Quaternion();
   const _avProcS = new THREE.Quaternion();
   const _avProcE = new THREE.Quaternion();
+  const _avProcW = new THREE.Quaternion();
   const _avIkW = new THREE.Quaternion();
   const _avRootPos = new THREE.Vector3();
   const _avRootQ = new THREE.Quaternion();
@@ -1892,25 +1893,37 @@ export function createHeroAnimator(rig) {
       if (Math.abs(selfieFreeCur - selfieFreeTgt) < 0.002) selfieFreeCur = selfieFreeTgt;
       if (selfieFreeCur > 0.002) {
         const fw = selfieFreeCur;
-        const sw = Math.sin(phase);
         const run = moveK;
         const idleArm = 1 - run;
-        // Правая рука идёт вперёд с левой ногой (stride = sin(phase) * 0.68 * moveK: левая нога
-        // вперёд при sw < 0), поэтому знаки у плеч противоположные
-        _avEuler.set(-0.62 * sw * run + 0.03 * Math.sin(time * 1.1) * idleArm, 0, 0.16 + 0.05 * run + 0.02 * Math.sin(time * 0.9), 'XYZ');
-        _avProcS.setFromEuler(_avEuler);
-        _avEuler.set(0.72 + 0.42 * Math.max(0, -sw) * run - 0.06 * run, 0, 0, 'XYZ');
-        _avProcE.setFromEuler(_avEuler);
-        armR.shoulder.quaternion.slerp(_avProcS, fw);
-        armR.elbow.quaternion.slerp(_avProcE, fw);
-        armR.wrist.quaternion.slerp(_avIdQ, fw);
-        _avEuler.set(0.62 * sw * run + 0.03 * Math.sin(time * 1.1 + 0.8) * idleArm, 0, -0.16 - 0.05 * run - 0.02 * Math.sin(time * 0.9 + 0.5), 'XYZ');
-        _avProcS.setFromEuler(_avEuler);
-        _avEuler.set(0.72 + 0.42 * Math.max(0, sw) * run - 0.06 * run, 0, 0, 'XYZ');
-        _avProcE.setFromEuler(_avEuler);
-        armL.shoulder.quaternion.slerp(_avProcS, fw);
-        armL.elbow.quaternion.slerp(_avProcE, fw);
-        armL.wrist.quaternion.slerp(_avIdQ, fw);
+        const breathe = Math.sin(time * 1.1);
+        // Живой свободный мах без лопаты (как у бегуна): плечо идёт широко (~0.78 рад),
+        // на переднем махе локоть сгибается сильнее, на заднем рука распрямляется,
+        // локоть чуть отведён от корпуса, кисть запаздывает от плеча. Правая и левая
+        // руки слегка асимметричны и сдвинуты по фазе, а на месте руки дышат.
+        // sign: +1 — левая рука (вперёд при sw > 0), -1 — правая (вперёд при sw < 0);
+        // stride = sin(phase) * 0.68 * moveK, поэтому руки идут в противофазе ногам.
+        const swingFree = (arm, sign, ph, asym) => {
+          const s = Math.sin(ph);
+          const c = Math.cos(ph);
+          // fwd = +1 в крайнем переднем махе, -1 в крайнем заднем
+          const fwd = sign * s;
+          const shoulderX = 0.78 * fwd * run + 0.035 * breathe * idleArm * sign;
+          const shoulderZ = sign * (0.12 + 0.055 * run + 0.028 * Math.sin(ph * 2 + 0.4)) + 0.02 * Math.sin(time * 0.9 + sign * 0.6) * idleArm;
+          _avEuler.set(shoulderX, sign * 0.07 * run, shoulderZ, 'XYZ');
+          _avProcS.setFromEuler(_avEuler);
+          // Локоть: в покое слегка согнут (0.34), на бегу базово ~0.95 и сгибается до ~1.37 на переднем махе
+          const elbowX = idleArm * (0.34 + 0.03 * breathe * sign) + run * ((0.95 + 0.42 * fwd) * asym);
+          _avEuler.set(elbowX, 0, 0, 'XYZ');
+          _avProcE.setFromEuler(_avEuler);
+          // Кисть запаздывает от плеча (косинус) и слегка подкручивается внутрь на замахе
+          _avEuler.set(-0.22 * sign * c * run - 0.06 * fwd * run + 0.03 * breathe * idleArm, 0, sign * 0.06 * run, 'XYZ');
+          _avProcW.setFromEuler(_avEuler);
+          arm.shoulder.quaternion.slerp(_avProcS, fw);
+          arm.elbow.quaternion.slerp(_avProcE, fw);
+          arm.wrist.quaternion.slerp(_avProcW, fw);
+        };
+        swingFree(armR, -1, phase - 0.06, 1.0);
+        swingFree(armL, 1, phase + 0.05, 0.92);
       }
 
       // Селфи-режим: герой позирует перед камерой у спящего крокодила.

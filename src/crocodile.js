@@ -844,11 +844,12 @@ export class Crocodile {
    * настоящий бросок (торможение у тела, дальность пасти, угол). Нужно, чтобы QTE
    * не запускалось, когда герой уже отошёл и крокодил кусает пустоту.
    */
-  willLungeBite(px, pz) {
+  willLungeBite(px, pz, yawOverride) {
     let x = this.x;
     let z = this.z;
-    const fx = Math.sin(this.yaw);
-    const fz = Math.cos(this.yaw);
+    const yaw = yawOverride === undefined ? this.yaw : yawOverride;
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
     const contact = 1.92 * this.worldScale;
     const reach = 2.35 * this.worldScale;
     const steps = 20;
@@ -913,7 +914,8 @@ export class Crocodile {
       this.enraged = true;
       this.chaseSpeed *= 1.18;
       this.lungeSpeed *= 1.12;
-      this.windupTime = Math.max(0.5, this.windupTime * 0.84);
+      // Даже в ярости замах не короче 0.6 с: игрок должен успеть увидеть атаку
+      this.windupTime = Math.max(0.6, this.windupTime * 0.84);
       this.turnSpeed *= 1.1;
       this.hooks.onEnrage?.(this);
     }
@@ -981,7 +983,7 @@ export class Crocodile {
           this.enraged = true;
           this.chaseSpeed *= 1.18;
           this.lungeSpeed *= 1.12;
-          this.windupTime = Math.max(0.5, this.windupTime * 0.84);
+          this.windupTime = Math.max(0.6, this.windupTime * 0.84);
           this.turnSpeed *= 1.1;
           this.hooks.onEnrage?.(this);
         }
@@ -1169,10 +1171,11 @@ export class Crocodile {
     const dist = Math.hypot(dx, dz);
     const targetYaw = Math.atan2(dx, dz);
 
-    // QTE: пока открыта полоса уворота (или выпад ждёт своей очереди), крокодил замирает
-    // на месте с распахнутой пастью. Иначе за супер-слоу-мо он успевал дотянуться и
-    // укусить раньше, чем бегунок доходил до зоны, и QTE проваливалось мгновенно
-    if (this.state === 'lunge' && ctx.holdLunge && ctx.holdLunge.has(this)) {
+    // QTE: пока открыта полоса уворота (или замах/выпад ждёт своей очереди), крокодил
+    // замирает на месте с распахнутой пастью. Иначе он успевал дотянуться и укусить
+    // раньше, чем бегунок доходил до зоны, и QTE проваливалось мгновенно.
+    // Замирает и замах: полоса уворота открывается на замахе, и крокодил ждёт ввода
+    if ((this.state === 'lunge' || this.state === 'windup') && ctx.holdLunge && ctx.holdLunge.has(this)) {
       this.mouthTarget = 0.94;
       this.moving = false;
       this.animate(dt);

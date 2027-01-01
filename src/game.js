@@ -946,12 +946,32 @@ export class Game {
     return { x: Math.sin(a) * R, z: Math.cos(a) * R, a };
   }
 
-  /** Точка охранника по бокам гнезда. */
+  /** Точка охранника у гнезда: по бокам кладки (side 1/-1) или с внутренней стороны
+   *  (side 0). Каждый забег стражи встают чуть иначе: радиус и угол с разбросом,
+   *  но всегда на суше, не в бассейне и не за забором. */
   eggGuardPoint(nest, side, out) {
-    const px = Math.cos(nest.a) * side;
-    const pz = -Math.sin(nest.a) * side;
-    out.x = nest.x + px * 2.6;
-    out.z = nest.z + pz * 2.6;
+    const a = side === 0
+      ? nest.a + Math.PI + rand(-0.35, 0.35)
+      : nest.a + side * (Math.PI / 2) + rand(-0.3, 0.3);
+    const r = side === 0 ? rand(2.4, 3.3) : rand(2.25, 2.95);
+    out.x = nest.x + Math.sin(a) * r;
+    out.z = nest.z + Math.cos(a) * r;
+    // Не в бассейн
+    const pdx = out.x - ARENA.pool.x;
+    const pdz = out.z - ARENA.pool.z;
+    const pd = Math.hypot(pdx, pdz) || 0.001;
+    const pmin = ARENA.pool.r + 1.2;
+    if (pd < pmin) {
+      out.x = ARENA.pool.x + (pdx / pd) * pmin;
+      out.z = ARENA.pool.z + (pdz / pd) * pmin;
+    }
+    // Не за забор
+    const cr = Math.hypot(out.x, out.z) || 0.001;
+    const cmax = ARENA.crocBound - 1.0;
+    if (cr > cmax) {
+      out.x *= cmax / cr;
+      out.z *= cmax / cr;
+    }
     return out;
   }
 
@@ -1986,6 +2006,49 @@ export class Game {
     this.selfieTarget = null;
   }
 
+  /** Случайные точки на суше для крокодилов: каждый забег расстановка своя.
+   *  Точки не в бассейне, не у забора и не на старте героя; между крокодилами
+   *  держится зазор (сначала 3.4 м, в тесноте допустимо до 2.2 м). avoid — уже
+   *  занятые точки (стражи гнезда), nest/nestR — круг вокруг гнезда, куда не лезем. */
+  randomCrocPoints(count, opts = {}) {
+    const { avoid = [], nest = null, nestR = 4.4 } = opts;
+    const landOk = (x, z) =>
+      Math.hypot(x, z) <= ARENA.crocBound - 1.6 &&
+      Math.hypot(x - ARENA.pool.x, z - ARENA.pool.z) >= ARENA.pool.r + 1.7 &&
+      Math.hypot(x - ARENA.playerStart.x, z - ARENA.playerStart.z) >= 6.0 &&
+      (!nest || Math.hypot(x - nest.x, z - nest.z) >= nestR);
+    const pts = [];
+    for (let k = 0; k < count; k++) {
+      let best = null;
+      let bestScore = -1;
+      // Лучший из 36 случайных кандидатов: точки не сбиваются в кучу у бассейна
+      for (let att = 0; att < 36; att++) {
+        const a = Math.random() * Math.PI * 2;
+        const r = Math.sqrt(Math.random()) * (ARENA.crocBound - 1.8);
+        const x = Math.sin(a) * r;
+        const z = Math.cos(a) * r;
+        if (!landOk(x, z)) continue;
+        let minD = 99;
+        for (const o of avoid) minD = Math.min(minD, Math.hypot(x - o.x, z - o.z));
+        for (const o of pts) minD = Math.min(minD, Math.hypot(x - o.x, z - o.z));
+        if (minD > bestScore) {
+          bestScore = minD;
+          best = { x, z };
+        }
+        if (minD >= 3.4) break;
+      }
+      if (!best) {
+        // Совсем тесно (не должно случаться на арене): запасная точка с суши
+        const fb = shuffled(SPAWN_POINTS).find((q) => landOk(q.x, q.z) &&
+          pts.every((o) => Math.hypot(q.x - o.x, q.z - o.z) >= 1.8) &&
+          avoid.every((o) => Math.hypot(q.x - o.x, q.z - o.z) >= 1.8));
+        best = fb ? { x: fb.x, z: fb.z } : { x: rand(-8, 8), z: 5 };
+      }
+      pts.push(best);
+    }
+    return pts;
+  }
+
   /** Маршрут патруля вокруг цели: три точки на суше в обход бассейна и забора. */
   buildPatrolRoute(targetPt, i = 0) {
     const pts = [];
@@ -2046,23 +2109,22 @@ export class Game {
     const guardNest = !demo && gm === 'eggs' ? this.eggNestPos || (this.eggNestPos = this.pickEggNest()) : null;
     let points;
     if (guardNest) {
+      // Трое стражей у кладки (по бокам и с внутренней стороны гнезда), остальные — врассыпную
       const g1 = this.eggGuardPoint(guardNest, 1, {});
       const g2 = this.eggGuardPoint(guardNest, -1, {});
-      // Третий страж лежит с внутренней стороны гнезда, ближе к центру вольера
-      const g3 = {
-        x: guardNest.x - Math.sin(guardNest.a) * 2.9,
-        z: guardNest.z - Math.cos(guardNest.a) * 2.9,
-      };
-      points = [
+      const g3 = this.eggGuardPoint(guardNest, 0, {});
+      const guards = [
         { x: g1.x, z: g1.z, guard: true },
         { x: g2.x, z: g2.z, guard: true },
         { x: g3.x, z: g3.z, guard: true },
-        ...shuffled(SPAWN_POINTS),
+      ];
+      points = [
+        ...guards,
+        ...this.randomCrocPoints(Math.max(0, count - guards.length), { avoid: guards, nest: guardNest, nestR: 4.6 }),
       ].slice(0, count);
-    } else if (demo || n === 1) {
-      points = SPAWN_POINTS.slice(0, count);
     } else {
-      points = shuffled(SPAWN_POINTS).slice(0, count);
+      // Каждая смена — новая расстановка: крокодилы не стоят по одним и тем же точкам
+      points = this.randomCrocPoints(count);
     }
 
     const names = shuffled(CROC_NAMES);
@@ -2130,9 +2192,10 @@ export class Game {
       const isGuard = !!p.guard;
       const isTarget = i === targetIdx;
       const isPatrol = selfieMode && !isTarget;
+      // Стражи смотрят от гнезда в стороны, остальные лежат развёрнутыми как попало
       const yaw = isGuard && guardNest
-        ? Math.atan2(p.x - guardNest.x, p.z - guardNest.z) + rand(-0.2, 0.2)
-        : Math.atan2(ARENA.playerStart.x - p.x, ARENA.playerStart.z - p.z) + rand(-0.25, 0.25);
+        ? Math.atan2(p.x - guardNest.x, p.z - guardNest.z) + rand(-0.3, 0.3)
+        : Math.random() * Math.PI * 2;
       const fast = !!(def && def.chase > 1.1);
 
       const croc = new Crocodile(this.scene, {
@@ -2157,7 +2220,8 @@ export class Game {
         // Убегает чуть медленнее игрока (4.6), чтобы его можно было догнать и хлопнуть ещё раз
         fleeSpeed: Math.min(4.3, 3.85 + lvl * 0.05),
         turnSpeed: gm === 'eggs' && isGuard ? 1.8 + lvl * 0.04 : (1.2 + lvl * 0.03) * (fast ? 1.15 : 1),
-        windupTime: Math.max(0.56, (1.08 - (lvl - 1) * 0.035) * (def ? def.windup || 1 : 1)),
+        // Замах не короче 0.72 с: крокодил сначала пугает и даёт время среагировать
+        windupTime: Math.max(0.72, (1.08 - (lvl - 1) * 0.03) * (def ? def.windup || 1 : 1)),
         recoverTime: Math.max(0.62, 1.08 - (lvl - 1) * 0.03),
         lungeDur: 0.28,
         lungeSpeed: (12.6 + lvl * 0.16) * (def ? def.lunge || 1 : 1),
@@ -2178,7 +2242,9 @@ export class Game {
         sleepy: isGuard ? true : isPatrol ? false : isTarget ? true : undefined,
         patrol: isPatrol,
         patrolPts: isPatrol ? this.buildPatrolRoute(targetPt, i) : null,
-        openMouth: isGuard ? false : this.night ? false : i === 1 || isBoss ? false : i === 0 ? true : undefined,
+        // Стражи, патрульные и боссы с закрытой пастью, цель селфи — с разинутой;
+        // остальные сами случайно то приоткроют пасть, то закроют (рандомит конструктор)
+        openMouth: isGuard || isPatrol || this.night ? false : isTarget ? true : isBoss ? false : undefined,
         hooks,
       });
 
@@ -2237,7 +2303,7 @@ export class Game {
           chaseSpeed: (2.0 + lvl * 0.08) * 0.92,
           fleeSpeed: Math.min(4.3, 3.85 + lvl * 0.05),
           turnSpeed: 1.2 + lvl * 0.03,
-          windupTime: Math.max(0.56, 1.08 - (lvl - 1) * 0.035),
+          windupTime: Math.max(0.72, 1.08 - (lvl - 1) * 0.03),
           recoverTime: Math.max(0.62, 1.08 - (lvl - 1) * 0.03),
           lungeDur: 0.28,
           lungeSpeed: 12.6 + lvl * 0.16,
@@ -4329,7 +4395,8 @@ export class Game {
     const p = this.player;
     const ending = mode === 'result' && this.ending ? this.ending : null;
     const climb = mode === 'climb' ? this.climb : null;
-    // Режим яиц: оператор с сумкой идёт следом за героем на разрешённой дистанции
+    // Режим яиц: оператор с сумкой идёт следом за героем на разрешённой дистанции,
+    // а пока герой несёт яйцо на лопате — забегает вперёд и подставляет сумку
     const eggOps = mode === 'playing' && this.gameMode === 'eggs';
     if (this.friend) {
       // СТРОГИЙ ЗАПРЕТ: оператор никогда не выходит вперёд к герою (ни в покое, ни
@@ -4489,6 +4556,8 @@ export class Game {
         front: false,
         frontAngle,
         bag: !!eggOps,
+        // С яйцом на штыке оператор подбегает впереди-справа и подставляет сумку
+        eggHand: !!eggOps && !!this.carriedEgg,
         dangers,
         danger: posingSelfie ? null : danger,
         aim: posingSelfie ? null : aim,
@@ -5457,8 +5526,10 @@ export class Game {
     this.sound.play('grunt', { vol: 0.48, rate: rand(0.72, 0.86), minGap: 160, pos: croc });
   }
 
-  /** Достанет ли начатый выпад до героя и можно ли сейчас показывать полосу уворота. */
-  lungeThreatens(croc) {
+  /** Достанет ли начатый выпад до героя и можно ли сейчас показывать полосу уворота.
+   *  yawOverride — проверить выпад с другим разворотом (например, с текущим, если
+   *  крокодил замер на замахе и уже не довернётся). */
+  lungeThreatens(croc, yawOverride) {
     const p = this.player;
     const d = Math.hypot(croc.x - p.x, croc.z - p.z);
     if (d > SLOWMO.triggerDist + (croc.isBoss ? 2 : 0)) return false;
@@ -5470,12 +5541,13 @@ export class Game {
     // во время чужих i-frames — иначе крокодил кусает без единого шанса увернуться
     const selfie = this.gameMode === 'selfie';
     if (p.hitT >= 0 || (p.invuln > 0 && !selfie)) return false;
-    return croc.willLungeBite(p.x, p.z);
+    return croc.willLungeBite(p.x, p.z, yawOverride);
   }
 
   /** Крокодил начал замах. В записи ролика слоу-мо нет, поэтому полоса уворота
-   *  открывается уже на замахе: бегунок доходит до зоны как раз к выпаду, а сам
-   *  крокодил идёт в реальном времени, без заморозки в выпаде. */
+   *  открывается на замахе и крокодил замирает с распахнутой пастью (holdLunge),
+   *  пока игрок целится: укус не приходит раньше, чем бегунок дойдёт до зоны.
+   *  Без записи (селфи) полоса открывается уже на выпаде, в слоу-мо. */
   handleWindup(croc) {
     if (this.mode !== 'playing') return;
     const recNow = this.recLive();
@@ -5511,26 +5583,21 @@ export class Game {
   /** Бросок крокодила вблизи: время почти встаёт, камера наезжает, чтобы игрок успел среагировать. */
   handleLunge(croc) {
     if (this.mode !== 'playing') return;
-    const recNow = this.recLive();
     // QTE на этого крокодила уже открыто (в записи — ещё на замахе): второй раз не запускаем
     if (this.qte && this.qte.croc === croc) return;
     if (!this.lungeThreatens(croc)) return;
     if (this.qte || this.slowmoCd > 0) {
-      if (!recNow && !this._qtePending.includes(croc)) this._qtePending.push(croc);
+      // Крокодил замирает на старте выпада и ждёт своей очереди: укуса без шанса быть не должно
+      if (!this._qtePending.includes(croc)) this._qtePending.push(croc);
       return;
     }
-    // В записи QTE возможно только с замаха: если полоса не успела открыться, крокодил
-    // просто кусает, как обычная атака, без слоу-мо и заморозки задним числом
-    if (recNow) return;
+    // Страховка на случай, если в записи полоса не успела открыться на замахе
+    // (крокодил довернулся уже после его начала): выпад тоже обязан дать шанс увернуться
     this.beginLungeQte(croc);
   }
 
   /** Очередь выпадов: отцепляет тех, кто уже не опасен, и запускает QTE следующему. */
   updateQteQueue() {
-    if (this.recLive()) {
-      if (this._qtePending.length) this._qtePending.length = 0;
-      return;
-    }
     if (!this._qtePending.length) return;
     for (let i = this._qtePending.length - 1; i >= 0; i--) {
       const c = this._qtePending[i];
@@ -5576,19 +5643,9 @@ export class Game {
     q.window = cfg.window;
     q.z0 = cfg.zone[0];
     q.z1 = cfg.zone[1];
-    // В записи первая полоса стартует с замаха крокодила: подгоняем бегунок так, чтобы
-    // зона заканчивалась ровно к началу выпада (укус случается уже через пару кадров после него)
-    if (q.phase === 1 && q.rec && q.croc) {
-      const W = Math.max(0.2, q.croc.windupTime || 1);
-      let win = SLOWMO.dodge.window;
-      let delay = W - q.z1 * win;
-      if (delay < SLOWMO.dodge.delay) {
-        delay = SLOWMO.dodge.delay;
-        win = Math.max(0.32, (W - delay) / q.z1);
-      }
-      q.delay = delay;
-      q.window = win;
-    }
+    // Полоса идёт по своим часам, а крокодил на это время замирает на замахе (или на
+    // выпаде в селфи): полоса не подгоняется под замах, поэтому у игрока всегда одна
+    // и та же широкая зона и почти секунда на реакцию, а не 0.15 с в самом конце
     // Каждая фаза начинается с чистого таймера: иначе вторая полоса стартует уже за серединой
     q.t = 0;
     q.lock = 0;
@@ -5740,7 +5797,8 @@ export class Game {
       return;
     }
     const cst = q.croc ? q.croc.state : '';
-    const crocOk = !!q.croc && !q.croc.inPool && (cst === 'lunge' || (q.rec && (cst === 'windup' || cst === 'recover')));
+    // Крокодил замер на замахе (полоса уворота) или доводит выпад/приходит в себя
+    const crocOk = !!q.croc && !q.croc.inPool && (cst === 'lunge' || cst === 'windup' || cst === 'recover');
     if (!crocOk) {
       this.clearQte();
       return;
@@ -5800,9 +5858,8 @@ export class Game {
     if (!q || q.stage !== 'bar' || q.failed || q.phase !== 1) return false;
     const croc = q.croc;
     const cst = croc ? croc.state : '';
-    // В записи полоса уворота заканчивается к началу выпада, поэтому нажать можно ещё
-    // на замахе — крокодил всё равно не укусит: выпад пойдёт в реальном времени мимо
-    const stateOk = cst === 'lunge' || (q.rec && cst === 'windup');
+    // Нажать можно и на замахе, пока крокодил замер за полосой, и на выпаде (селфи)
+    const stateOk = cst === 'windup' || cst === 'lunge' || cst === 'recover';
     if (!croc || !stateOk || croc.inPool) {
       this.clearQte();
       return false;
@@ -5811,6 +5868,9 @@ export class Game {
     // biteImmune переживает setState('lunge'), который сбрасывает biteResolved
     croc.biteResolved = true;
     croc.biteImmune = true;
+    // Уворот на замахе: крокодил больше не ждёт, а сразу доводит замах и бросается
+    // мимо героя: выпад виден в кадре, а контратака приходится на его «recover»
+    if (cst === 'windup') croc.stateTime = Math.max(croc.stateTime, croc.windupTime - 0.12);
     const p = this.player;
     // Линия атаки: от крокодила к герою. Уходим вбок именно от неё (в сторону q.side)
     // и чуть назад, чтобы пасть пронеслась мимо, а не по тому месту, где стоял герой.
@@ -5919,10 +5979,10 @@ export class Game {
       return false;
     }
     const croc = q.croc;
-    // В записи выпад успевает закончиться, пока горит вторая полоса: бить можно и
-    // по оглушённому промахом крокодилу в «recover», пока он не ушёл в погоню
+    // Вторая полоса горит, пока крокодил доводит замах, проносится мимо и тяжело
+    // дышит в «recover»: бить можно в любую из этих стадий, пока он не ушёл в погоню
     const qst = croc ? croc.state : '';
-    const stateOk = qst === 'lunge' || (q.rec && qst === 'recover');
+    const stateOk = qst === 'lunge' || qst === 'recover' || qst === 'windup';
     if (!croc || !stateOk || croc.inPool) {
       this.clearQte();
       return false;
@@ -6318,16 +6378,14 @@ export class Game {
     holdLunge.clear();
     if (this.qte && !this.qte.failed && this.qte.croc) {
       const qst = this.qte.stage;
-      // В обычной игре крокодил замирает только пока горит первая полоса: потом мир
-      // и так в слоу-мо. В записи с оператора не замораживаем никого: QTE открывается
-      // с замаха, и выпад с укусом/промахом идёт в реальном времени
-      const recNow = this.recLive();
-      const hold = !recNow && this.qte.phase === 1 && qst === 'bar';
+      // Крокодил замирает с распахнутой пастью, пока горит полоса уворота: игрок
+      // успевает разглядеть пасть и нажать, а укус не приходит раньше зоны. После
+      // уворота (вторая полоса) он свободно доводит замах, бросается мимо и дышит
+      const hold = this.qte.phase === 1 && qst === 'bar';
       if (hold) holdLunge.add(this.qte.croc);
     }
-    if (!this.recLive()) {
-      for (const c of this._qtePending) holdLunge.add(c);
-    }
+    // Очередь выпадов тоже ждёт замороженной, пока не освободится QTE
+    for (const c of this._qtePending) holdLunge.add(c);
     const ctx = {
       playerPos: this.player,
       playerActive,
@@ -6344,9 +6402,9 @@ export class Game {
         }
         return false;
       },
-      // В записи QTE открывается только на замахе, поэтому замах без реальной угрозы
-      // запрещён: иначе крокодил замахивается «в пустоту» без полосы, а потом герой
-      // сам шагает в пасть, и увернуться уже нечем.
+      // В записи QTE открывается на замахе и крокодил в замахе замирает, поэтому замах
+      // без реальной угрозы запрещён: иначе крокодил замирает «в пустоту» с полосой,
+      // а выпад всё равно проходит мимо.
       windupThreat: this.recLive() ? (c) => this.lungeThreatens(c) : null,
       allowAggro: this.crocGrace <= 0,
       // Режим яиц: стражи гнезда спят крепко и не просыпаются от близости героя
@@ -8282,8 +8340,8 @@ export class Game {
     // плавно разворачивается к пасти, чтобы контратака не пришлась по воздуху.
     // На удержании кадра и промахе доворот не нужен: крокодил уже отлетает
     const qCrocState = this.qte && this.qte.croc ? this.qte.croc.state : '';
-    const qCrocRecOk = !!(this.qte && this.qte.rec && (qCrocState === 'windup' || qCrocState === 'recover'));
-    const qTurn = !!(this.qte && !this.qte.failed && this.qte.croc && (qCrocState === 'lunge' || qCrocRecOk) && !this.qte.croc.inPool &&
+    const qCrocLookOk = qCrocState === 'lunge' || qCrocState === 'windup' || qCrocState === 'recover';
+    const qTurn = !!(this.qte && !this.qte.failed && this.qte.croc && qCrocLookOk && !this.qte.croc.inPool &&
       (this.qte.stage === 'bar' || this.qte.stage === 'swing' || this.qte.stage === 'dodged'));
     if (qTurn) {
       const cf = this.qte.croc;
@@ -8297,7 +8355,7 @@ export class Game {
     // в боевой стойке на месте удара, не разворачиваясь вслед за ним
     const holdAim = !!(this.qte && this.qte.stage === 'hold');
     let aimTarget = 0;
-    if (!holdAim && this.qte && !this.qte.failed && this.qte.phase === 2 && this.qte.croc && (this.qte.croc.state === 'lunge' || (this.qte.rec && this.qte.croc.state === 'recover')) && !this.qte.croc.inPool) {
+    if (!holdAim && this.qte && !this.qte.failed && this.qte.phase === 2 && this.qte.croc && qCrocLookOk && !this.qte.croc.inPool) {
       const cp = this.qte.croc;
       aimTarget = clamp(wrapAngle(Math.atan2(-(cp.x - this.player.x), -(cp.z - this.player.z)) - this.player.yaw), -0.85, 0.85);
     }

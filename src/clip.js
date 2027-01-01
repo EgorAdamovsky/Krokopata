@@ -70,6 +70,13 @@ const CCTV_Y = 4.6;
 // Вертикальный кадр 9:16 при том же расстоянии: шире вертикальный угол, чтобы в кадр попадал вольер,
 // а не узкая полоса; это даёт характерный широкоугольный «глазок» наблюдения
 const CCTV_FOV = 88;
+// PTZ камеры наблюдения: она не стоит колом, а медленно доворачивается за героем.
+// Ход ограничен (±0.42 рад по горизонтали, ±0.16 по вертикали), скорость — не быстрее
+// 0.22 рад/с, иначе на записи камера дёргалась бы за каждым рывком игрока.
+const CCTV_MAX_YAW = 0.42;
+const CCTV_MAX_PITCH = 0.16;
+const CCTV_TURN_SPEED = 0.22;
+const CCTV_SETTLE = 1.05;
 
 /** Малый детерминированный генератор: монтаж должен выглядеть одинаково при повторном просмотре кадров. */
 function seeded(seed) {
@@ -146,11 +153,10 @@ export class ClipRecorder {
     // кольца гнезда и яиц, яйцо на риге перед камерой). На время кадра ролика они скрываются
     this.markersOf = null;
     // Камера ролика: 'operator' - друг снимает героя со стороны, 'head' - камера на лбу героя (вид от первого лица),
-    // 'cctv' - статичная камера наблюдения, 'cinema' - кинокамера с супер-ракурсами
+    // 'cctv' - камера наблюдения (медленный PTZ за героем), 'cinema' - кинокамера с супер-ракурсами
     this.clipCam = 'operator';
     // Камеры новых ракурсов: создаются лениво под размер канваса ролика
     this._cctvCam = null;
-    this._cctvCaption = '';
     this._cineCam = null;
     this._cineShot = '';
     this._cineShotSeq = 0;
@@ -236,8 +242,12 @@ export class ClipRecorder {
     this._scanCv = null;
     // Вспышка затвора на селфи-кадре
     this._selfieFlash = 0;
-    // Наблюдение и кинокамера: подпись кадра и текущий план
-    this._cctvCaption = '';
+    // Камера наблюдения: текущий доворот PTZ и время последнего/следующего срыва строк
+    this._cctvYaw = 0;
+    this._cctvPitch = 0;
+    this._cctvTearAt = -99;
+    this._cctvTearNext = null;
+    // Кинокамера: текущий план
     this._cineShot = '';
     this._cineShotSeq = 0;
     this._cineIdx = -1;
@@ -340,8 +350,11 @@ export class ClipRecorder {
     this._lineSeq = 0;
     this.capInterval = CAPTURE_STEP;
     this._resetEdit();
-    // Подпись камеры наблюдения выбирается один раз на весь ролик и не меняется
-    this._cctvCaption = cctv ? this._pickCctvCaption(this.meta) : '';
+    // Камера наблюдения в начале записи смотрит в базовое положение и плавно идёт за героем
+    this._cctvYaw = 0;
+    this._cctvPitch = 0;
+    this._cctvTearAt = -99;
+    this._cctvTearNext = null;
     // Камеры новых ракурсов создаём сразу: пространственный звук должен идти из правильной камеры
     if (cctv) this._ensureCctvCam();
     if (this.clipCam === 'cinema') this._ensureCineCam();
@@ -595,7 +608,8 @@ export class ClipRecorder {
     try {
       const sound = this.sound;
       if (!sound || typeof sound.beginCapture !== 'function') return;
-      const capture = sound.beginCapture();
+      // Камера наблюдения пишет звук «издалека»: глухо и с шипением линии
+      const capture = sound.beginCapture({ cctv: this.clipCam === 'cctv' });
       const track = capture && capture.track ? capture.track : null;
       if (!capture || !track) {
         if (capture && typeof sound.endCapture === 'function') sound.endCapture();
@@ -629,7 +643,7 @@ export class ClipRecorder {
    * Подпись «оператор» не показывается: комментарий читается как голос за кадром.
    */
   showLine(text, label = '', durHint = 0) {
-    // В наблюдении и кинокамере субтитров оператора нет: у первой своя подпись, у второй немой монтаж
+    // В наблюдении и кинокамере субтитров оператора нет: у первой только OSD камеры, у второй немой монтаж
     if (this.clipCam === 'cctv' || this.clipCam === 'cinema') return;
     void label;
     const s = String(text || '').trim();
@@ -697,15 +711,23 @@ export class ClipRecorder {
   /** Выбрать камеру ролика: 'operator', 'head', 'cctv' или 'cinema'. Действует сразу, в том числе во время записи. */
   setClipCam(mode) {
     this.clipCam = mode === 'head' || mode === 'cctv' || mode === 'cinema' ? mode : 'operator';
-    // Ракурс могли переключить уже во время записи: как и в start(), подпись камеры
-    // наблюдения выбирается один раз на ролик; при уходе с неё подпись сбрасывается
+    // Ракурс могли переключить уже во время записи: камера наблюдения сразу
+    // смотрит в базовое положение, а звук переключается на «глухой» тракт и обратно
     if (this.clipCam === 'cctv') {
-      if (this.recording && !this._cctvCaption) this._cctvCaption = this._pickCctvCaption(this.meta || {});
+      this._cctvYaw = 0;
+      this._cctvPitch = 0;
+      this._cctvTearAt = -99;
+      this._cctvTearNext = null;
       this._ensureCctvCam();
-    } else {
-      this._cctvCaption = '';
     }
     if (this.clipCam === 'cinema') this._ensureCineCam();
+    if (this.recording && this.sound && typeof this.sound.setCaptureCctv === 'function') {
+      try {
+        this.sound.setCaptureCctv(this.clipCam === 'cctv');
+      } catch {
+        /* звук не повод ронять запись */
+      }
+    }
   }
 
   /** Камера, из которой идёт пространственный звук текущего кадра ролика. */
@@ -760,27 +782,6 @@ export class ClipRecorder {
     return this._headLamp;
   }
 
-  /** Детерминированная подпись камеры наблюдения: погода, смена и режим дают одну и ту же фразу. */
-  _pickCctvCaption(meta = {}) {
-    const C = TEXTS.clip && TEXTS.clip.cctv;
-    if (!C) return '';
-    const weather = String(meta.weather || '');
-    const shift = Math.max(1, Math.floor(Number(meta.shift) || 1));
-    const pool = [];
-    if (Array.isArray(C.neutral)) pool.push(...C.neutral);
-    const wl = C.weather && C.weather[weather];
-    if (Array.isArray(wl)) pool.push(...wl);
-    if (typeof C.shift === 'function') pool.push(C.shift(shift));
-    if (!pool.length) return '';
-    const key = `${meta.mode || ''}|${shift}|${weather}`;
-    let h = 2166136261;
-    for (let i = 0; i < key.length; i += 1) {
-      h ^= key.charCodeAt(i);
-      h = Math.imul(h, 16777619) >>> 0;
-    }
-    return String(pool[h % pool.length] || '');
-  }
-
   /** Прожектор на камере ролика: светит туда, куда смотрит камера. Нужен ночью, когда у героя нет налобника. */
   _attachCamSpot(cam, { name, color, intensity, distance, angle, penumbra, decay }) {
     if (!cam || typeof THREE === 'undefined' || typeof cam.add !== 'function') return null;
@@ -807,14 +808,63 @@ export class ClipRecorder {
     }
   }
 
-  /** Камера наблюдения: статичный ракурс с высоты забора, смотрит в центр вольера. */
+  /** Базовый ракурс камеры наблюдения (в центр вольера) в углах YXZ: yaw и pitch. */
+  _cctvBase() {
+    const px = Math.sin(CCTV_ANGLE) * CCTV_RADIUS;
+    const pz = Math.cos(CCTV_ANGLE) * CCTV_RADIUS;
+    const dx = 0 - px;
+    const dy = 1 - CCTV_Y;
+    const dz = -0.5 - pz;
+    const len = Math.hypot(dx, dy, dz) || 1;
+    return { yaw: Math.atan2(-dx, -dz), pitch: Math.asin(clamp(dy / len, -1, 1)) };
+  }
+
+  /** Медленный PTZ камеры наблюдения: доворачивается за героем в пределах лимитов
+   *  и с ограниченной скоростью, плюс еле заметный дрейф от вибрации крепления. */
+  _updateCctvCam(dt = 0) {
+    const cam = this._ensureCctvCam();
+    if (!cam) return;
+    const base = this._cctvBaseCache || (this._cctvBaseCache = this._cctvBase());
+    const hp = this.avatar && this.avatar.group ? this.avatar.group.position : null;
+    const px = Math.sin(CCTV_ANGLE) * CCTV_RADIUS;
+    const pz = Math.cos(CCTV_ANGLE) * CCTV_RADIUS;
+    let wantYaw = 0;
+    let wantPitch = 0;
+    if (hp) {
+      const dx = hp.x - px;
+      const dy = (hp.y || 0) + 1.05 - CCTV_Y;
+      const dz = hp.z - pz;
+      const len = Math.hypot(dx, dy, dz) || 1;
+      const yawAbs = Math.atan2(-dx, -dz);
+      const pitchAbs = Math.asin(clamp(dy / len, -1, 1));
+      wantYaw = clamp(yawAbs - base.yaw, -CCTV_MAX_YAW, CCTV_MAX_YAW);
+      wantPitch = clamp(pitchAbs - base.pitch, -CCTV_MAX_PITCH, CCTV_MAX_PITCH);
+    }
+    const step = Math.max(0, Math.min(dt, 0.25));
+    const k = 1 - Math.exp(-step * CCTV_SETTLE);
+    const rate = CCTV_TURN_SPEED * step;
+    this._cctvYaw += clamp((wantYaw - this._cctvYaw) * k, -rate, rate);
+    this._cctvPitch += clamp((wantPitch - this._cctvPitch) * k, -rate * 0.7, rate * 0.7);
+    const now = typeof performance !== 'undefined' ? performance.now() / 1000 : Date.now() / 1000;
+    const driftY = Math.sin(now * 0.23) * 0.010 + Math.sin(now * 0.61 + 1.1) * 0.004;
+    const driftP = Math.sin(now * 0.31 + 1.3) * 0.005;
+    cam.rotation.order = 'YXZ';
+    cam.rotation.y = base.yaw + this._cctvYaw + driftY;
+    cam.rotation.x = base.pitch + this._cctvPitch + driftP;
+    cam.rotation.z = 0;
+  }
+
+  /** Камера наблюдения: висит с высоты забора, смотрит в центр вольера и медленно
+   *  поворачивается за героем (PTZ). */
   _ensureCctvCam() {
     if (this._cctvCam || typeof THREE === 'undefined') return this._cctvCam;
     try {
       const cam = new THREE.PerspectiveCamera(CCTV_FOV, this.w / this.h, 0.1, 320);
       cam.name = 'clipCctvCam';
       cam.position.set(Math.sin(CCTV_ANGLE) * CCTV_RADIUS, CCTV_Y, Math.cos(CCTV_ANGLE) * CCTV_RADIUS);
-      cam.lookAt(0, 1, -0.5);
+      cam.rotation.order = 'YXZ';
+      const base = this._cctvBase();
+      cam.rotation.set(base.pitch, base.yaw, 0, 'YXZ');
       // ИК-прожектор камеры наблюдения: ночью освещает вольер холодным белым светом
       this._cctvLamp = this._attachCamSpot(cam, {
         name: 'clipCctvLamp', color: 0xdfe9ff, intensity: 130, distance: 70, angle: 0.95, penumbra: 0.9, decay: 1.4,
@@ -1008,99 +1058,170 @@ export class ClipRecorder {
     lamp.updateMatrixWorld(true);
   }
 
-  /** Артефакты камеры наблюдения поверх сырого кадра: зерно, строки развёртки, виньетка,
-   *  «плывущая» полоса синхронизации, редкие срывы строк, метка записи с мигающей точкой и часы. */
+  /** Готовит один раз тайлы зерна, строки развёртки и полосу синхронизации:
+   *  в кадре ролика ничего тяжёлого не считается, только рисуется. */
+  _ensureCctvAssets() {
+    if (this._cctvTiles || typeof document === 'undefined') return;
+    try {
+      // 4 тайла зерна 180x320: мягкое блочное зерно с мелкой крупой поверх,
+      // растягивается на кадр с билинейным сглаживанием — без «пиксельной» сетки
+      const tiles = [];
+      for (let ti = 0; ti < 4; ti += 1) {
+        const cv = document.createElement('canvas');
+        cv.width = 180;
+        cv.height = 320;
+        const c = cv.getContext('2d');
+        const img = c.createImageData(cv.width, cv.height);
+        const d = img.data;
+        const gw = 30;
+        const gh = 53;
+        let seed = (0x9e3779b9 ^ Math.imul(ti + 1, 2654435761)) >>> 0;
+        const rnd = () => {
+          seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+          return seed / 4294967296;
+        };
+        const grid = new Float32Array(gw * gh);
+        for (let i = 0; i < grid.length; i += 1) grid[i] = rnd();
+        for (let y = 0; y < cv.height; y += 1) {
+          const gy = (y / cv.height) * gh;
+          const y0 = Math.floor(gy);
+          const y1 = Math.min(gh - 1, y0 + 1);
+          const fy = gy - y0;
+          for (let x = 0; x < cv.width; x += 1) {
+            const gx = (x / cv.width) * gw;
+            const x0 = Math.floor(gx);
+            const x1 = Math.min(gw - 1, x0 + 1);
+            const fx = gx - x0;
+            const ia = grid[y0 * gw + x0] * (1 - fx) + grid[y0 * gw + x1] * fx;
+            const ib = grid[y1 * gw + x0] * (1 - fx) + grid[y1 * gw + x1] * fx;
+            const soft = ia * (1 - fy) + ib * fy;
+            // Мягкое пятно вокруг 128 плюс мелкая крупа
+            const n = 0.5 + (soft - 0.5) * 0.85 + (rnd() - 0.5) * 0.34;
+            const v = Math.max(0, Math.min(255, Math.round(n * 255)));
+            const o = (y * cv.width + x) * 4;
+            d[o] = v;
+            d[o + 1] = v;
+            d[o + 2] = v;
+            d[o + 3] = 255;
+          }
+        }
+        c.putImageData(img, 0, 0);
+        tiles.push(cv);
+      }
+      this._cctvTiles = tiles;
+      this._cctvTileIdx = 0;
+      this._cctvTileFrame = -99;
+      // Тонкие строки развёртки: период 4 px, тёмная линия 1 px
+      const sc = document.createElement('canvas');
+      sc.width = 1;
+      sc.height = 4;
+      const sctx = sc.getContext('2d');
+      sctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+      sctx.fillRect(0, 0, 1, 1);
+      this._cctvScan = sc;
+      // Мягкая полоса синхронизации: узкий яркий центр с плавными краями и тёмной каймой
+      const bc = document.createElement('canvas');
+      bc.width = 4;
+      bc.height = 64;
+      const bctx = bc.getContext('2d');
+      const bg = bctx.createLinearGradient(0, 0, 0, 64);
+      bg.addColorStop(0, 'rgba(255, 255, 255, 0)');
+      bg.addColorStop(0.36, 'rgba(255, 255, 255, 0.07)');
+      bg.addColorStop(0.5, 'rgba(255, 255, 255, 0.19)');
+      bg.addColorStop(0.64, 'rgba(255, 255, 255, 0.07)');
+      bg.addColorStop(0.88, 'rgba(255, 255, 255, 0)');
+      bg.addColorStop(1, 'rgba(0, 0, 0, 0.14)');
+      bctx.fillStyle = bg;
+      bctx.fillRect(0, 0, 4, 64);
+      this._cctvBand = bc;
+    } catch {
+      this._cctvTiles = [];
+    }
+  }
+
+  /** Артефакты камеры наблюдения поверх сырого кадра: мягкое зерно матрицы, тонкие строки
+   *  развёртки, виньетка, «плывущая» полоса синхронизации, редкие срывы строк, лёгкое
+   *  мерцание экспозиции, метка записи с мигающей точкой и часы. */
   _drawCctvFx(ctx, w, h, night) {
     try {
+      this._ensureCctvAssets();
       const k = Math.min(w, h) / 540;
       const t = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const frame = (this._cctvFxFrame = (this._cctvFxFrame || 0) + 1);
-      // Ночью матрица уходит в ИК-режим: лёгкая прозелень поверх чёрно-белого кадра; днём — холодный оттенок
       ctx.save();
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
-      ctx.fillStyle = night ? 'rgba(90, 200, 140, 0.10)' : 'rgba(150, 185, 205, 0.06)';
+      // Ночью матрица уходит в ИК-режим: лёгкая прозелень поверх чёрно-белого кадра; днём — холодный оттенок
+      ctx.fillStyle = night ? 'rgba(90, 200, 140, 0.09)' : 'rgba(150, 185, 205, 0.05)';
       ctx.fillRect(0, 0, w, h);
-      // Зерно матрицы: маленький шумный тайл, обновляется через кадр и растягивается на весь кадр
-      let tile = this._cctvNoise;
-      if (!tile && typeof document !== 'undefined') {
-        tile = this._cctvNoise = document.createElement('canvas');
-        tile.width = 120;
-        tile.height = 72;
-        this._cctvNoiseCtx = tile.getContext('2d');
-        this._cctvNoiseFrame = -99;
-      }
-      if (tile && this._cctvNoiseCtx && frame - this._cctvNoiseFrame >= 2) {
-        this._cctvNoiseFrame = frame;
-        const nctx = this._cctvNoiseCtx;
-        const tw = tile.width;
-        const th = tile.height;
-        const img = nctx.createImageData(tw, th);
-        const data = img.data;
-        let s = (Math.imul(frame, 2654435761) ^ 0x9e3779b9) >>> 0;
-        for (let i = 0; i < data.length; i += 4) {
-          s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-          const v = 60 + ((s >>> 25) * 3);
-          data[i] = v;
-          data[i + 1] = night ? v : Math.min(255, v + 6);
-          data[i + 2] = v;
-          data[i + 3] = 255;
+      // Зерно матрицы: готовые тайлы меняются через кадр и растягиваются со сглаживанием
+      const tiles = this._cctvTiles;
+      if (tiles && tiles.length) {
+        if (frame - this._cctvTileFrame >= 2) {
+          this._cctvTileFrame = frame;
+          this._cctvTileIdx = (this._cctvTileIdx + 1 + ((frame >>> 1) % 2)) % tiles.length;
         }
-        nctx.putImageData(img, 0, 0);
-      }
-      if (tile) {
+        const tile = tiles[this._cctvTileIdx % tiles.length];
         ctx.globalCompositeOperation = 'overlay';
-        ctx.globalAlpha = night ? 0.30 : 0.24;
-        ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(tile, 0, 0, tile.width, tile.height, 0, 0, w, h);
         ctx.imageSmoothingEnabled = true;
+        ctx.globalAlpha = night ? 0.18 : 0.15;
+        ctx.drawImage(tile, 0, 0, tile.width, tile.height, 0, 0, w, h);
+        // Второй проход тем же тайлом крупнее и со сдвигом: зерно не читается как «обои»
+        ctx.globalAlpha = night ? 0.08 : 0.06;
+        ctx.drawImage(tile, 0, 0, tile.width, tile.height, -w * 0.19, -h * 0.12, w * 1.38, h * 1.24);
       }
-      // Строки развёртки: тёмная полоса через каждые 3 пикселя (паттерн кэшируется)
-      if (!this._cctvScan && typeof document !== 'undefined') {
-        const sc = document.createElement('canvas');
-        sc.width = 1;
-        sc.height = 3;
-        const sctx = sc.getContext('2d');
-        sctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
-        sctx.fillRect(0, 0, 1, 1);
-        this._cctvScan = sc;
-        this._cctvScanPat = ctx.createPattern(sc, 'repeat');
-      }
+      // Строки развёртки: тонкая тёмная линия через каждые 4 px (паттерн кэшируется)
+      if (this._cctvScan && !this._cctvScanPat) this._cctvScanPat = ctx.createPattern(this._cctvScan, 'repeat');
       if (this._cctvScanPat) {
         ctx.globalCompositeOperation = 'source-over';
-        ctx.globalAlpha = night ? 0.34 : 0.28;
+        ctx.globalAlpha = night ? 0.14 : 0.12;
         ctx.fillStyle = this._cctvScanPat;
         ctx.fillRect(0, 0, w, h);
       }
-      // «Плывущая» полоса синхронизации: медленно ползёт сверху вниз, как на старом видеомагнитофоне
-      const bandH = 18 * k;
-      const bandY = ((t * 0.045) % (h + bandH * 3)) - bandH * 2;
-      ctx.globalAlpha = 0.16;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, bandY, w, bandH);
-      ctx.globalAlpha = 0.2;
-      ctx.fillStyle = '#000000';
-      ctx.fillRect(0, bandY + bandH, w, 2 * k);
-      // Срыв строк: раз в ~3.7 с на пару кадров лента дёргается — полоса съезжает и светится
-      const gy = Math.floor(t / 3700);
-      const gt = t - gy * 3700;
-      if (gt < 110) {
-        const hash = Math.imul(gy + 1, 2654435761) >>> 0;
-        const by = ((hash >>> 8) % 100) / 100 * Math.max(1, h - 40 * k);
-        const bh = 14 * k + ((hash >>> 3) % 20) * k;
-        const dx = ((hash >>> 16) % 2 ? 1 : -1) * (5 + ((hash >>> 12) % 9)) * k;
+      // «Плывущая» полоса синхронизации: мягкий градиент медленно ползёт сверху вниз
+      if (this._cctvBand) {
+        const bandH = 58 * k;
+        const bandY = ((t * 0.05) % (h + bandH * 3)) - bandH * 2;
+        ctx.globalAlpha = 1;
+        ctx.drawImage(this._cctvBand, 0, bandY, w, bandH);
+      }
+      // Редкий срыв строк: раз в 6–8 с на 80–100 мс полоса ленты дёргается в сторону
+      if (this._cctvTearNext == null) this._cctvTearNext = t + 5000 + Math.random() * 3000;
+      if (t >= this._cctvTearNext) {
+        this._cctvTearAt = t;
+        this._cctvTearDur = 80 + Math.random() * 20;
+        this._cctvTearY = 0.08 + Math.random() * 0.78;
+        this._cctvTearH = 14 + Math.random() * 24;
+        this._cctvTearShift = (Math.random() < 0.5 ? -1 : 1) * (6 + Math.random() * 8);
+        this._cctvTearNext = t + 6000 + Math.random() * 2000;
+      }
+      if (this._cctvTearAt > 0 && t - this._cctvTearAt < this._cctvTearDur) {
+        const by = this._cctvTearY * Math.max(1, h - this._cctvTearH * k - 4);
+        const bh = this._cctvTearH * k;
+        const dx = this._cctvTearShift * k;
+        ctx.globalCompositeOperation = 'source-over';
         ctx.globalAlpha = 1;
         ctx.drawImage(ctx.canvas, 0, by, w, bh, dx, by, w, bh);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
-        ctx.fillRect(0, by, w, bh);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
+        ctx.fillRect(dx, by, w, bh);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.12)';
+        ctx.fillRect(0, by + bh, w, 2 * k);
       }
-      // Тёплый/зеленоватый шумовой паразитный оттенок в тенях и виньетка объектива
+      // Лёгкое мерцание экспозиции матрицы: медленная волна плюс мелкое покадровое дрожание
+      const flick = Math.sin(t * 0.017) * 0.010 + Math.sin(t * 0.043 + 1.7) * 0.008 +
+        ((((frame * 2654435761) >>> 0) % 1000) / 1000 - 0.5) * 0.010;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = flick >= 0 ? `rgba(255, 255, 255, ${flick.toFixed(3)})` : `rgba(0, 0, 0, ${(-flick).toFixed(3)})`;
+      ctx.fillRect(0, 0, w, h);
+      // Виньетка объектива: мягко затемняет углы
       const vkey = w + 'x' + h;
       if (this._cctvVigKey !== vkey) {
-        const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.34, w / 2, h / 2, Math.hypot(w, h) * 0.56);
+        const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.36, w / 2, h / 2, Math.hypot(w, h) * 0.56);
         g.addColorStop(0, 'rgba(0, 0, 0, 0)');
-        g.addColorStop(0.7, 'rgba(0, 0, 0, 0.10)');
-        g.addColorStop(1, 'rgba(0, 0, 0, 0.64)');
+        g.addColorStop(0.66, 'rgba(0, 0, 0, 0.08)');
+        g.addColorStop(0.86, 'rgba(0, 0, 0, 0.26)');
+        g.addColorStop(1, 'rgba(0, 0, 0, 0.52)');
         this._cctvVig = g;
         this._cctvVigKey = vkey;
       }
@@ -1145,58 +1266,6 @@ export class ClipRecorder {
     }
   }
 
-  /** Подпись камеры наблюдения: тёмная плашка снизу по центру, светлый моноширинный текст. */
-  _drawCctvCaption(ctx, w, h) {
-    const text = this._cctvCaption;
-    if (!text) return;
-    try {
-      const k = Math.min(w, h) / 540;
-      const padX = 18 * k;
-      const padY = 10 * k;
-      const maxW = w - 48 * k;
-      const family = 'ui-monospace, "Consolas", "Courier New", monospace';
-      let fontSize = 22 * k;
-      let lines = [];
-      for (let pass = 0; pass < 6; pass += 1) {
-        ctx.font = `600 ${fontSize}px ${family}`;
-        lines = [];
-        let cur = '';
-        for (const word of String(text).split(/\s+/).filter(Boolean)) {
-          const next = cur ? cur + ' ' + word : word;
-          if (cur && ctx.measureText(next).width > maxW) {
-            lines.push(cur);
-            cur = word;
-          } else {
-            cur = next;
-          }
-        }
-        if (cur) lines.push(cur);
-        if (lines.length <= 2) break;
-        fontSize *= 0.9;
-      }
-      if (!lines.length) return;
-      const lineH = fontSize * 1.25;
-      const textW = Math.max(...lines.map((l) => ctx.measureText(l).width));
-      const plateW = Math.min(w - 24 * k, textW + padX * 2);
-      const plateH = lines.length * lineH + padY * 2 - (lineH - fontSize) * 0.5;
-      const x = (w - plateW) / 2;
-      const y = h - plateH - 20 * k;
-      ctx.save();
-      ctx.fillStyle = 'rgba(8, 10, 14, 0.62)';
-      roundRect(ctx, x, y, plateW, plateH, 6 * k);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(235, 240, 245, 0.94)';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = `600 ${fontSize}px ${family}`;
-      for (let i = 0; i < lines.length; i += 1) {
-        ctx.fillText(lines[i], w / 2, y + padY + lineH * (i + 0.5));
-      }
-      ctx.restore();
-    } catch {
-      /* подпись не повод ронять кадр */
-    }
-  }
   /** Отрисовать кадр с камеры друга в канвас ролика. Вызывать до основного рендера. */
   capture(dt = CAPTURE_STEP) {
     if (!this.recording || this.paused) return;
@@ -1264,8 +1333,10 @@ export class ClipRecorder {
       cam.aspect = aspect;
       cam.updateProjectionMatrix();
     }
-    // Кинокамера ставит очередной супер-ракурс прямо перед рендером кадра
+    // Кинокамера ставит очередной супер-ракурс прямо перед рендером кадра,
+    // а камера наблюдения медленно доворачивается за героем (PTZ)
     if (cineMode) this._updateCineCam(usedDt);
+    if (cctvMode) this._updateCctvCam(usedDt);
     cam.updateMatrixWorld(true);
     // Ночью в режиме камеры на лбу включаем налобный фонарик на время кадра ролика,
     // а после возвращаем прежнюю видимость: в игре он может гореть и так.
@@ -1379,7 +1450,7 @@ export class ClipRecorder {
     if (!ctx) return;
 
     if (cctvMode) {
-      // Камера наблюдения: сырой кадр без монтажа и фейда, только подпись снизу
+      // Камера наблюдения: сырой кадр без монтажа и фейда, только артефакты CCTV и OSD камеры
       try {
         ctx.globalAlpha = 1;
         ctx.globalCompositeOperation = 'source-over';
@@ -1390,15 +1461,25 @@ export class ClipRecorder {
         ctx.drawImage(gl, 0, sy, rw, rh, 0, 0, w, h);
         ctx.filter = 'none';
         this._drawCctvFx(ctx, w, h, nightNow);
-        this._drawCctvCaption(ctx, w, h);
       } catch {
         /* кадр не повод ронять запись */
       }
       probe.cctvFrames = (probePrev && probePrev.cctvFrames ? probePrev.cctvFrames : 0) + 1;
-      probe.caption = this._cctvCaption || '';
+      // Подписи-комментария у наблюдения нет: только OSD камеры (REC/CAM/часы)
+      probe.caption = '';
       probe.cctvFx = (probePrev && probePrev.cctvFx ? probePrev.cctvFx : 0) + 1;
       probe.cctvSize = `${w}x${h}`;
       probe.cctvNight = !!nightNow;
+      // Текущий доворот PTZ: по нему студия и CDP проверяют, что камера идёт за героем
+      probe.cctvYaw = +this._cctvYaw.toFixed(4);
+      probe.cctvPitch = +this._cctvPitch.toFixed(4);
+      if (probePrev) {
+        probe.cctvYawMin = Math.min(probePrev.cctvYawMin ?? this._cctvYaw, this._cctvYaw);
+        probe.cctvYawMax = Math.max(probePrev.cctvYawMax ?? this._cctvYaw, this._cctvYaw);
+      } else {
+        probe.cctvYawMin = this._cctvYaw;
+        probe.cctvYawMax = this._cctvYaw;
+      }
       const costCctv = (typeof performance !== 'undefined' ? performance.now() : 0) - t0;
       if (costCctv > 13) this.capInterval = Math.min(CAPTURE_SLOW_STEP, interval * 1.18);
       else if (costCctv < 5) this.capInterval = Math.max(CAPTURE_STEP, interval * 0.94);
