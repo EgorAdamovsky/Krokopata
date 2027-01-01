@@ -560,6 +560,27 @@ export default {
       win: ['VICTORY!', 'HYPE!', 'EASY!', 'GG!'],
       death: ['EATEN!', 'F', 'THE END!', 'SHAME!'],
     },
+    cctv: {
+      cameraLabel: 'CAMERA 4 · "TOOTHY" ENCLOSURE · REC',
+      observing: 'Observation in progress.',
+      neutral: [
+        'CCTV footage. Someone climbed over the fence again.',
+        'Unknown person inside the enclosure. The crocodiles already know.',
+        'Intruder in the enclosure. The cameraman is filming. So is the camera.',
+        'Footage from the fence camera. Let us see how this goes.',
+        'Another clout chaser went to the crocodiles. Let us see how it ends.',
+      ],
+      weather: {
+        night: [
+          'Night. The camera is in night mode. Someone is at it again.',
+          'Night shift. The camera sees everything. So do the crocodiles.',
+        ],
+        storm: ['Thunderstorm. Enclosure. Intruder. A classic.'],
+        fogNight: ['Fog. The camera can barely see a thing. Lucky for the crocodiles and their noses.'],
+        sunset: ['Sunset, enclosure, intruder. Pretty, but pointless.'],
+      },
+      shift: (n) => `Shift ${n}. The intruder is still alive.`,
+    },
   },
   world: {
     info: {

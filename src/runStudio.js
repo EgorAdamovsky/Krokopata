@@ -1899,7 +1899,7 @@ const SCENARIOS = [
   },
   {
     id: 'cctv-raw', group: 'Ракурсы', mode: 'normal', clipCam: 'cctv', title: 'Камера наблюдения: вертикальный сырой кадр с артефактами CCTV',
-    desc: 'Ролик пишется с камеры наблюдения: вертикальный кадр 9:16 с реалистичными артефактами CCTV — мягкое зерно матрицы, тонкие строки развёртки, виньетка, плавная полоса синхронизации, редкие срывы строк, лёгкое мерцание, мигающая метка REC, номер камеры и часы. Камера медленно доворачивается (PTZ) за героем в пределах лимитов. Звук глухой, будто издалека, с тихим низкочастотным гулом линии. Монтажа нет: стикеров, конфетти, эмодзи, вспышек, субтитров и подписи-комментария под кадром нет. Запись идёт в реальном времени.',
+    desc: 'Ролик пишется с камеры наблюдения: вертикальный кадр 9:16 с реалистичными артефактами CCTV — мягкое зерно матрицы, строки развёртки, хроматическое расслоение, блочный «снег», дрожание строк, редкие срывы и потери сигнала, виньетка, полоса синхронизации, мерцание, мигающая метка REC, номер камеры и часы. Камера медленно доворачивается за героем только по горизонтали (PTZ), наклон зафиксирован. Снизу одна подпись на всю запись, выбранная при старте. Звук глухой, будто издалека, с тихим гулом линии. Монтажа нет: стикеров, конфетти, эмодзи, вспышек и субтитров оператора нет. Запись идёт в реальном времени.',
     view: 'orbit', cam: { yaw: 0.78, radius: 5.6, pitch: 0.26 }, dur: 4.2,
     setup(rs, S) {
       const g = S.game;
@@ -1920,6 +1920,8 @@ const SCENARIOS = [
         rec.pulse(0.9, '#ffe600', 'win');
         rec.showLine('Проверка субтитра оператора', '', 1.2);
         rs.data.lineNull = rec._line === null;
+        // Одна подпись на всю запись: запоминаем её на старте и сверяем в конце
+        rs.data.cap0 = rec._cctvCaption || '';
         // Звук записи в наблюдении должен идти по «глухому» тракту (lowpass/highpass + тихий гул)
         const cap = g.sound && g.sound.capture;
         rs.data.soundCctv = !!(cap && cap.cctv === true && cap.lp && cap.hp && cap.hiss);
@@ -1933,8 +1935,8 @@ const SCENARIOS = [
       return [
         chk('Ракурс — камера наблюдения', g.clipCam === 'cctv' && !!rec && rec.clipCam === 'cctv', `clipCam=${g.clipCam}, recorder=${rec ? rec.clipCam : '—'}`),
         chk('Сырые кадры идут в ролик в реальном времени', rs.probe.cctvFrames > 10 && rs.probe.captures > 10 && rs.rec.frames > 10, `кадров наблюдения ${rs.probe.cctvFrames}, захватов ${rs.probe.captures}, кадров записи ${rs.rec.frames}`),
-        chk('Подписи-комментария под кадром нет', !rs.probe.caption, `подпись «${rs.probe.caption || '—'}»`),
-        chk('PTZ-камера живая и в пределах лимитов', rs.probe.cctvYawMin !== undefined && Math.abs(rs.probe.cctvYawMin) <= 0.44 && Math.abs(rs.probe.cctvYawMax) <= 0.44 && Math.abs(rs.probe.cctvPitchMin) <= 0.19 && Math.abs(rs.probe.cctvPitchMax) <= 0.19, `yaw ${Number(rs.probe.cctvYawMin || 0).toFixed(3)}…${Number(rs.probe.cctvYawMax || 0).toFixed(3)} рад, pitch ${Number(rs.probe.cctvPitchMin || 0).toFixed(3)}…${Number(rs.probe.cctvPitchMax || 0).toFixed(3)} рад`),
+        chk('Одна подпись на всю запись есть и не меняется', !!rs.probe.caption && rs.probe.caption === d.cap0 && !!rec && rec._cctvCaption === d.cap0, `подпись «${rs.probe.caption || '—'}», на старте «${d.cap0 || '—'}»`),
+        chk('PTZ-камера ходит только по горизонтали и в пределах лимита', rs.probe.cctvYawMin !== undefined && Math.abs(rs.probe.cctvYawMin) <= 0.44 && Math.abs(rs.probe.cctvYawMax) <= 0.44 && Math.abs(rs.probe.cctvPitchMin ?? 1) < 1e-6 && Math.abs(rs.probe.cctvPitchMax ?? 1) < 1e-6, `yaw ${Number(rs.probe.cctvYawMin || 0).toFixed(3)}…${Number(rs.probe.cctvYawMax || 0).toFixed(3)} рад, pitch ${Number(rs.probe.cctvPitchMin || 0).toFixed(3)}…${Number(rs.probe.cctvPitchMax || 0).toFixed(3)} рад`),
         chk('Звук записи глухой, как из камеры наблюдения', d.soundCctv === true, `глухой тракт=${d.soundCctv === true}`),
         chk('Субтитр оператора подавлен', d.probed === true && d.lineNull === true && !!rec && rec._line === null, `проверено=${d.probed}, lineNull=${d.lineNull}, _line=${rec && rec._line ? 'есть' : 'нет'}`),
         chk('Монтажа нет: ни стикеров, ни конфетти, ни эмодзи, ни вспышек', !!rec && rec._stamps.length === 0 && rec._confetti.length === 0 && (rec._emojiBursts || []).length === 0 && (rs.probe.flashMax || 0) === 0, `стикеров ${rec ? rec._stamps.length : '—'}, конфетти ${rec ? rec._confetti.length : '—'}, эмодзи ${rec ? (rec._emojiBursts || []).length : '—'}, вспышка ${rs.probe.flashMax || 0}`),

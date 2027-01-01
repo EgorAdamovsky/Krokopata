@@ -2770,14 +2770,18 @@ export function buildWorld(scene, renderer) {
     scene.add(g);
   }
 
-  // Пирс у бассейна: дощатый настил на сваях от берега в воду, со ступеньками и перилами
+  // Пирс у бассейна: ровный дощатый настил на сваях прямо по оси пруда —
+  // от берега в воду, со ступеньками вплотную к настилу и прямыми перилами
   {
-    const jettyA = 0.36;
+    // Ось пирса строго радиальная (0 — от вольера к центру пруда), в створе прохода
+    // между камнями: раньше пирс стоял под углом 0.36 рад и выглядел косым
+    const jettyA = 0;
     const g = new THREE.Group();
-    // Начало на песке у земляного вала; настил идёт к центру пруда и заходит в воду на ~2.5 м
+    // Начало на песке у кромки берега; настил идёт к центру пруда и заходит в воду
     const outR = POOL.r + 1.9;
     const start = polar(jettyA, outR);
     g.position.set(POOL.x + start.x, 0.34, POOL.z + start.z);
+    // Локальная ось +z смотрит от берега к центру пруда
     g.rotation.y = jettyA + Math.PI;
     const addBox = (w, h, d, x, y, z, mat) => {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
@@ -2787,9 +2791,11 @@ export function buildWorld(scene, renderer) {
       return m;
     };
     const deckLen = 4.3;
-    // Сваи с поперечными балками и два продольных лежня под настилом
-    for (const z of [0.35, 1.75, 3.15, 4.15]) {
-      addBox(1.5, 0.09, 0.12, 0, -0.075, z, pWoodDark);
+    const deckW = 1.52;
+    // Сваи с поперечными балками: все на одной высоте, по центру под настилом
+    const pileZ = [0.35, 1.75, 3.15, 4.15];
+    for (const z of pileZ) {
+      addBox(1.46, 0.09, 0.12, 0, -0.075, z, pWoodDark);
       for (const sx of [-0.6, 0.6]) {
         const pile = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.1, 1.9, 7), pWoodDark);
         pile.position.set(sx, -1.05, z);
@@ -2797,24 +2803,35 @@ export function buildWorld(scene, renderer) {
         g.add(pile);
       }
     }
+    // Два продольных лежня под настилом: заподлицо с передним и задним краем досок
     for (const sx of [-0.56, 0.56]) {
       addBox(0.11, 0.15, deckLen, sx, -0.15, deckLen / 2, pWoodDark);
     }
-    // Настил: 12 ровных досок поперёк, порода чередуется
-    const planks = 12;
+    // Настил: 14 ровных досок поперёк без щелей, порода чередуется
+    const planks = 14;
+    const plankD = 0.295;
+    const firstZ = plankD / 2 + 0.01;
+    const pitch = (deckLen - 0.02 - plankD) / (planks - 1);
     for (let i = 0; i < planks; i++) {
-      addBox(1.52, 0.06, 0.31, 0, 0, 0.17 + (i * (deckLen - 0.34)) / (planks - 1), i % 2 ? pWood : pWoodDark);
+      addBox(deckW, 0.06, plankD, 0, 0, firstZ + i * pitch, i % 2 ? pWood : pWoodDark);
     }
-    // Две ступеньки с песка на настил
-    addBox(1.28, 0.06, 0.24, 0, -0.17, -0.27, pWood);
-    addBox(1.28, 0.06, 0.24, 0, -0.31, -0.5, pWoodDark);
-    // Стойки и поручни по бокам, под поручнем — провисающая верёвка
-    for (const sx of [-0.63, 0.63]) {
+    // Две ступеньки с песка на настил: вплотную друг к другу и к передней доске,
+    // по высоте делят подъём на три равных шага
+    addBox(1.34, 0.06, 0.3, 0, -0.143, -0.16, pWood);
+    addBox(1.34, 0.06, 0.3, 0, -0.257, -0.47, pWoodDark);
+    // Опорные бруски под ступеньками, чтобы они не висели в воздухе
+    for (const sx of [-0.52, 0.52]) {
+      addBox(0.09, 0.3, 0.09, sx, -0.34, -0.16, pWoodDark);
+      addBox(0.09, 0.19, 0.09, sx, -0.4, -0.47, pWoodDark);
+    }
+    // Стойки и поручни по бокам: поручень ровно от стойки до стойки, без выступов
+    for (const sx of [-0.64, 0.64]) {
       for (const z of [0.35, 4.15]) addBox(0.08, 0.98, 0.08, sx, 0.49, z, pWoodDark);
-      addBox(0.075, 0.075, 4.0, sx, 0.94, 2.25, pWood);
-      const ropeFrom = new THREE.Vector3(sx, 0.74, 0.35);
-      const ropeMid = new THREE.Vector3(sx, 0.52, 2.25);
-      const ropeTo = new THREE.Vector3(sx, 0.74, 4.15);
+      addBox(0.075, 0.075, 3.8, sx, 0.94, 2.25, pWood);
+      // Провисающая верёвка под поручнем, от стойки до стойки через середину
+      const ropeFrom = new THREE.Vector3(sx, 0.72, 0.35);
+      const ropeMid = new THREE.Vector3(sx, 0.5, 2.25);
+      const ropeTo = new THREE.Vector3(sx, 0.72, 4.15);
       for (const [a, b] of [[ropeFrom, ropeMid], [ropeMid, ropeTo]]) {
         const dir = b.clone().sub(a);
         const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, dir.length(), 5), pRope);

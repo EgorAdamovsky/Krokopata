@@ -245,6 +245,9 @@ export class Game {
     this.clipCam = this.loadClipCam();
     if (this.recorder) {
       this.recorder.isNight = () => !!this.night;
+      // Кадр записи с камеры на лбу в QTE и при гибели: поза глаз героя, чтобы запись
+      // оставалась от первого лица, даже когда сам игрок видит происходящее со стороны
+      this.recorder.headPose = () => this.headClipPose();
       if (typeof this.recorder.setClipCam === 'function') this.recorder.setClipCam(this.clipCam);
     }
     // Чат для оверлея ролика и готовый клип текущего дубля
@@ -3935,7 +3938,7 @@ export class Game {
     if (link) {
       const num = String(clipMeta.shift || this.shift).padStart(2, '0');
       link.setAttribute('href', clipUrl);
-      link.setAttribute('download', `krokopata-rolik-${num}.${clip.ext || 'webm'}`);
+      link.setAttribute('download', `krokopata-rolik-${num}.${clip.ext || 'mp4'}`);
       link.classList.remove('hidden');
     }
   }
@@ -4555,7 +4558,9 @@ export class Game {
         front: false,
         frontAngle,
         bag: !!eggOps,
-        dangers,
+        // Режим яиц: оператор стоит на месте у ворот, герой сам бросает яйца в сумку
+        hold: eggOps ? this.eggOperatorSpot() : null,
+        dangers: eggOps ? null : dangers,
         danger: posingSelfie ? null : danger,
         aim: posingSelfie ? null : aim,
         selfie: false,
@@ -6647,9 +6652,46 @@ export class Game {
     cam.updateProjectionMatrix();
   }
 
+  /**
+   * Поза глаз героя для кадра записи с камеры на лбу. Возвращает null, пока главная
+   * камера и так от первого лица; в QTE и при гибели игра уходит в вид со стороны,
+   * а запись обязана остаться от первого лица — тогда отдаём позу глаз героя.
+   */
+  headClipPose() {
+    const third = this.mode === 'dying' || this.qteCamK > 0.02;
+    if (!third) return null;
+    const p = this.player;
+    const time = this._camTime || 0;
+    const s = this.trauma * this.trauma;
+    const sx = (Math.sin(time * 83.0) * 0.055 + Math.sin(time * 47.3 + 1.7) * 0.03) * s;
+    const sy = (Math.sin(time * 71.0 + 0.9) * 0.05 + Math.sin(time * 39.1) * 0.022) * s;
+    const eye = EYE + Math.sin(p.bobPhase * 2) * 0.032 * p.speedFactor;
+    const roll = Math.cos(p.bobPhase) * 0.006 * p.speedFactor;
+    const airY = p.hitT >= 0 ? p.hitY || 0 : 0;
+    let x = p.x + sx;
+    let y = eye + airY + sy;
+    let z = p.z;
+    let yaw = p.yaw + Math.sin(time * 67.0 + 2.0) * 0.02 * s;
+    let pitch = p.pitch + Math.sin(time * 73.0 + 1.1) * 0.02 * s;
+    let r = roll + Math.sin(time * 59.0 + 0.4) * 0.045 * s + (p.hitT >= 0 ? Math.sin(p.hitT * 9.5) * 0.055 : 0);
+    // Отбрасывание камеры от укуса — как в обычном виде от первого лица
+    if (this.hurtCamT > 0) {
+      const hk = clamp(this.hurtCamT / 0.62, 0, 1);
+      const hkk = hk * hk;
+      x += this.hurtCamX * 0.5 * hkk;
+      z += this.hurtCamZ * 0.5 * hkk;
+      y -= 0.36 * hkk;
+      pitch += 0.28 * hkk;
+      yaw += this.hurtCamSide * 0.12 * hkk;
+      r += this.hurtCamSide * 0.34 * hkk;
+    }
+    return { x, y, z, yaw, pitch, roll: r, fov: ARENA.baseFov + this.fovPunch };
+  }
+
   updateCamera(realDt, time, dying = false) {
     const p = this.player;
     const cam = this.camera;
+    this._camTime = time;
     // Слоу-мо не трогает FOV и не двигает камеру: картинка остаётся чёткой, без зума и каши
     cam.fov = ARENA.baseFov + this.fovPunch;
     cam.updateProjectionMatrix();

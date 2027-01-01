@@ -832,39 +832,48 @@ export class AudioManager {
     ];
     try {
       for (const m of moans) {
+        // Мягкий горловой вой: только синус и треугольник, без пилы и перегрузки —
+        // раньше пила через tanh давала резкий гудок, который резал ухо
         const osc = ctx.createOscillator();
-        osc.type = 'sawtooth';
+        osc.type = 'triangle';
         osc.frequency.setValueAtTime(m.f0, now + m.at);
         osc.frequency.exponentialRampToValueAtTime(m.f1, now + m.at + m.dur * 0.32);
         osc.frequency.exponentialRampToValueAtTime(m.f2, now + m.at + m.dur);
+        // Второй голос на квинту ниже и тише: вой звучит как глотка, а не как свисток
+        const sub = ctx.createOscillator();
+        sub.type = 'sine';
+        sub.frequency.setValueAtTime(m.f0 * 0.5, now + m.at);
+        sub.frequency.exponentialRampToValueAtTime(m.f1 * 0.5, now + m.at + m.dur * 0.32);
+        sub.frequency.exponentialRampToValueAtTime(m.f2 * 0.5, now + m.at + m.dur);
         // Дрожь в голосе: вой срывается от обиды
         const lfo = ctx.createOscillator();
         const lfoGain = ctx.createGain();
         lfo.type = 'sine';
-        lfo.frequency.setValueAtTime(7.5, now + m.at);
-        lfoGain.gain.setValueAtTime(16, now + m.at);
+        lfo.frequency.setValueAtTime(6.2, now + m.at);
+        lfoGain.gain.setValueAtTime(7, now + m.at);
         lfo.connect(lfoGain).connect(osc.frequency);
-        // Глухой фильтр и лёгкая перегрузка: голос большой звериной глотки, а не писк
+        lfo.connect(lfoGain).connect(sub.frequency);
+        // Глухой фильтр: верх срезан почти полностью, пиков в спектре нет
         const lp = ctx.createBiquadFilter();
         lp.type = 'lowpass';
-        lp.frequency.setValueAtTime(1100, now + m.at);
-        lp.frequency.exponentialRampToValueAtTime(520, now + m.at + m.dur);
-        lp.Q.value = 1.4;
-        const shaper = ctx.createWaveShaper();
-        const curve = new Float32Array(256);
-        for (let i = 0; i < 256; i += 1) {
-          const x = (i / 255) * 2 - 1;
-          curve[i] = Math.tanh(x * 2.4) / Math.tanh(2.4);
-        }
-        shaper.curve = curve;
+        lp.frequency.setValueAtTime(760, now + m.at);
+        lp.frequency.exponentialRampToValueAtTime(380, now + m.at + m.dur);
+        lp.Q.value = 0.7;
         const g = ctx.createGain();
+        // Тише прежнего втрое: вой слышно, но он не перекрывает бой
+        const peak = Math.max(0.0002, vol * m.gain * 0.2);
         g.gain.setValueAtTime(0.0001, now + m.at);
-        g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol * m.gain * 0.6), now + m.at + 0.05);
-        g.gain.setValueAtTime(vol * m.gain * 0.6, now + m.at + m.dur * 0.35);
+        g.gain.exponentialRampToValueAtTime(peak, now + m.at + 0.09);
+        g.gain.setValueAtTime(peak, now + m.at + m.dur * 0.35);
         g.gain.exponentialRampToValueAtTime(0.0001, now + m.at + m.dur);
-        osc.connect(shaper).connect(lp).connect(g).connect(out);
+        const subG = ctx.createGain();
+        subG.gain.value = 0.55;
+        osc.connect(lp).connect(g).connect(out);
+        sub.connect(subG).connect(lp);
         osc.start(now + m.at);
         osc.stop(now + m.at + m.dur + 0.03);
+        sub.start(now + m.at);
+        sub.stop(now + m.at + m.dur + 0.03);
         lfo.start(now + m.at);
         lfo.stop(now + m.at + m.dur + 0.03);
       }

@@ -1171,11 +1171,14 @@ export function createFriend(scene) {
       // Точка, выбранная игрой (оператор сам выбирает ракурс у спящего крокодила):
       // идёт туда обычным шагом, глядя на героя, без обхода сбоку и отбегания.
       const spotInfo = !follow ? info.spot || null : null;
+      // Режим яиц: оператор стоит на месте у ворот и ждёт героя с яйцом.
+      // Никакой беготни за героем, никаких отбеганий от крокодилов — точка задана игрой.
+      const hold = !follow && !spotInfo && info.hold ? info.hold : null;
 
       // Куда встать: сзади-справа или впереди-справа. У забора или бассейна меняем сторону,
       // а если некуда совсем, аккуратно прижимаемся к арене.
       // От опасного крокодила рядом с героем или самим оператором он отбегает в сторону.
-      const dangers = !follow && !spotInfo && Array.isArray(info.dangers) && info.dangers.length ? info.dangers : null;
+      const dangers = !follow && !spotInfo && !hold && Array.isArray(info.dangers) && info.dangers.length ? info.dangers : null;
       let evading = false;
       // Толпа бодрствующих крокодилов рядом с героем: в неё оператор не лезет
       let crowdNear = 0;
@@ -1226,7 +1229,20 @@ export function createFriend(scene) {
         let dvz = 0;
         let corr = 0;
         const maxSpeed = evading ? 5.2 : 5.5;
-        if (spotInfo) {
+        if (hold) {
+          // Стоит на месте у сумки: держит заданную точку. Если герой сам подошёл
+          // ближе OP_MIN_DIST — плавно отступает на разрешённую дистанцию, и только.
+          keepAwayFromPlayer(p.x, p.z, hold.x, hold.z, _spot);
+          if (!spotValid(_spot.x, _spot.z)) clampToArena(_spot.x, _spot.z, _spot);
+          const hdx = _spot.x - this.x;
+          const hdz = _spot.z - this.z;
+          const hdist = Math.hypot(hdx, hdz);
+          const hwant = clamp(hdist * 2.4, 0, maxSpeed);
+          if (hdist > 0.04 && hwant > 0.05) {
+            dvx = (hdx / hdist) * hwant;
+            dvz = (hdz / hdist) * hwant;
+          }
+        } else if (spotInfo) {
           // Явная точка от игры (сейчас не используется, оставлено на будущее)
           keepAwayFromPlayer(p.x, p.z, spotInfo.x, spotInfo.z, _spot);
           if (!spotValid(_spot.x, _spot.z)) clampToArena(_spot.x, _spot.z, _spot);
@@ -1298,7 +1314,7 @@ export function createFriend(scene) {
         // Граница арены/бассейна: если желаемое движение ведёт наружу, снимаем
         // нормальную составляющую и скользим по касательной (без упора и рывков),
         // подбирая скорость скольжения, чтобы герой не сократил дистанцию.
-        if (!spotInfo) {
+        if (!spotInfo && !hold) {
           const probe = 0.09;
           const px0 = this.x + dvx * probe;
           const pz0 = this.z + dvz * probe;
@@ -1355,7 +1371,7 @@ export function createFriend(scene) {
         }
         // После скольжения по границе и обхода крокодилов ещё раз проверяем, что
         // оператор не сближается с героем быстрее допустимого (страховка от рывков).
-        if (!spotInfo) {
+        if (!spotInfo && !hold) {
           const room2 = Math.max(0, distP - (OP_MIN_DIST + 0.05));
           const maxIn2 = room2 / moveDt;
           const relR = (dvx - hvx) * uxP + (dvz - hvz) * uzP;
@@ -1395,6 +1411,11 @@ export function createFriend(scene) {
 
       // Смотрит на игрока, а на бегу чуть доворачивается по ходу движения
       const speed = Math.hypot(this.vx, this.vz);
+      // Стоящий оператор в яйцах не «бежит на месте»: анимацию шага глушим
+      if (hold) {
+        this.vx = 0;
+        this.vz = 0;
+      }
       const yawPlayer = Math.atan2(-(p.x - this.x), -(p.z - this.z));
       const yawMove = Math.atan2(-this.vx, -this.vz);
       const runK = clamp((speed - 1.2) / 3.5, 0, 1);
