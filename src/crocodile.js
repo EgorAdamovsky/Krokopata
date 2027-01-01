@@ -374,9 +374,12 @@ export class Crocodile {
       this.eyes.push({ eye, pupil, baseZ: pupil.position.z });
       keepHead.push(eye, pupil);
       // Бровастая надбровная дуга: двигается отдельно, показывая злость, испуг или сон
-      const brow = addPart(hp, new THREE.BoxGeometry(0.26, 0.085, 0.27), M.brow, [side * 0.25, 0.315, 0.23]);
+      // Бровь-надбровье: сидит на глазнице, а не висит над головой. Раньше центр был на
+      // 0.315 при потолке черепа 0.15, и между ними зияла дыра в 12 см: на замахе бровь
+      // уезжала вверх и выглядела отдельной доской в воздухе.
+      const brow = addPart(hp, new THREE.BoxGeometry(0.26, 0.085, 0.27), M.brow, [side * 0.25, 0.262, 0.255]);
       brow.rotation.z = -side * 0.16;
-      brow.rotation.x = -0.12;
+      brow.rotation.x = -0.05;
       keepHead.push(brow);
       this.brows.push({ mesh: brow, side, y: brow.position.y });
       addPart(hp, new THREE.SphereGeometry(0.055, 6, 5), M.dark, [side * 0.085, 0.115, 1.16], [1, 0.7, 1.2]);

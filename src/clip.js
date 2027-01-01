@@ -96,7 +96,8 @@ function easeOutBack(t) {
   return 1 + c3 * u * u * u + c1 * u * u;
 }
 
-// Ролик пишется только в MP4 (H.264 + AAC), других форматов нет.
+// Основной формат ролика — MP4 (H.264 + AAC), если браузер его умеет; WebM оставлен
+// запасным (Firefox и старые сборки MP4 в MediaRecorder не пишут).
 // Важно: MP4-мультиплексор MediaRecorder в Chrome расставляет метки кадров
 // по моментам их прихода, и если кадры ролика приходят рывками (рендер игры
 // то 5, то 30 к/с), звук уезжает от картинки на 0.04–2 с. Поэтому в рекордер
@@ -109,6 +110,11 @@ const MIME_CANDIDATES = [
   'video/mp4;codecs=avc1,mp4a.40.2',
   'video/mp4;codecs=avc1',
   'video/mp4',
+  'video/webm;codecs=vp9,opus',
+  'video/webm;codecs=vp8,opus',
+  'video/webm;codecs=vp9',
+  'video/webm;codecs=vp8',
+  'video/webm',
 ];
 
 function pickMime() {
@@ -246,8 +252,7 @@ export class ClipRecorder {
     this._scanCv = null;
     // Вспышка затвора на селфи-кадре
     this._selfieFlash = 0;
-    // Камера наблюдения: одна подпись на весь ролик, доворот PTZ и время срыва строк
-    this._cctvCaption = '';
+    // Камера наблюдения: доворот PTZ и время срыва строк
     this._cctvYaw = 0;
     this._cctvPitch = 0;
     this._cctvTearAt = -99;
@@ -367,8 +372,6 @@ export class ClipRecorder {
     this._lineSeq = 0;
     this.capInterval = CAPTURE_STEP;
     this._resetEdit();
-    // Подпись камеры наблюдения выбирается один раз на весь ролик и не меняется
-    this._cctvCaption = cctv ? this._pickCctvCaption(this.meta) : '';
     // Камера наблюдения в начале записи смотрит в базовое положение и плавно идёт за героем
     this._cctvYaw = 0;
     this._cctvPitch = 0;
@@ -594,7 +597,7 @@ export class ClipRecorder {
     this._revoke();
     const duration = this.duration || Math.max(0, (performance.now() - this.startedAt) / 1000);
     const type = this.mime.split(';')[0] || 'video/mp4';
-    const ext = 'mp4';
+    const ext = type === 'video/webm' ? 'webm' : 'mp4';
     if (!entry || !entry.chunks.length) return null;
     let blob = null;
     try {
@@ -768,15 +771,11 @@ export class ClipRecorder {
     // Ракурс могли переключить уже во время записи: камера наблюдения сразу
     // смотрит в базовое положение, а звук переключается на «глухой» тракт и обратно
     if (this.clipCam === 'cctv') {
-      // Подпись наблюдения выбирается один раз на ролик; при уходе с ракурса сбрасывается
-      if (this.recording && !this._cctvCaption) this._cctvCaption = this._pickCctvCaption(this.meta || {});
       this._cctvYaw = 0;
       this._cctvPitch = 0;
       this._cctvTearAt = -99;
       this._cctvTearNext = null;
       this._ensureCctvCam();
-    } else {
-      this._cctvCaption = '';
     }
     if (this.clipCam === 'cinema') this._ensureCineCam();
     if (this.recording && this.sound && typeof this.sound.setCaptureCctv === 'function') {
@@ -1221,80 +1220,6 @@ export class ClipRecorder {
     }
   }
 
-  /** Детерминированная подпись камеры наблюдения: погода, смена и режим дают одну и ту же фразу. */
-  _pickCctvCaption(meta = {}) {
-    const C = TEXTS.clip && TEXTS.clip.cctv;
-    if (!C) return '';
-    const weather = String(meta.weather || '');
-    const shift = Math.max(1, Math.floor(Number(meta.shift) || 1));
-    const pool = [];
-    if (Array.isArray(C.neutral)) pool.push(...C.neutral);
-    const wl = C.weather && C.weather[weather];
-    if (Array.isArray(wl)) pool.push(...wl);
-    if (typeof C.shift === 'function') pool.push(C.shift(shift));
-    if (!pool.length) return '';
-    const key = `${meta.mode || ''}|${shift}|${weather}`;
-    let h = 2166136261;
-    for (let i = 0; i < key.length; i += 1) {
-      h ^= key.charCodeAt(i);
-      h = Math.imul(h, 16777619) >>> 0;
-    }
-    return String(pool[h % pool.length] || '');
-  }
-
-  /** Подпись камеры наблюдения: одна на весь ролик, тёмная плашка снизу по центру, светлый моноширинный текст. */
-  _drawCctvCaption(ctx, w, h) {
-    const text = this._cctvCaption;
-    if (!text) return;
-    try {
-      const k = Math.min(w, h) / 540;
-      const padX = 18 * k;
-      const padY = 10 * k;
-      const maxW = w - 48 * k;
-      const family = 'ui-monospace, "Consolas", "Courier New", monospace';
-      let fontSize = 22 * k;
-      let lines = [];
-      for (let pass = 0; pass < 6; pass += 1) {
-        ctx.font = `600 ${fontSize}px ${family}`;
-        lines = [];
-        let cur = '';
-        for (const word of String(text).split(/\s+/).filter(Boolean)) {
-          const next = cur ? cur + ' ' + word : word;
-          if (cur && ctx.measureText(next).width > maxW) {
-            lines.push(cur);
-            cur = word;
-          } else {
-            cur = next;
-          }
-        }
-        if (cur) lines.push(cur);
-        if (lines.length <= 2) break;
-        fontSize *= 0.9;
-      }
-      if (!lines.length) return;
-      const lineH = fontSize * 1.25;
-      const textW = Math.max(...lines.map((l) => ctx.measureText(l).width));
-      const plateW = Math.min(w - 24 * k, textW + padX * 2);
-      const plateH = lines.length * lineH + padY * 2 - (lineH - fontSize) * 0.5;
-      const x = (w - plateW) / 2;
-      const y = h - plateH - 20 * k;
-      ctx.save();
-      ctx.fillStyle = 'rgba(8, 10, 14, 0.62)';
-      roundRect(ctx, x, y, plateW, plateH, 6 * k);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(235, 240, 245, 0.94)';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = `600 ${fontSize}px ${family}`;
-      for (let i = 0; i < lines.length; i += 1) {
-        ctx.fillText(lines[i], w / 2, y + padY + lineH * (i + 0.5));
-      }
-      ctx.restore();
-    } catch {
-      /* подпись не повод ронять кадр */
-    }
-  }
-
   /** Артефакты камеры наблюдения поверх сырого кадра: мягкое зерно матрицы, тонкие строки
    *  развёртки, виньетка, «плывущая» полоса синхронизации, редкие срывы строк, лёгкое
    *  мерцание экспозиции, метка записи с мигающей точкой и часы. */
@@ -1724,13 +1649,11 @@ export class ClipRecorder {
         ctx.drawImage(gl, 0, sy, rw, rh, 0, 0, w, h);
         ctx.filter = 'none';
         this._drawCctvFx(ctx, w, h, nightNow);
-        // Одна подпись на всю запись — как было раньше, поверх артефактов и OSD
-        this._drawCctvCaption(ctx, w, h);
       } catch {
         /* кадр не повод ронять запись */
       }
       probe.cctvFrames = (probePrev && probePrev.cctvFrames ? probePrev.cctvFrames : 0) + 1;
-      probe.caption = this._cctvCaption || '';
+      probe.caption = '';
       probe.cctvFx = (probePrev && probePrev.cctvFx ? probePrev.cctvFx : 0) + 1;
       probe.cctvSize = `${w}x${h}`;
       probe.cctvNight = !!nightNow;

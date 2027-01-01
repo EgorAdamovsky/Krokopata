@@ -13,3 +13,6 @@ tools/cdp/out/
 # В репозитории нужна только картинка для README, остальные скриншоты это локальный мусор
 screenshots/*
 !screenshots/title.png
+
+# Чужая заметка по подписям CCTV (устарела, в сборке не участвует)
+CCTV_CAPTIONS.md

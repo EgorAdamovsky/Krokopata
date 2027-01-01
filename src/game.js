@@ -5590,16 +5590,34 @@ export class Game {
 
   /** Очередь выпадов: отцепляет тех, кто уже не опасен, и запускает QTE следующему. */
   updateQteQueue() {
+    // `handleLunge` вызывается один раз на старте выпада, а крокодил доворачивает к
+    // герою уже в полёте: если на старте проверка угрозы не прошла, выпад так и остался
+    // бы без окна. Каждый кадр добираем таких, пока укус не засчитан.
+    for (let i = 0; i < this.crocs.length; i++) {
+      const c = this.crocs[i];
+      if (c.state !== 'lunge' || c.biteResolved || c.inPool || c.defeated) continue;
+      if (this.qte && this.qte.croc === c) continue;
+      if (this._qtePending.includes(c)) continue;
+      if (this.lungeThreatens(c)) this._qtePending.push(c);
+    }
     if (!this._qtePending.length) return;
     for (let i = this._qtePending.length - 1; i >= 0; i--) {
       const c = this._qtePending[i];
-      if (!c || c.state !== 'lunge' || c.inPool || c.defeated || !this.crocs.includes(c) || !this.lungeThreatens(c)) {
-        this._qtePending.splice(i, 1);
-      }
+      // Из очереди убираем только тех, кто вышел из выпада или выбыл вовсе. Пока
+      // крокодил ещё в `lunge`, он доворачивает к герою и дотянется, а `handleLunge`
+      // вызывается один раз на старте выпада: выкинуть его сейчас значит получить
+      // укус без единого окна уворота (поймано ботом на режиме яиц, ~2 прогонов из 10).
+      const gone = !c || c.inPool || c.defeated || !this.crocs.includes(c)
+        || (c.state !== 'lunge' && c.state !== 'windup');
+      if (gone) this._qtePending.splice(i, 1);
     }
     if (this.mode !== 'playing' || this.qte) return;
-    const next = this._qtePending.shift();
-    if (next) this.beginLungeQte(next);
+    const next = this._qtePending[0];
+    if (!next) return;
+    // Выпад ещё не достает (герой в неуязвимости или отошёл): ждём, не сжигая очередь.
+    if (!this.lungeThreatens(next)) return;
+    this._qtePending.shift();
+    this.beginLungeQte(next);
   }
 
   /** Что показать в центре кольца QTE: на компьютере ЛКМ, на телефоне кнопку с лопатой. */
