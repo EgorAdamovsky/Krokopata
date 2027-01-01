@@ -2144,7 +2144,6 @@ export class Game {
       },
       onWindup: (c) => {
         if (this.mode === 'playing') this.sound.play('hiss', { vol: 1.0, rate: rand(0.9, 1.02), minGap: 0, pos: c });
-        this.handleWindup(c);
       },
       onSnap: (c) => {
         if (this.mode === 'playing') this.sound.play('snap', { vol: 1.0, minGap: 0, pos: c });
@@ -4556,8 +4555,6 @@ export class Game {
         front: false,
         frontAngle,
         bag: !!eggOps,
-        // С яйцом на штыке оператор подбегает впереди-справа и подставляет сумку
-        eggHand: !!eggOps && !!this.carriedEgg,
         dangers,
         danger: posingSelfie ? null : danger,
         aim: posingSelfie ? null : aim,
@@ -5158,9 +5155,9 @@ export class Game {
     } else if (result.chased) {
       this.sound.play('grunt', { vol: 0.95, rate: rand(1.0, 1.12), minGap: 0, pos: impact });
     } else if (result.fled) {
-      // Трусливый визг: крокодил сдаётся и удирает
-      this.sound.play('grunt', { vol: 0.85, rate: rand(1.28, 1.42), minGap: 0, pos: impact });
-      this.sound.synthYelp({ vol: 0.62, pos: impact });
+      // Обиженный вой: крокодил сдаётся и удирает
+      this.sound.play('grunt', { vol: 0.85, rate: rand(0.92, 1.04), minGap: 0, pos: impact });
+      this.sound.synthYelp({ vol: 0.72, pos: impact });
     } else if (result.hpLeft > 0) {
       // Злобное рычание: крокодил бесится от удара по морде
       this.sound.play('grunt', { vol: 0.72, rate: rand(0.72, 0.82), minGap: 0, pos: impact });
@@ -5373,8 +5370,8 @@ export class Game {
     this.sound.play('sandHit', { vol: 1.0, minGap: 0, rate: isPoop ? 0.7 : 1, pos: mouth });
     if (isPoop) {
       if (res.fled) {
-        this.sound.play('grunt', { vol: 0.85, rate: rand(1.28, 1.42), minGap: 0, pos: mouth });
-        this.sound.synthYelp({ vol: 0.62, pos: mouth });
+        this.sound.play('grunt', { vol: 0.85, rate: rand(0.92, 1.04), minGap: 0, pos: mouth });
+        this.sound.synthYelp({ vol: 0.72, pos: mouth });
       } else {
         // Говно в пасть: крокодил впадает в ярость — мокрое «бвэ», низкий рык, злое шипение и клац зубами
         this.sound.synthCrocYuck({ vol: 0.9, pos: mouth });
@@ -5443,8 +5440,8 @@ export class Game {
       this.hitStop = Math.max(this.hitStop, 0.055);
       this.sound.play('sandHit', { vol: 0.9, rate: 0.78, minGap: 0, pos: face });
       if (res.fled) {
-        this.sound.play('grunt', { vol: 0.85, rate: rand(1.28, 1.42), minGap: 0, pos: face });
-        this.sound.synthYelp({ vol: 0.62, pos: face });
+        this.sound.play('grunt', { vol: 0.85, rate: rand(0.92, 1.04), minGap: 0, pos: face });
+        this.sound.synthYelp({ vol: 0.72, pos: face });
       } else {
         // Говно по морде: та же мокрая брезгливость и ярость, что и в пасть
         this.sound.synthCrocYuck({ vol: 0.9, pos: face });
@@ -5544,20 +5541,9 @@ export class Game {
     return croc.willLungeBite(p.x, p.z, yawOverride);
   }
 
-  /** Крокодил начал замах. В записи ролика слоу-мо нет, поэтому полоса уворота
-   *  открывается на замахе и крокодил замирает с распахнутой пастью (holdLunge),
-   *  пока игрок целится: укус не приходит раньше, чем бегунок дойдёт до зоны.
-   *  Без записи (селфи) полоса открывается уже на выпаде, в слоу-мо. */
-  handleWindup(croc) {
-    if (this.mode !== 'playing') return;
-    const recNow = this.recLive();
-    if (!recNow) return;
-    if (this.qte || this.slowmoCd > 0) return;
-    if (!this.lungeThreatens(croc)) return;
-    this.beginLungeQte(croc);
-  }
-
-  /** Запуск QTE на крокодиле: слоу-мо, камера, полоса (в записи — с замаха, без замедления). */
+  /** Запуск QTE на крокодиле: слоу-мо, камера, полоса. В записи замедления нет,
+   *  но полоса уворота тоже открывается только в момент выпада: до него крокодил
+   *  успевает показать замах с красным кольцом, как в обычной игре. */
   beginLungeQte(croc) {
     const recNow = this.recLive();
     if (recNow) {
@@ -5580,10 +5566,13 @@ export class Game {
     this.startQte(croc);
   }
 
-  /** Бросок крокодила вблизи: время почти встаёт, камера наезжает, чтобы игрок успел среагировать. */
+  /** Крокодил пошёл в выпад: время почти встаёт (в записи — без замедления), камера
+   *  наезжает, полоса уворота открывается на старте выпада, а крокодил замирает с
+   *  распахнутой пастью (holdLunge), пока игрок целится: укус не приходит раньше зоны.
+   *  Замах с красным кольцом до этого проходит свободно, как в обычной игре. */
   handleLunge(croc) {
     if (this.mode !== 'playing') return;
-    // QTE на этого крокодила уже открыто (в записи — ещё на замахе): второй раз не запускаем
+    // QTE на этого крокодила уже открыто: второй раз не запускаем
     if (this.qte && this.qte.croc === croc) return;
     if (!this.lungeThreatens(croc)) return;
     if (this.qte || this.slowmoCd > 0) {
@@ -5591,8 +5580,6 @@ export class Game {
       if (!this._qtePending.includes(croc)) this._qtePending.push(croc);
       return;
     }
-    // Страховка на случай, если в записи полоса не успела открыться на замахе
-    // (крокодил довернулся уже после его начала): выпад тоже обязан дать шанс увернуться
     this.beginLungeQte(croc);
   }
 
@@ -5643,9 +5630,8 @@ export class Game {
     q.window = cfg.window;
     q.z0 = cfg.zone[0];
     q.z1 = cfg.zone[1];
-    // Полоса идёт по своим часам, а крокодил на это время замирает на замахе (или на
-    // выпаде в селфи): полоса не подгоняется под замах, поэтому у игрока всегда одна
-    // и та же широкая зона и почти секунда на реакцию, а не 0.15 с в самом конце
+    // Полоса идёт по своим часам, а крокодил на время уворота замирает на выпаде
+    // (holdLunge): укус не приходит раньше, чем бегунок дойдёт до зоны
     // Каждая фаза начинается с чистого таймера: иначе вторая полоса стартует уже за серединой
     q.t = 0;
     q.lock = 0;
@@ -5674,7 +5660,8 @@ export class Game {
     const recNow = this.recLive();
     this.qte = {
       croc,
-      // В записи QTE идёт в реальном времени: с замаха, без слоу-мо и заморозки крокодила
+      // В записи QTE идёт в реальном времени, без слоу-мо: открывается на выпаде,
+      // а крокодил замирает на нём, пока горит полоса уворота
       rec: recNow,
       phase: 1,
       t: 0,
@@ -6095,8 +6082,8 @@ export class Game {
     this.sound.play('bonk', { vol: 1.0, rate: 0.68, minGap: 0, pos: impact });
     this.sound.synthCounterBoom({ vol: 1 });
     if (result.fled) {
-      this.sound.play('grunt', { vol: 0.9, rate: rand(1.28, 1.4), minGap: 0, pos: impact });
-      this.sound.synthYelp({ vol: 0.62, pos: impact });
+      this.sound.play('grunt', { vol: 0.9, rate: rand(0.92, 1.04), minGap: 0, pos: impact });
+      this.sound.synthYelp({ vol: 0.72, pos: impact });
     } else this.sound.play('hiss', { vol: 0.62, rate: rand(0.86, 0.96), minGap: 120, pos: impact });
     this.trauma = 1;
     this.fovPunch += 22;
@@ -6378,9 +6365,9 @@ export class Game {
     holdLunge.clear();
     if (this.qte && !this.qte.failed && this.qte.croc) {
       const qst = this.qte.stage;
-      // Крокодил замирает с распахнутой пастью, пока горит полоса уворота: игрок
-      // успевает разглядеть пасть и нажать, а укус не приходит раньше зоны. После
-      // уворота (вторая полоса) он свободно доводит замах, бросается мимо и дышит
+      // Крокодил замирает на старте выпада с распахнутой пастью, пока горит полоса
+      // уворота: игрок успевает разглядеть пасть и нажать, а укус не приходит раньше
+      // зоны. После уворота (вторая полоса) он свободно доводит выпад мимо и дышит
       const hold = this.qte.phase === 1 && qst === 'bar';
       if (hold) holdLunge.add(this.qte.croc);
     }
@@ -6402,10 +6389,6 @@ export class Game {
         }
         return false;
       },
-      // В записи QTE открывается на замахе и крокодил в замахе замирает, поэтому замах
-      // без реальной угрозы запрещён: иначе крокодил замирает «в пустоту» с полосой,
-      // а выпад всё равно проходит мимо.
-      windupThreat: this.recLive() ? (c) => this.lungeThreatens(c) : null,
       allowAggro: this.crocGrace <= 0,
       // Режим яиц: стражи гнезда спят крепко и не просыпаются от близости героя
       eggs: this.mode === 'playing' && this.gameMode === 'eggs',

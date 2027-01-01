@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import './runStudio.css';
 import { ARENA, SLOWMO, SHOVEL, SAND, clamp, wrapAngle, isNightWeather, ALL_WEATHERS, NIGHT_WEATHERS, NIGHT, BOSS_RULES, weatherForMode } from './config.js';
-import { OP_MIN_DIST, EGG_HAND_MIN, EGG_HAND_MAX } from './friend.js';
+import { OP_MIN_DIST } from './friend.js';
 import { createRunBot } from './runBot.js';
 import { TEXTS } from './texts.js';
 
@@ -203,12 +203,13 @@ function setupLunge(rs, S, croc, opts = {}) {
   p.pitch = -0.07;
   const cx = hx - Math.sin(attYaw) * dist;
   const cz = hz - Math.cos(attYaw) * dist;
-  // В записи ролика замедления нет, поэтому QTE открывается ещё на замахе, а крокодил
-  // сам доходит до выпада в реальном времени; без записи (селфи) — как раньше, с выпада
+  // В записи ролика замедления нет, но QTE всё равно открывается только на выпаде:
+  // крокодил сначала замахивается с красным кольцом, потом бросается — и стартует QTE.
+  // Без записи (селфи) QTE открывается сразу с выпада, в слоу-мо
   const recNow = g.recLive ? g.recLive() : !!(g.recorder && g.recorder.recording);
-  const windupQte = !!(qte && recNow);
+  const windupFirst = !!(qte && recNow);
   setupCrocAt(g, c, cx, cz, attYaw, {
-    state: windupQte ? 'windup' : 'lunge',
+    state: windupFirst ? 'windup' : 'lunge',
     mouthOpen: 0.94,
     mouthTarget: 0.94,
     attackCooldown: 999,
@@ -218,11 +219,7 @@ function setupLunge(rs, S, croc, opts = {}) {
   rs.mainCroc = c;
   rs.qteCroc = c;
   rs.qte.initialYawErr = Math.abs(wrapAngle(attYaw - p.yaw));
-  if (windupQte) {
-    if (g.handleWindup) g.handleWindup(c);
-  } else if (qte && g.beginLungeQte) {
-    g.beginLungeQte(c);
-  }
+  if (!windupFirst && qte && g.beginLungeQte) g.beginLungeQte(c);
   return c;
 }
 
@@ -306,7 +303,9 @@ const SCENARIOS = [
       out.push(chk('Крокодил не белеет в кадре', rs.probe.captures > 0 && rs.probe.emissiveRestored >= rs.probe.emissiveLit, `emissive: зажжено ${rs.probe.emissiveLit}, погашено ${rs.probe.emissiveZeroed}, возвращено ${rs.probe.emissiveRestored}`));
       out.push(chk('В записи нет слоу-мо и стоп-кадров', rs.rec.slowFrames === 0 && rs.rec.freezeFrames === 0 && rs.rec.minRatio > 0.999, `слоу-кадров ${rs.rec.slowFrames}, стоп-кадров ${rs.rec.freezeFrames}, min ratio ${rs.rec.minRatio.toFixed(3)}, hitStop-кадров ${rs.rec.hitStopFrames}`));
       const st = rs.qte.recStates || [];
-      out.push(chk('Крокодил в записи не заморожен: замах → выпад', st.includes('windup') && st.includes('lunge') && (rs.qte.recCrocMove || 0) > 0.5, `состояния ${st.join(' → ') || '—'}, прошёл ${(rs.qte.recCrocMove || 0).toFixed(2)} м`));
+      const allSt = rs.croc.states || [];
+      out.push(chk('До QTE крокодил замахнулся в красном кольце', (rs.croc.windupRingFrames || 0) >= 12 && rs.qte.openState === 'lunge', `кадров замаха с кольцом ${rs.croc.windupRingFrames || 0}, QTE открылось в состоянии ${rs.qte.openState || '—'}`));
+      out.push(chk('QTE открылось на выпаде, крокодил прошёл выпад', rs.qte.openState === 'lunge' && st.includes('lunge') && (rs.qte.recCrocMove || 0) > 0.5, `состояния до QTE ${allSt.join(' → ') || '—'}, в QTE ${st.join(' → ') || '—'}, прошёл ${(rs.qte.recCrocMove || 0).toFixed(2)} м`));
       out.push(chk('В записи нет вспышки и глитча на QTE', (rs.probe.strongFrames || 0) === 0 && (rs.probe.flashMax || 0) < 0.2, `сильных ударов ${rs.probe.strongFrames || 0}, макс. засветка ${(rs.probe.flashMax || 0).toFixed(3)}`));
       out.push(chk('Камера при смене ракурса QTE не проходит сквозь героя', rs.qte.camHeroMin != null && rs.qte.camHeroMin > 1.2, rs.qte.camHeroMin == null ? 'замеров нет' : `мин. расстояние до головы ${rs.qte.camHeroMin.toFixed(2)} м`));
       return out;
@@ -1665,7 +1664,7 @@ const SCENARIOS = [
   },
   {
     id: 'egg-break', group: 'Яйца', mode: 'eggs', title: 'Яйца: яйцо сорвалось и разбилось, можно взять следующее',
-    desc: 'При падении яйцо разбивается: счётчик яиц уменьшается, яйцо исчезает с лопаты, можно подобрать другое из гнезда. Вне передачи яйца оператор держит дистанцию, а с яйцом на штыке подбегает с сумкой.',
+    desc: 'При падении яйцо разбивается: счётчик яиц уменьшается, яйцо исчезает с лопаты, можно подобрать другое из гнезда; оператор держит дистанцию.',
     view: 'orbit', cam: { yaw: 0.6, radius: 6.0, pitch: 0.3 }, dur: 3,
     setup(rs, S) {
       const g = S.game;
@@ -1683,18 +1682,13 @@ const SCENARIOS = [
       rs.data.stateAfterBreak = e ? e.state : '';
       rs.data.ph = 'wait';
       rs.data.minOp = null;
-      rs.data.minHand = null;
     },
     tick(rs, dt, S) {
       const g = S.game;
       if (g.friend && g.player) {
         const f = g.friend;
         const fd = Math.hypot(f.x - g.player.x, f.z - g.player.z);
-        // Пока герой несёт яйцо, оператор нарочно подбегает с сумкой: это окно передачи
-        const hand = !!g.carriedEgg || (f.eggHandActive && fd < OP_MIN_DIST + 0.5);
-        if (hand) {
-          if (rs.data.minHand == null || fd < rs.data.minHand) rs.data.minHand = fd;
-        } else if (rs.data.minOp == null || fd < rs.data.minOp) rs.data.minOp = fd;
+        if (rs.data.minOp == null || fd < rs.data.minOp) rs.data.minOp = fd;
       }
       if (rs.data.ph === 'wait' && rs.t >= 0.4) {
         const e2 = (g.eggs || []).find((x) => g.eggState(x) === 'nest');
@@ -1712,8 +1706,7 @@ const SCENARIOS = [
         chk('Яйцо разбилось и пропало с лопаты', d.picked === true && d.carriedAfterBreak === false && d.stateAfterBreak === 'broken', 'carried=' + d.carriedAfterBreak + ', state=' + d.stateAfterBreak),
         chk('Счётчик яиц уменьшился на одно', d.before > 0 && d.after === d.before - 1, d.before + ' → ' + d.after + ' из ' + d.total),
         chk('Можно взять следующее яйцо', d.picked2 === true && !!g.carriedEgg && g.carriedEgg !== d.egg, 'picked2=' + d.picked2),
-        chk('Оператор не ближе OP_MIN_DIST вне передачи яйца', d.minOp == null || d.minOp >= OP_MIN_DIST - 0.002, 'минимум ' + (d.minOp == null ? '—' : d.minOp.toFixed(3)) + ' м'),
-        chk('С сумкой оператор не лезет вплотную', d.minHand == null || d.minHand >= EGG_HAND_MIN - 0.15, 'минимум ' + (d.minHand == null ? '—' : d.minHand.toFixed(3)) + ' м'),
+        chk('Оператор не ближе OP_MIN_DIST', d.minOp == null || d.minOp >= OP_MIN_DIST - 0.002, 'минимум ' + (d.minOp == null ? '—' : d.minOp.toFixed(3)) + ' м'),
       ];
     },
   },
@@ -1906,7 +1899,7 @@ const SCENARIOS = [
   },
   {
     id: 'cctv-raw', group: 'Ракурсы', mode: 'normal', clipCam: 'cctv', title: 'Камера наблюдения: вертикальный сырой кадр с артефактами CCTV',
-    desc: 'Ролик пишется с камеры наблюдения: вертикальный кадр 9:16 с реалистичными артефактами CCTV — мягкое зерно матрицы, тонкие строки развёртки, виньетка, плавная полоса синхронизации, редкие срывы строк, лёгкое мерцание, мигающая метка REC, номер камеры и часы. Камера медленно доворачивается (PTZ) за героем в пределах лимитов. Звук глухой, будто издалека, с шипением линии. Монтажа нет: стикеров, конфетти, эмодзи, вспышек, субтитров и подписи-комментария под кадром нет. Запись идёт в реальном времени.',
+    desc: 'Ролик пишется с камеры наблюдения: вертикальный кадр 9:16 с реалистичными артефактами CCTV — мягкое зерно матрицы, тонкие строки развёртки, виньетка, плавная полоса синхронизации, редкие срывы строк, лёгкое мерцание, мигающая метка REC, номер камеры и часы. Камера медленно доворачивается (PTZ) за героем в пределах лимитов. Звук глухой, будто издалека, с тихим низкочастотным гулом линии. Монтажа нет: стикеров, конфетти, эмодзи, вспышек, субтитров и подписи-комментария под кадром нет. Запись идёт в реальном времени.',
     view: 'orbit', cam: { yaw: 0.78, radius: 5.6, pitch: 0.26 }, dur: 4.2,
     setup(rs, S) {
       const g = S.game;
@@ -1927,7 +1920,7 @@ const SCENARIOS = [
         rec.pulse(0.9, '#ffe600', 'win');
         rec.showLine('Проверка субтитра оператора', '', 1.2);
         rs.data.lineNull = rec._line === null;
-        // Звук записи в наблюдении должен идти по «глухому» тракту (lowpass/highpass + шипение)
+        // Звук записи в наблюдении должен идти по «глухому» тракту (lowpass/highpass + тихий гул)
         const cap = g.sound && g.sound.capture;
         rs.data.soundCctv = !!(cap && cap.cctv === true && cap.lp && cap.hp && cap.hiss);
       }
@@ -2063,12 +2056,6 @@ function fullShift(id, mode, shift, title, desc, opts = {}) {
       if (opts.extra) for (const x of opts.extra(c, st, rs, g)) out.push(x);
       const opMin = bot && Number.isFinite(bot.opMin) ? bot.opMin.toFixed(3) : '—';
       out.push(chk('Оператор не ближе OP_MIN_DIST', !!bot && bot.opMin >= OP_MIN_DIST - 0.002, 'мин. дистанция ' + opMin + ' м (нужно ≥ ' + OP_MIN_DIST + ')' + (bot && bot.opMinAt ? ', t=' + bot.opMinAt + ' с (' + bot.opMinMode + ')' : '')));
-      if (mode === 'eggs') {
-        // Пока герой несёт яйцо, оператор подбегает с сумкой впереди-справа: ближе
-        // EGG_HAND_MAX, но не ближе EGG_HAND_MIN — с этой дистанции яйцо долетает
-        const hMin = bot && Number.isFinite(bot.opHandMin) ? bot.opHandMin : null;
-        out.push(chk('Оператор подставляет сумку на дистанции броска', !!bot && hMin !== null && hMin >= EGG_HAND_MIN - 0.02 && hMin <= EGG_HAND_MAX + 0.6, 'ближе всего ' + (hMin === null ? '—' : hMin.toFixed(3)) + ' м (нужно ' + EGG_HAND_MIN + '–' + (EGG_HAND_MAX + 0.6).toFixed(1) + ')' + (bot && bot.opHandAt ? ', t=' + bot.opHandAt + ' с' : '')));
-      }
       out.push(chk('Аномалий бота нет', !!bot && bot.anomalies.length === 0 && !bot.decideErr, 'аномалий ' + (bot ? bot.anomalies.length : '—') + (bot && bot.anomalies.length ? ': ' + bot.anomalies.slice(0, 2).map((a) => a.type + ' ' + a.detail).join('; ') : '') + (bot && bot.decideErr ? ', decideErr' : '')));
       return out;
     },
@@ -3050,10 +3037,20 @@ export class RunStudio {
       rs.croc.z = c.z;
       rs.croc.state = c.state || '';
       rs.croc.visible = c.root ? c.root.visible !== false : true;
+      rs.croc.states = rs.croc.states || [];
+      if (c.state && !rs.croc.states.includes(c.state)) rs.croc.states.push(c.state);
+      // Замах в красном кольце до открытия QTE: кольцо видно только в состоянии windup
+      if (c.state === 'windup' && c.alertRing && c.alertRing.visible) {
+        rs.croc.windupRingFrames = (rs.croc.windupRingFrames || 0) + 1;
+      }
     }
     // QTE
     const q = g.qte;
     if (q) {
+      if (!rs.qte.seen) {
+        const cr0 = q.croc || rs.qteCroc || rs.mainCroc;
+        rs.qte.openState = cr0 ? cr0.state : '';
+      }
       rs.qte.seen = true;
       // Камера QTE при переходе из первой фазы во вторую (смена ракурса) не должна
       // проходить вплотную к голове героя и перекрывать кадр его моделью

@@ -525,7 +525,7 @@ export class AudioManager {
     return defs || null;
   }
 
-  /** Петля белого шума для шипения линии камеры наблюдения: генерируется один раз. */
+  /** Петля сглаженного шума для тихого гула линии камеры наблюдения: генерируется один раз. */
   _cctvHissBuf(ctx) {
     try {
       const sr = ctx.sampleRate || 44100;
@@ -535,9 +535,9 @@ export class AudioManager {
       const d = buf.getChannelData(0);
       let last = 0;
       for (let i = 0; i < len; i += 1) {
-        // Чуть сглаженный белый шум: ровное «шшш» без резких щелчков
+        // Сильно сглаженный шум: ровный тихий гул, без «шшш» и щелчков
         const w = Math.random() * 2 - 1;
-        last = last * 0.35 + w * 0.65;
+        last = last * 0.82 + w * 0.18;
         d[i] = last;
       }
       this._cctvHiss = buf;
@@ -552,7 +552,7 @@ export class AudioManager {
    * шаги, удары, песок и прочие звуки с шины sfxBus. Фоновая музыка и эмбиент
    * (loopBus) в ролик не пишутся. Возвращает объект с дорожкой track.
    * opts.cctv — сразу включить «глухой» тракт камеры наблюдения: звук будто
-   * издалека (полоса ~190–2300 Гц, тише) и с шипением линии.
+   * издалека (полоса ~190–2300 Гц, тише) и с тихим низкочастотным гулом линии.
    */
   beginCapture(opts = {}) {
     const ctx = this._makeCtx();
@@ -585,7 +585,8 @@ export class AudioManager {
       hp.connect(cctvIn);
       cctvIn.connect(cctvOut);
       cctvOut.connect(dest);
-      // Шипение линии: петля сглаженного шума через полосу, тихо, только в тракте наблюдения
+      // Фон линии: тихий низкочастотный гул «дальней камеры», только в тракте наблюдения.
+      // Раньше здесь было высокочастотное шипение 1700 Гц на слух как шум в ушах — срезаем верх.
       let hiss = null;
       const hissBuf = this._cctvHissBuf(ctx);
       if (hissBuf) {
@@ -593,11 +594,11 @@ export class AudioManager {
         hiss.buffer = hissBuf;
         hiss.loop = true;
         const hpf = ctx.createBiquadFilter();
-        hpf.type = 'highpass';
-        hpf.frequency.value = 1700;
-        hpf.Q.value = 0.4;
+        hpf.type = 'lowpass';
+        hpf.frequency.value = 420;
+        hpf.Q.value = 0.7;
         const hgain = ctx.createGain();
-        hgain.gain.value = 0.017;
+        hgain.gain.value = 0.004;
         hiss.connect(hpf);
         hpf.connect(hgain);
         hgain.connect(cctvOut);
@@ -814,8 +815,9 @@ export class AudioManager {
   }
 
   /**
-   * Трусливый визг сдавшегося крокодила: три коротких высоких «и-и-у» с дрожью,
-   * как у перепуганного щенка — слышно, что он окончательно сдался и удирает.
+   * Обиженный вой сдавшегося крокодила: низкое утробное «у-у-у-оу» с дрожью —
+   * большой зверь расстроенно скулит и удирает. Не визг щенка: основа в низкой
+   * середине (120–215 Гц) через дисторшн и глухой фильтр, с коротким всхлипом в конце.
    */
   synthYelp(opts = {}) {
     const baseVol = Math.max(0, Math.min(1, opts.vol ?? 0.7));
@@ -823,37 +825,53 @@ export class AudioManager {
     if (!s) return;
     const { ctx, out, vol } = s;
     const now = ctx.currentTime;
-    const yelps = [
-      { at: 0, dur: 0.34, f0: 560, f1: 1180, f2: 300, gain: 1 },
-      { at: 0.26, dur: 0.26, f0: 700, f1: 1320, f2: 430, gain: 0.72 },
-      { at: 0.47, dur: 0.2, f0: 660, f1: 1040, f2: 360, gain: 0.45 },
+    // «У-у-у» с подъёмом и спадом и второй короткий всхлип
+    const moans = [
+      { at: 0, dur: 0.56, f0: 118, f1: 208, f2: 92, gain: 1 },
+      { at: 0.44, dur: 0.34, f0: 150, f1: 178, f2: 78, gain: 0.6 },
     ];
     try {
-      for (const y of yelps) {
+      for (const m of moans) {
         const osc = ctx.createOscillator();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(y.f0, now + y.at);
-        osc.frequency.exponentialRampToValueAtTime(y.f1, now + y.at + 0.06);
-        osc.frequency.exponentialRampToValueAtTime(y.f2, now + y.at + y.dur);
-        // Дрожь в голосе: визг срывается, как у перепуганного зверька
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(m.f0, now + m.at);
+        osc.frequency.exponentialRampToValueAtTime(m.f1, now + m.at + m.dur * 0.32);
+        osc.frequency.exponentialRampToValueAtTime(m.f2, now + m.at + m.dur);
+        // Дрожь в голосе: вой срывается от обиды
         const lfo = ctx.createOscillator();
         const lfoGain = ctx.createGain();
         lfo.type = 'sine';
-        lfo.frequency.setValueAtTime(13, now + y.at);
-        lfoGain.gain.setValueAtTime(38, now + y.at);
+        lfo.frequency.setValueAtTime(7.5, now + m.at);
+        lfoGain.gain.setValueAtTime(16, now + m.at);
         lfo.connect(lfoGain).connect(osc.frequency);
+        // Глухой фильтр и лёгкая перегрузка: голос большой звериной глотки, а не писк
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(1100, now + m.at);
+        lp.frequency.exponentialRampToValueAtTime(520, now + m.at + m.dur);
+        lp.Q.value = 1.4;
+        const shaper = ctx.createWaveShaper();
+        const curve = new Float32Array(256);
+        for (let i = 0; i < 256; i += 1) {
+          const x = (i / 255) * 2 - 1;
+          curve[i] = Math.tanh(x * 2.4) / Math.tanh(2.4);
+        }
+        shaper.curve = curve;
         const g = ctx.createGain();
-        g.gain.setValueAtTime(0.0001, now + y.at);
-        g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol * y.gain * 0.62), now + y.at + 0.025);
-        g.gain.exponentialRampToValueAtTime(0.0001, now + y.at + y.dur);
-        osc.connect(g).connect(out);
-        osc.start(now + y.at);
-        osc.stop(now + y.at + y.dur + 0.03);
-        lfo.start(now + y.at);
-        lfo.stop(now + y.at + y.dur + 0.03);
+        g.gain.setValueAtTime(0.0001, now + m.at);
+        g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol * m.gain * 0.6), now + m.at + 0.05);
+        g.gain.setValueAtTime(vol * m.gain * 0.6, now + m.at + m.dur * 0.35);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + m.at + m.dur);
+        osc.connect(shaper).connect(lp).connect(g).connect(out);
+        osc.start(now + m.at);
+        osc.stop(now + m.at + m.dur + 0.03);
+        lfo.start(now + m.at);
+        lfo.stop(now + m.at + m.dur + 0.03);
       }
+      // Тихий выдох-фырк после воя: сдался и отступил
+      this._noiseBurst(ctx, out, { dur: 0.16, freq: 520, sweepTo: 180, q: 1.2, type: 'lowpass', vol: vol * 0.22, attack: 0.02, delay: 0.72, curve: 1.3 });
     } catch {
-      /* визг не повод ронять игру */
+      /* вой не повод ронять игру */
     }
   }
 

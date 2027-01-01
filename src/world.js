@@ -2651,6 +2651,9 @@ export function buildWorld(scene, renderer) {
   const braceGeo = new THREE.CylinderGeometry(0.055, 0.07, 1, 5);
   for (let i = 0; i < 12; i++) {
     const a = ((i * 4 + 2) / 46) * TAU;
+    // У перелаза через южный пролёт подкосы не ставим: они торчат поперёк забора
+    // и выглядят как ветки, на которые лезут герой и оператор
+    if (angleNear(a, 0, 0.32)) continue;
     const pOut = polar(a, FENCE_R - 0.1);
     const pIn = polar(a, FENCE_R - 1.35);
     const a1 = new THREE.Vector3(pOut.x, 0.35, pOut.z);

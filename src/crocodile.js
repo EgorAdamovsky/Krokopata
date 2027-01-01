@@ -1387,7 +1387,7 @@ export class Crocodile {
         if (playerActive) {
           const stopDist = 2.7 * this.worldScale;
           if (dist <= stopDist + 0.22) {
-            if (this.attackCooldown <= 0 && !(ctx.attackBusy && ctx.attackBusy(this)) && !(ctx.windupThreat && !ctx.windupThreat(this))) {
+            if (this.attackCooldown <= 0 && !(ctx.attackBusy && ctx.attackBusy(this))) {
               this.setState('windup');
               break;
             }

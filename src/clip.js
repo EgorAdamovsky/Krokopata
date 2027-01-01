@@ -97,20 +97,23 @@ function easeOutBack(t) {
   return 1 + c3 * u * u * u + c1 * u * u;
 }
 
-// Сначала стандартный MP4 (H.264 + AAC): его понимают все площадки и телефоны.
-// WebM оставляем запасным для браузеров, которые ещё не умеют писать MP4 через MediaRecorder.
+// Сначала WebM (VP8/VP9 + Opus): только он держит звук в синхроне с картинкой.
+// MP4-мультиплексор MediaRecorder в Chrome при переменной частоте кадров ролика
+// (canvas.captureStream рисует 8–24 к/с) расставляет метки видео неверно, и звук
+// уезжает от картинки (замерено 0.04–2 с, плавает от запуска к запуску).
+// WebM — основной формат, MP4 оставляем запасным, если WebM браузер не умеет.
 const MIME_CANDIDATES = [
+  'video/webm;codecs=vp9,opus',
+  'video/webm;codecs=vp8,opus',
+  'video/webm;codecs=vp9',
+  'video/webm;codecs=vp8',
+  'video/webm',
   'video/mp4;codecs=avc1.4D401F,mp4a.40.2',
   'video/mp4;codecs=avc1.640028,mp4a.40.2',
   'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
   'video/mp4;codecs=avc1,mp4a.40.2',
   'video/mp4;codecs=avc1',
   'video/mp4',
-  'video/webm;codecs=vp9,opus',
-  'video/webm;codecs=vp8,opus',
-  'video/webm;codecs=vp9',
-  'video/webm;codecs=vp8',
-  'video/webm',
 ];
 
 function pickMime() {
@@ -608,7 +611,7 @@ export class ClipRecorder {
     try {
       const sound = this.sound;
       if (!sound || typeof sound.beginCapture !== 'function') return;
-      // Камера наблюдения пишет звук «издалека»: глухо и с шипением линии
+      // Камера наблюдения пишет звук «издалека»: глухо и с тихим гулом линии
       const capture = sound.beginCapture({ cctv: this.clipCam === 'cctv' });
       const track = capture && capture.track ? capture.track : null;
       if (!capture || !track) {
