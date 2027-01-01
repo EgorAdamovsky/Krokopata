@@ -81,6 +81,20 @@ export function createViewmodelAnimator() {
   let stinkT = 0;
   let digAnimT = -1;
   let digDur = SAND.digTime;
+  // Плавный вход в новое действие из текущей позы (если предыдущее не доиграло)
+  let blendT = 1;
+  const BLEND_IN = 0.07;
+  const _lastPos = POSE.idle.pos.clone();
+  const _lastQuat = POSE.idle.quat.clone();
+  const _fromPos = POSE.idle.pos.clone();
+  const _fromQuat = POSE.idle.quat.clone();
+  const _tgtPos = new THREE.Vector3();
+  const _tgtQuat = new THREE.Quaternion();
+  const beginAction = () => {
+    _fromPos.copy(_lastPos);
+    _fromQuat.copy(_lastQuat);
+    blendT = 0;
+  };
 
   // Временные объекты, чтобы не мусорить в кадре
   const _pos = new THREE.Vector3();
@@ -117,6 +131,11 @@ export function createViewmodelAnimator() {
       poopLoaded = false;
       eggLoaded = false;
       stinkT = 0;
+      blendT = 1;
+      _lastPos.copy(POSE.idle.pos);
+      _lastQuat.copy(POSE.idle.quat);
+      _fromPos.copy(POSE.idle.pos);
+      _fromQuat.copy(POSE.idle.quat);
     },
 
     get poopLoaded() { return poopLoaded; },
@@ -133,10 +152,11 @@ export function createViewmodelAnimator() {
       eggLoaded = !!v;
     },
 
-    startSwing() { swingT = 0; },
-    startSand() { sandT = 0; },
+    startSwing() { beginAction(); swingT = 0; },
+    startSand() { beginAction(); sandT = 0; },
 
     startDig(duration = SAND.digTime) {
+      beginAction();
       digAnimT = 0;
       digDur = Math.max(0.2, duration);
     },
@@ -343,7 +363,8 @@ export function createViewmodelAnimator() {
       if (hurtT >= 0) {
         const k = 1 - hurtT / 0.62;
         const s = Math.sin(Math.min(1, k * 1.25) * Math.PI);
-        const shake = Math.sin(hurtT * 78) * Math.exp(-k * 2.2);
+        // Дрожь входит с нуля за первые ~0.1 с, иначе лопата дёргается в самом кадре укуса
+        const shake = Math.sin(hurtT * 78) * Math.exp(-k * 2.2) * Math.min(1, k * 6);
         _pos.y -= 0.16 * s + shake * 0.025;
         _pos.x += 0.1 * s + shake * 0.05;
         _pos.z += 0.1 * s;
@@ -369,6 +390,19 @@ export function createViewmodelAnimator() {
         heapScale += (heapTarget - heapScale) * (1 - Math.exp(-dt * 14));
         if (Math.abs(heapScale - heapTarget) < 0.01) heapScale = heapTarget;
       }
+
+      // Вход в действие из прошлой позы: коротко гасим скачок, если действие прервало другое
+      if (blendT < 1) {
+        if (dt > 0) blendT = Math.min(1, blendT + dt / BLEND_IN);
+        else blendT = 0;
+        const e = blendT * blendT * (3 - 2 * blendT);
+        _tgtPos.copy(_pos);
+        _pos.lerpVectors(_fromPos, _tgtPos, e);
+        _tgtQuat.copy(_qa);
+        _qa.slerpQuaternions(_fromQuat, _tgtQuat, e);
+      }
+      _lastPos.copy(_pos);
+      _lastQuat.copy(_qa);
 
       if (state.noSmear) smearK = -1;
       return {

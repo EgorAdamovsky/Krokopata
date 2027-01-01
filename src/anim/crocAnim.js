@@ -2,6 +2,37 @@ import { clamp, rand, easeOutCubic } from '../config.js';
 
 // Крокодил подпрыгивает при броске/выходе из воды на 0.3 с (амплитуда this.hopAmp).
 const HOP_DUR = 0.3;
+// Время плавного перехода позы при смене состояния крокодила (сек)
+const STATE_BLEND = 0.16;
+
+// Кости и оси, по которым идёт переход: поза тела, голова, челюсть, лапы и хвост.
+// Мимика (веки, брови, зрачки) уже сглажена своими множителями и сюда не входит.
+const poseChannels = (c) => {
+  if (c._poseCh) return c._poseCh;
+  const ch = [];
+  const add = (vec, comp) => ch.push([vec, comp]);
+  for (const comp of ['x', 'y', 'z']) {
+    add(c.rig.position, comp);
+    add(c.rig.rotation, comp);
+    add(c.rig.scale, comp);
+  }
+  add(c.jawPivot.rotation, 'x');
+  add(c.headPivot.position, 'z');
+  for (const comp of ['x', 'y', 'z']) add(c.headPivot.rotation, comp);
+  for (const leg of c.legs) {
+    add(leg.group.rotation, 'x');
+    add(leg.group.rotation, 'z');
+    add(leg.group.position, 'y');
+    add(leg.shin.rotation, 'x');
+    add(leg.foot.rotation, 'x');
+  }
+  for (const seg of c.tail) {
+    add(seg.rotation, 'x');
+    add(seg.rotation, 'y');
+  }
+  c._poseCh = ch;
+  return ch;
+};
 
 /**
  * Анимация крокодила: веки и эмоции (брови, зрачки, свечение глаз), пасть, корпус,
@@ -12,6 +43,14 @@ const HOP_DUR = 0.3;
 export function animateCrocodile(dt) {
     this.animTime += dt;
     const state = this.state;
+    // При смене состояния поза не должна прыгать: снимаем прошлую и плавно приходим в новую
+    if (this._poseState !== state) {
+      if (this._poseLast && dt > 0) {
+        this._poseFrom = this._poseLast.slice();
+        this._poseBlend = 0;
+      }
+      this._poseState = state;
+    }
     const isSwim = state === 'swim';
     const isDive = state === 'dive';
     const targetInt = this.moving ? 1 : 0;
@@ -448,6 +487,31 @@ export function animateCrocodile(dt) {
       }
       seg.rotation.x = tailX;
     }
+
+    // Плавный переход позы после смены состояния: новая поза подмешивается к снятой прошлой
+    const poseCh = poseChannels(this);
+    const nCh = poseCh.length;
+    if (!this._poseLast || this._poseLast.length !== nCh) this._poseLast = new Float64Array(nCh);
+    let blendK = 1;
+    if (this._poseFrom && this._poseBlend < 1) {
+      if (dt > 0) {
+        this._poseBlend = Math.min(1, this._poseBlend + dt / STATE_BLEND);
+        const t = this._poseBlend;
+        blendK = 1 - (1 - t) * (1 - t) * (1 - t);
+      } else {
+        blendK = 0;
+      }
+    }
+    for (let i = 0; i < nCh; i++) {
+      const [vec, comp] = poseCh[i];
+      let v = vec[comp];
+      if (blendK < 1) {
+        v = this._poseFrom[i] + (v - this._poseFrom[i]) * blendK;
+        vec[comp] = v;
+      }
+      this._poseLast[i] = v;
+    }
+    if (blendK >= 1) this._poseFrom = null;
 
     // Компенсация земли: после расстановки всех частей проверяем самую низкую вершину тела
     // и приподнимаем риг, чтобы морда, хвост или лапы не уходили ниже песка. В воде и нырке не трогаем.

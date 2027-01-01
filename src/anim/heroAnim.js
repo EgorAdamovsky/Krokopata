@@ -43,6 +43,37 @@ export function createHeroAnimator(rig) {
   let cheerCur = 0;
   // Селфи-режим: плавный вход в позу у спящего крокодила
   let selfieCur = 0;
+  // Смена селфи-позы на ходу тоже идёт переходом из прошлой позы, а не скачком
+  const SELFIE_MIX_T = 0.26;
+  let sfPoseKey = '';
+  let sfFromKey = '';
+  let sfMixT = 1;
+  // Смешивание двух таблиц селфи-позы: массивы и числа переходят плавно
+  const sfMixPose = (a, b, k) => {
+    const vecA = (key) => (a[key] && a[key].length ? a[key] : [0, 0, 0]);
+    const vecB = (key) => (b[key] && b[key].length ? b[key] : [0, 0, 0]);
+    const mixArr = (va, vb) => {
+      const n = Math.max(va.length, vb.length);
+      const o = new Array(n);
+      for (let i = 0; i < n; i++) {
+        const x = i < va.length ? va[i] : vb[i];
+        const y = i < vb.length ? vb[i] : va[i];
+        o[i] = x + (y - x) * k;
+      }
+      return o;
+    };
+    const out = { ...b };
+    for (const key of ['u', 'h', 'off']) out[key] = mixArr(vecA(key), vecB(key));
+    for (const key of ['lh', 'rh', 'lp', 'rp', 'LL', 'LR']) {
+      if (a[key] && b[key]) out[key] = mixArr(a[key], b[key]);
+    }
+    for (const key of ['yaw', 'pitch', 'roll', 'lookK']) {
+      const va = a[key] || 0;
+      const vb = b[key] || 0;
+      if (va !== 0 || vb !== 0) out[key] = va + (vb - va) * k;
+    }
+    return out;
+  };
   const _sfTarget = new THREE.Vector3();
   const _sfInv = new THREE.Quaternion();
   const _sfQuat = new THREE.Quaternion();
@@ -888,6 +919,9 @@ export function createHeroAnimator(rig) {
       readyCur = 0;
       cheerCur = 0;
       selfieCur = 0;
+      sfPoseKey = '';
+      sfFromKey = '';
+      sfMixT = 1;
       // Новый забег/клип начинается со стойки: ноги сразу на IK, без кадра с провалившимися в песок ступнями
       ikCur = 1;
       digCur = 0;
@@ -1334,7 +1368,13 @@ export function createHeroAnimator(rig) {
       const carrySag = crEff + 0.28 * carryK * ikCur;
       const hipBase = 0.95 * carrySag;
       const kneeBase = -1.75 * carrySag;
-      const hipRSwing = st.swingT >= 0 && st.swingT < SHOVEL.hitTime ? 0.25 : stride;
+      // Правая нога на замахе и ударе держит вес сзади, но вес растёт и гаснет плавно:
+      // иначе бедро дёргается в момент нажатия и на контакте
+      const swLegW =
+        st.swingT >= 0
+          ? sstep(0, 0.1, st.swingT) * (1 - sstep(SHOVEL.duration - 0.14, SHOVEL.duration, st.swingT))
+          : 0;
+      const hipRSwing = stride + (0.25 - stride) * swLegW;
       // Перелаз: ноги поджимаются к груди над жердью (левая чуть выше), выпрямляются на соскок
       // и пружинят на песке. Руки при этом на жерди и на лопате, никаких махов в пустоту.
       const hipLClimb = -0.55 * cTrail + 1.9 * cTuck + 0.45 * cDrop + 0.55 * cLand;
@@ -1853,9 +1893,31 @@ export function createHeroAnimator(rig) {
         const sp = (((st.selfiePose | 0) % AV_SELFIE_POSES) + AV_SELFIE_POSES) % AV_SELFIE_POSES;
         const look = 0.5 - 0.5 * Math.cos(time * 2.2);
         const sway = Math.sin(time * 2.1) * 0.05;
+        const sfTime = st.selfieT !== undefined ? st.selfieT : time;
+        const poseKey = sp + (st.selfieMirror ? 'm' : 'n');
+        const evalPose = (key) => {
+          const idx = parseInt(key, 10);
+          let p = SELFIE_POSES[idx](look, sway, sfTime);
+          if (key.endsWith('m')) p = mirrorSelfiePose(p);
+          return p;
+        };
+        // Позу сменили на ходу: въезжаем в новую из прошлой, без прыжка через всю стойку
+        if (poseKey !== sfPoseKey) {
+          if (sfPoseKey && selfieCur > 0.5) {
+            sfFromKey = sfPoseKey;
+            sfMixT = 0;
+          } else {
+            sfMixT = 1;
+          }
+          sfPoseKey = poseKey;
+        }
+        let pd = evalPose(poseKey);
+        if (sfMixT < 1) {
+          sfMixT = Math.min(1, sfMixT + stepDt / SELFIE_MIX_T);
+          const sfk = sfMixT * sfMixT * (3 - 2 * sfMixT);
+          pd = sfMixPose(evalPose(sfFromKey), pd, sfk);
+        }
         const lerpA = (a, b, k) => a + (b - a) * k;
-        let pd = SELFIE_POSES[sp](look, sway, st.selfieT !== undefined ? st.selfieT : time);
-        if (st.selfieMirror) pd = mirrorSelfiePose(pd);
         // Смещение всего тела: сидя на спине крокодила, лёжа/наклоняясь к его морде.
         // Высоту таза в позе задаём жёстко (off[1]), гася процедурное «дыхание» корня:
         // иначе герой в позе плавает вверх-вниз и отрывается от песка.
@@ -1930,6 +1992,10 @@ export function createHeroAnimator(rig) {
           head.rotation.y = lerpA(head.rotation.y, yawTo, lk);
           head.rotation.x = lerpA(head.rotation.x, pitchTo, lk);
         }
+      } else {
+        sfPoseKey = '';
+        sfFromKey = '';
+        sfMixT = 1;
       }
 
       // Смерть: смертельный укус отбрасывает героя кубарем, тело летит и падает на песок
