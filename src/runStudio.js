@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import './runStudio.css';
-import { ARENA, SLOWMO, SHOVEL, SAND, clamp, wrapAngle, isNightWeather } from './config.js';
+import { ARENA, SLOWMO, SHOVEL, SAND, clamp, wrapAngle, isNightWeather, ALL_WEATHERS, NIGHT_WEATHERS, weatherForMode } from './config.js';
 import { OP_MIN_DIST } from './friend.js';
 import { createRunBot } from './runBot.js';
+import { TEXTS } from './texts.js';
 
 const FIXED = 1 / 60;
 
@@ -1022,6 +1023,457 @@ const SCENARIOS = [
       ];
     },
   },
+  // ---------------- Поток и логика ----------------
+  {
+    id: 'flow-result', group: 'Поток', mode: 'normal', title: 'Поток: результат смены → «Дальше» → перелаз 2-й смены',
+    desc: 'Смена заканчивается экраном результата: очки, время, бонус заполнены, кнопка «Дальше» без подсказки Enter. Клик по ней запускает следующую смену с перелазом.',
+    view: 'game', dur: 8,
+    setup(rs, S) {
+      const g = S.game;
+      g.startNewGame();
+      g.endClimb();
+      g.score = 1240;
+      g.shiftStartScore = 1000;
+      g.stats.bonks = 3;
+      g.stats.crits = 1;
+      g.stats.hitsTaken = 0;
+      g.stats.time = 42;
+      g._bossCutsceneSeen = false;
+      g.finishShift();
+      rs.data.scoreBefore = g.score;
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const d = g.dom || {};
+      const visible = (el) => !!(el && !el.classList.contains('hidden'));
+      if (!rs.data.onResult && g.mode === 'result' && !g.ending && visible(d.screenResult)) {
+        rs.data.onResult = true;
+        rs.data.resultAt = rs.t;
+        rs.data.res = {
+          time: d.resTime ? d.resTime.textContent : '',
+          score: d.resScore ? d.resScore.textContent : '',
+          total: d.resTotal ? d.resTotal.textContent : '',
+          bonus: d.resBonus ? d.resBonus.textContent : '',
+          lead: d.resLead ? d.resLead.textContent : '',
+          next: d.btnNext ? d.btnNext.textContent : '',
+          nextHtml: d.btnNext ? d.btnNext.innerHTML : '',
+          photoHidden: !!(d.resPhoto && d.resPhoto.classList.contains('hidden')),
+          photoSrc: d.resPhotoImg ? (d.resPhotoImg.getAttribute('src') || '') : '',
+          totalScore: g.score,
+          shift: g.shift,
+        };
+      }
+      if (rs.data.onResult && !rs.data.clicked && rs.t - rs.data.resultAt >= 0.4) {
+        rs.data.clicked = true;
+        rs.data.clickedAt = rs.t;
+        if (d.btnNext) d.btnNext.click();
+        rs.data.afterClick = { mode: g.mode, shift: g.shift, gameMode: g.gameMode };
+      }
+    },
+    ended(rs) { return !!rs.data.clicked && rs.t - rs.data.clickedAt >= 0.4; },
+    checks(rs, S) {
+      const g = S.game;
+      const R = rs.data.res || {};
+      return [
+        chk('Дошли до экрана результата', !!rs.data.onResult, 'result=' + !!rs.data.onResult + ', mode=' + g.mode),
+        chk('Очки, время и бонус заполнены', !!R.score && !!R.total && !!R.time && !!R.bonus && (R.lead || '').length > 0, 'score=' + R.score + ', total=' + R.total + ', time=' + R.time + ', bonus=' + R.bonus),
+        chk('Кнопка «Дальше» без подсказки Enter', !!R.next && !/Enter/i.test(R.nextHtml || ''), 'label=' + (R.next || '')),
+        chk('В обычной смене фото селфи скрыто', R.photoHidden === true && !R.photoSrc, 'hidden=' + R.photoHidden + ', src=' + (R.photoSrc ? 'есть' : 'нет')),
+        chk('Клик «Дальше» начинает следующую смену', rs.data.clicked === true && g.shift === 2 && (g.mode === 'climb' || g.mode === 'playing'), 'mode=' + g.mode + ', shift=' + g.shift),
+        chk('Режим и очки перешли в новую смену', g.gameMode === 'normal' && g.score >= 1240, 'gameMode=' + g.gameMode + ', score=' + g.score),
+      ];
+    },
+  },
+  {
+    id: 'flow-gameover', group: 'Поток', mode: 'normal', title: 'Поток: гибель → экран «Ролик сорван» → «Ещё дубль»',
+    desc: 'Смертельный укус доводит до экрана гибели со статистикой; кнопка «Ещё дубль» начинает новый забег с 1-й смены, HP восстановлен, счёт обнулён, оператор снова на безопасной дистанции.',
+    view: 'game', dur: 16,
+    setup(rs, S) {
+      const g = S.game;
+      g.startNewGame();
+      g.endClimb();
+      g.score = 777;
+      g.stats.time = 31;
+      g.stats.bonks = 2;
+      g.stats.hitsTaken = 1;
+      g.startDeath();
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const d = g.dom || {};
+      const visible = (el) => !!(el && !el.classList.contains('hidden'));
+      if (!rs.data.onGameover && g.mode === 'gameover' && visible(d.screenGameover)) {
+        rs.data.onGameover = true;
+        rs.data.goAt = rs.t;
+        rs.data.go = {
+          sub: d.goSub ? d.goSub.textContent : '',
+          shift: d.goShift ? d.goShift.textContent : '',
+          score: d.goScore ? d.goScore.textContent : '',
+          bonks: d.goBonks ? d.goBonks.textContent : '',
+          retry: d.btnRetry ? d.btnRetry.textContent : '',
+        };
+      }
+      if (rs.data.onGameover && !rs.data.retried && rs.t - rs.data.goAt >= 0.4) {
+        rs.data.retried = true;
+        rs.data.retryAt = rs.t;
+        if (d.btnRetry) d.btnRetry.click();
+        rs.data.afterRetry = { mode: g.mode, shift: g.shift, hp: g.player.hp, score: g.score };
+      }
+    },
+    ended(rs) { return !!rs.data.retried && rs.t - rs.data.retryAt >= 0.5; },
+    checks(rs, S) {
+      const g = S.game;
+      const G = rs.data.go || {};
+      const fd = g.friend && g.player ? Math.hypot(g.friend.x - g.player.x, g.friend.z - g.player.z) : null;
+      return [
+        chk('Дошли до экрана гибели', rs.data.onGameover === true, 'mode=' + g.mode),
+        chk('Статистика гибели заполнена', !!G.sub && !!G.shift && !!G.score && !!G.retry, 'shift=' + G.shift + ', score=' + G.score + ', retry=' + (G.retry || '')),
+        chk('«Ещё дубль» начинает новый забег с 1-й смены', rs.data.retried === true && g.shift === 1 && (g.mode === 'climb' || g.mode === 'playing'), 'mode=' + g.mode + ', shift=' + g.shift),
+        chk('HP, счёт и экран гибели сброшены', g.player.hp > 0 && g.score === 0 && g.dom.screenGameover.classList.contains('hidden'), 'hp=' + g.player.hp + ', score=' + g.score + ', hidden=' + g.dom.screenGameover.classList.contains('hidden')),
+        chk('Оператор не ближе OP_MIN_DIST', fd == null || fd >= OP_MIN_DIST - 0.002, 'дистанция ' + (fd == null ? '—' : fd.toFixed(2)) + ' м'),
+      ];
+    },
+  },
+  {
+    id: 'flow-pause', group: 'Поток', mode: 'normal', title: 'Поток: пауза, «Продолжить», «Заново», «В меню»',
+    desc: 'Пауза останавливает время и показывает экран паузы; «Продолжить» возвращает в игру; «Заново» начинает забег с 1-й смены; «В меню» возвращает титул.',
+    view: 'game', dur: 8,
+    setup(rs, S) {
+      const g = S.game;
+      g.startNewGame();
+      g.endClimb();
+      rs.data.ph = 'run';
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const d = g.dom || {};
+      const visible = (el) => !!(el && !el.classList.contains('hidden'));
+      const st = rs.data;
+      if (st.ph === 'run' && rs.t >= 0.3) {
+        st.pauseTime0 = g.stats.time;
+        g.pause();
+        st.ph = 'paused';
+        st.pausedAt = rs.t;
+        st.escPaused = g.mode === 'paused' && visible(d.screenPause);
+      } else if (st.ph === 'paused' && rs.t - st.pausedAt >= 0.6) {
+        st.timeFrozen = Math.abs(g.stats.time - st.pauseTime0) < 0.05;
+        if (d.btnResume) d.btnResume.click();
+        st.resumedAt = rs.t;
+        st.resumed = g.mode === 'playing' && !visible(d.screenPause);
+        st.ph = 'resumed';
+      } else if (st.ph === 'resumed' && rs.t - st.resumedAt >= 0.5) {
+        st.timeRuns = g.stats.time > st.pauseTime0 + 0.2;
+        g.pause();
+        if (d.btnPauseRestart) d.btnPauseRestart.click();
+        st.restartedAt = rs.t;
+        st.restarted = (g.mode === 'climb' || g.mode === 'playing') && g.shift === 1 && g.score === 0;
+        st.ph = 'restarted';
+      } else if (st.ph === 'restarted' && rs.t - st.restartedAt >= 0.2) {
+        if (g.mode === 'climb') g.endClimb();
+        st.ph = 'afterRestart';
+      } else if (st.ph === 'afterRestart' && rs.t - st.restartedAt >= 0.6) {
+        g.pause();
+        if (d.btnPauseMenu) d.btnPauseMenu.click();
+        st.menuAt = rs.t;
+        st.toTitle = g.mode === 'title' && visible(d.screenTitle);
+        st.ph = 'menu';
+      }
+    },
+    ended(rs) { return rs.data.ph === 'menu' && rs.t - (rs.data.menuAt || 0) >= 0.3; },
+    checks(rs, S) {
+      const g = S.game;
+      const st = rs.data;
+      const d = g.dom || {};
+      return [
+        chk('Пауза включается и показывает экран паузы', st.escPaused === true, 'paused=' + st.escPaused),
+        chk('На паузе время не идёт', st.timeFrozen === true, 'сдвиг времени ' + (st.timeFrozen ? '0' : 'есть')),
+        chk('«Продолжить» возвращает в игру', st.resumed === true && st.timeRuns === true, 'resumed=' + st.resumed + ', время идёт=' + st.timeRuns),
+        chk('«Заново» начинает забег с 1-й смены', st.restarted === true, 'restarted=' + st.restarted),
+        chk('«В меню» возвращает титул', st.toTitle === true && g.mode === 'title', 'mode=' + g.mode),
+        chk('Экран паузы скрыт после выхода', d.screenPause.classList.contains('hidden'), 'hidden=' + d.screenPause.classList.contains('hidden')),
+      ];
+    },
+  },
+  {
+    id: 'flow-guide', group: 'Титул и трейлер', mode: 'normal', ui: 'title', title: 'Титул: справка открывается и закрывается кнопкой и фоном',
+    desc: 'На титуле справка «Как играть» открывается, прячет панель кнопок и звук, текст заполнен; закрывается крестиком (звук возвращается) и кликом по затемнению.',
+    view: 'game', dur: 3,
+    setup(rs, S) {
+      const g = S.game;
+      g.toMenu();
+      g.closeGuide();
+      rs.data.ph = 'open';
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const d = g.dom || {};
+      const visible = (el) => !!(el && !el.classList.contains('hidden'));
+      const st = rs.data;
+      if (st.ph === 'open' && rs.t >= 0.2) {
+        if (d.btnGuide) d.btnGuide.click();
+        st.opened = visible(d.screenGuide);
+        st.hideControls = !!(d.controlsPanel && d.controlsPanel.classList.contains('hidden'));
+        st.hideAudio = !!(d.muteBtn && d.muteBtn.classList.contains('hidden')) && !!(d.musicBtn && d.musicBtn.classList.contains('hidden'));
+        const modal = d.screenGuide ? d.screenGuide.querySelector('.modal') : null;
+        st.textLen = modal ? (modal.textContent || '').trim().length : 0;
+        st.cards = d.screenGuide ? d.screenGuide.querySelectorAll('.guide-card').length : 0;
+        st.ph = 'closeBtn';
+        st.t1 = rs.t;
+      } else if (st.ph === 'closeBtn' && rs.t - st.t1 >= 0.25) {
+        if (d.btnGuideClose) d.btnGuideClose.click();
+        st.closedByBtn = !visible(d.screenGuide);
+        st.audioBack = !!(d.muteBtn && !d.muteBtn.classList.contains('hidden')) && !!(d.musicBtn && !d.musicBtn.classList.contains('hidden'));
+        if (d.btnGuide) d.btnGuide.click();
+        st.reopened = visible(d.screenGuide);
+        st.ph = 'closeBack';
+        st.t2 = rs.t;
+      } else if (st.ph === 'closeBack' && rs.t - st.t2 >= 0.25) {
+        if (d.screenGuide) d.screenGuide.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        st.closedByBackdrop = !visible(d.screenGuide);
+        st.audioBack2 = !!(d.muteBtn && !d.muteBtn.classList.contains('hidden'));
+        st.ph = 'done';
+      }
+    },
+    ended(rs) { return rs.data.ph === 'done' && rs.t >= 1.0; },
+    checks(rs) {
+      const st = rs.data;
+      return [
+        chk('Справка открылась', st.opened === true, 'opened=' + st.opened),
+        chk('Панель кнопок и звук скрыты под справкой', st.hideControls === true && st.hideAudio === true, 'кнопки=' + st.hideControls + ', звук=' + st.hideAudio),
+        chk('Текст и карточки справки заполнены', st.textLen > 200 && st.cards > 0, 'символов ' + st.textLen + ', карточек ' + st.cards),
+        chk('Крестик закрывает справку и возвращает звук', st.closedByBtn === true && st.audioBack === true, 'закрыта=' + st.closedByBtn + ', звук=' + st.audioBack),
+        chk('Клик по фону закрывает справку', st.reopened === true && st.closedByBackdrop === true && st.audioBack2 === true, 'открыта снова=' + st.reopened + ', закрыта фоном=' + st.closedByBackdrop),
+      ];
+    },
+  },
+  {
+    id: 'flow-weather', group: 'Логика', mode: 'normal', title: 'Логика: погода, ночь, боссы и бесконечные смены',
+    desc: 'Правила мира: погода не повторяется две смены подряд, селфи только ночью, у боссов своя погода, боссы циклично выходят каждую 3-ю смену только в обычном режиме, имена смен не кончаются.',
+    view: 'game', dur: 0.8,
+    setup(rs, S) {
+      const g = S.game;
+      const d = rs.data;
+      const seq = [0, 0.01, 0.25, 0.5, 0.75, 0.99];
+      d.selfieBad = [];
+      let prev = '';
+      for (const r of seq) {
+        const w = weatherForMode('selfie', 4, '', prev, () => r);
+        if (!NIGHT_WEATHERS.has(w)) d.selfieBad.push(w);
+        prev = w;
+      }
+      d.selfieSeen = [];
+      for (const r of [0, 0.2, 0.4, 0.6, 0.8, 0.99]) d.selfieSeen.push(weatherForMode('selfie', 4, '', '', () => r));
+      d.anyRepeat = [];
+      for (let k = 0; k < 30; k++) {
+        const a = ALL_WEATHERS[k % ALL_WEATHERS.length];
+        const w = weatherForMode('normal', 4, '', a, () => 0.5);
+        if (w === a) d.anyRepeat.push(a + '>' + w);
+      }
+      d.bossWeatherOk = weatherForMode('normal', 6, 'storm', 'sunset', () => 0.4) === 'storm';
+      const bosses = (TEXTS.bosses || []).map((b) => b.name);
+      d.bossCycleBad = [];
+      for (let n = 1; n <= 30; n++) {
+        const b = g.bossForShift(n, 'normal');
+        const exp = (n >= 3 && n % 3 === 0) ? bosses[Math.floor((n - 3) / 3) % bosses.length] : null;
+        if ((b ? b.name : null) !== exp) d.bossCycleBad.push(n + ':' + (b ? b.name : 'null'));
+      }
+      d.bosses15 = g.bossForShift(15, 'normal') ? g.bossForShift(15, 'normal').name : null;
+      d.bosses24 = g.bossForShift(24, 'normal') ? g.bossForShift(24, 'normal').name : null;
+      d.bossOther = [];
+      for (const m of ['eggs', 'selfie', 'sand', 'poop']) for (const n of [3, 6, 9, 12]) if (g.bossForShift(n, m)) d.bossOther.push(m + ':' + n);
+      d.shiftNamesBad = [];
+      const names = TEXTS.shifts || [];
+      for (let n = 1; n <= 40; n++) { const s = names[(n - 1) % names.length]; if (!s) d.shiftNamesBad.push(String(n)); }
+      const savedMode = g.gameMode;
+      const savedWeather = g.weather;
+      d.modes = [];
+      for (const m of ['normal', 'eggs', 'selfie', 'sand', 'poop']) {
+        g.gameMode = m;
+        g._lastWeather = 'day';
+        g.startShift(4, {});
+        d.modes.push({ m, weather: g.weather, night: g.night, nightOk: g.night === isNightWeather(g.weather), weatherOk: ALL_WEATHERS.includes(g.weather), selfieNight: m !== 'selfie' || NIGHT_WEATHERS.has(g.weather), poopOk: g.poopsEnabled === (m !== 'selfie' && m !== 'sand'), lastOk: g._lastWeather === g.weather });
+      }
+      g.gameMode = savedMode;
+      g.startShift(1, {});
+      d.done = true;
+    },
+    ended(rs) { return rs.t >= 0.3; },
+    checks(rs) {
+      const d = rs.data;
+      const modesBad = (d.modes || []).filter((x) => !(x.nightOk && x.weatherOk && x.selfieNight && x.poopOk && x.lastOk));
+      const modeInfo = (d.modes || []).map((x) => x.m + ':' + x.weather + (x.night ? '/night' : '')).join(', ');
+      return [
+        chk('Селфи всегда ночью и без повтора погоды', (d.selfieBad || []).length === 0 && d.selfieSeen.includes('night') && d.selfieSeen.includes('storm') && d.selfieSeen.includes('fogNight'), 'погоды селфи ' + d.selfieSeen.join(', ')),
+        chk('Погода не повторяется две смены подряд', (d.anyRepeat || []).length === 0, 'повторов ' + (d.anyRepeat || []).length),
+        chk('Погода босса сохраняется', d.bossWeatherOk === true, 'bossWeatherOk=' + d.bossWeatherOk),
+        chk('Боссы циклично выходят каждую 3-ю смену в обычном режиме', (d.bossCycleBad || []).length === 0 && d.bosses15 && d.bosses24, 'ошибки ' + JSON.stringify(d.bossCycleBad || []) + ', 15=' + d.bosses15 + ', 24=' + d.bosses24),
+        chk('В других режимах боссов нет', (d.bossOther || []).length === 0, 'лишние ' + (d.bossOther || []).join(', ')),
+        chk('Имена смен не кончаются до 40-й', (d.shiftNamesBad || []).length === 0, 'пустые ' + (d.shiftNamesBad || []).join(', ')),
+        chk('Старт смены в каждом режиме ставит корректную погоду и ночь', modesBad.length === 0, modesBad.length ? 'ошибки: ' + modesBad.map((x) => x.m).join(', ') : modeInfo),
+      ];
+    },
+  },
+  {
+    id: 'flow-endless', group: 'Поток', mode: 'normal', title: 'Поток: бесконечные смены 12 → 13 → 14 → 15 (босс и катсцена)',
+    desc: 'После 12-й смены игра продолжается: результат → «Дальше» → перелаз → 13, 14, 15. На 15-й снова выходит первый босс (цикл), катсцена босса показывается один раз, очки растут, оператор держит дистанцию.',
+    view: 'game', dur: 26,
+    setup(rs, S) {
+      const g = S.game;
+      g.startShift(12, {});
+      g._bossCutsceneSeen = false;
+      g.score = 100;
+      rs.data.done = [];
+      rs.data.scores = [];
+      rs.data.cutscenes = [];
+      rs.data.ph = 'play';
+      rs.data.playAt = 0;
+      rs.data.minOp = null;
+      rs.data.labels = [];
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const d = g.dom || {};
+      const visible = (el) => !!(el && !el.classList.contains('hidden'));
+      const st = rs.data;
+      if (g.player && g.friend) {
+        const fd = Math.hypot(g.friend.x - g.player.x, g.friend.z - g.player.z);
+        if (st.minOp == null || fd < st.minOp) st.minOp = fd;
+      }
+      if (g.mode === 'playing') {
+        if (!st.playAt) st.playAt = rs.t + 0.08;
+        if (rs.t >= st.playAt) {
+          g.finishShift();
+          st.playAt = 0;
+          st.ph = 'ending';
+        }
+      } else if (g.mode === 'result' && !g.ending && visible(d.screenResult) && st.ph !== 'res') {
+        st.ph = 'res';
+        st.resShift = g.shift;
+        st.done.push(g.shift);
+        st.scores.push(Math.round(g.score));
+        st.labels.push(d.btnNext ? d.btnNext.textContent : '');
+        if (g.shift < 15) {
+          if (d.btnNext) d.btnNext.click();
+          st.ph = 'climb';
+        } else {
+          st.ph = 'final';
+        }
+      } else if (g.mode === 'climb' && st.ph === 'climb') {
+        g.endClimb();
+        st.ph = 'trans';
+      } else if (g.mode === 'cutscene' && st.ph === 'trans') {
+        st.cutscenes.push({ shift: g.shift, chapter: d.csChapter ? d.csChapter.textContent : '', title: d.csTitle ? d.csTitle.textContent : '', slides: g.cutscene && g.cutscene.slides ? g.cutscene.slides.length : 0, boss: g.bossForShift(g.shift, 'normal') ? g.bossForShift(g.shift, 'normal').name : null });
+        g.endCutscene();
+        st.ph = 'play';
+      } else if (g.mode === 'playing' && st.ph === 'trans') {
+        st.ph = 'play';
+      }
+    },
+    ended(rs, S) { return rs.data.ph === 'final' && S.game.shift === 15 && rs.t > 2; },
+    checks(rs, S) {
+      const g = S.game;
+      const d = rs.data;
+      const boss15 = g.bossForShift(15, 'normal');
+      const cs = d.cutscenes && d.cutscenes[0];
+      const scores = d.scores || [];
+      const mono = scores.every((v, i) => i === 0 || v >= scores[i - 1]);
+      const resVisible = !!(g.dom.screenResult && !g.dom.screenResult.classList.contains('hidden'));
+      return [
+        chk('Пройдены смены 12, 13, 14, 15', JSON.stringify(d.done) === JSON.stringify([12, 13, 14, 15]), 'пройдено ' + JSON.stringify(d.done)),
+        chk('Результат 15-й смены на экране', resVisible && g.mode === 'result' && g.shift === 15, 'mode=' + g.mode + ', shift=' + g.shift + ', visible=' + resVisible),
+        chk('Катсцена босса на 15-й смене показана один раз', (d.cutscenes || []).length === 1 && cs && cs.shift === 15 && cs.slides >= 1 && /15/.test(cs.chapter || ''), 'катсцен ' + (d.cutscenes || []).length + ', глава=' + (cs ? cs.chapter : '—') + ', слайдов=' + (cs ? cs.slides : 0)),
+        chk('На 15-й вышел босс по циклу (Гена)', !!boss15 && cs && cs.boss === boss15.name, 'босс=' + (cs ? cs.boss : '—') + ', ожидали ' + (boss15 ? boss15.name : '—')),
+        chk('Очки растут от смены к смене', scores.length === 4 && mono && scores[3] > scores[0], 'очки ' + JSON.stringify(scores)),
+        chk('Кнопка «Дальше» без Enter на всех сменах', (d.labels || []).every((s) => s && !/Enter/i.test(s)), 'подписи ' + JSON.stringify(d.labels)),
+        chk('Оператор не ближе OP_MIN_DIST на всём пути', d.minOp == null || d.minOp >= OP_MIN_DIST - 0.002, 'минимум ' + (d.minOp == null ? '—' : d.minOp.toFixed(3)) + ' м'),
+        chk('Погода и ночь согласованы', ALL_WEATHERS.includes(g.weather) && g.night === isNightWeather(g.weather), 'погода ' + g.weather + ', night=' + g.night),
+      ];
+    },
+  },
+  {
+    id: 'selfie-result', group: 'Селфи', mode: 'selfie', title: 'Селфи: фото на экране результата',
+    desc: 'После удачной селфи-смены на экране результата показывается финальный кадр (data URL), подпись к кадру и текст лида.',
+    view: 'game', dur: 10,
+    setup(rs, S) {
+      const g = S.game;
+      g.startShift(1, {});
+      g.stats.selfies = 1;
+      g.stats.hitsTaken = 0;
+      const photo = g.takeSelfiePhoto();
+      g.selfiePhoto = photo;
+      rs.data.photoLen = typeof photo === 'string' ? photo.length : 0;
+      g.finishShift();
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const d = g.dom || {};
+      const visible = (el) => !!(el && !el.classList.contains('hidden'));
+      if (!rs.data.onResult && g.mode === 'result' && !g.ending && visible(d.screenResult)) {
+        rs.data.onResult = true;
+        rs.data.photoHidden = !!(d.resPhoto && d.resPhoto.classList.contains('hidden'));
+        rs.data.src = d.resPhotoImg ? (d.resPhotoImg.getAttribute('src') || '') : '';
+        rs.data.alt = d.resPhotoImg ? (d.resPhotoImg.getAttribute('alt') || '') : '';
+        rs.data.lead = d.resLead ? d.resLead.textContent : '';
+      }
+    },
+    ended(rs) { return rs.data.onResult === true && rs.t > 1; },
+    checks(rs) {
+      const d = rs.data;
+      return [
+        chk('Смена дошла до результата', d.onResult === true, 'onResult=' + d.onResult),
+        chk('Снимок сделан (data URL)', d.photoLen > 1000, 'длина ' + d.photoLen),
+        chk('Фото показано на экране результата', d.photoHidden === false && String(d.src).startsWith('data:image'), 'hidden=' + d.photoHidden + ', src=' + String(d.src).slice(0, 30)),
+        chk('У фото есть подпись, у результата есть лид', (d.alt || '').length > 0 && (d.lead || '').length > 0, 'alt=' + (d.alt || '') + ', lead=' + (d.lead || '').slice(0, 50)),
+      ];
+    },
+  },
+  {
+    id: 'egg-break', group: 'Яйца', mode: 'eggs', title: 'Яйца: яйцо сорвалось и разбилось, можно взять следующее',
+    desc: 'При падении яйцо разбивается: счётчик яиц уменьшается, яйцо исчезает с лопаты, можно подобрать другое из гнезда; оператор держит дистанцию.',
+    view: 'orbit', cam: { yaw: 0.6, radius: 6.0, pitch: 0.3 }, dur: 3,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      resetCombat(g);
+      spreadOthers(g, null);
+      const e = (g.eggs || []).find((x) => g.eggState(x) === 'nest') || (g.eggs || [])[0];
+      rs.data.egg = e;
+      rs.data.picked = !!(e && g.pickupEgg(e) && g.carriedEgg);
+      rs.data.before = g.eggsLeft ? g.eggsLeft() : -1;
+      rs.data.total = g.eggsTotal || (g.eggs || []).length;
+      g.breakEgg();
+      rs.data.after = g.eggsLeft ? g.eggsLeft() : -1;
+      rs.data.carriedAfterBreak = !!g.carriedEgg;
+      rs.data.stateAfterBreak = e ? e.state : '';
+      rs.data.ph = 'wait';
+      rs.data.minOp = null;
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      if (g.friend && g.player) {
+        const fd = Math.hypot(g.friend.x - g.player.x, g.friend.z - g.player.z);
+        if (rs.data.minOp == null || fd < rs.data.minOp) rs.data.minOp = fd;
+      }
+      if (rs.data.ph === 'wait' && rs.t >= 0.4) {
+        const e2 = (g.eggs || []).find((x) => g.eggState(x) === 'nest');
+        rs.data.picked2 = !!(e2 && g.pickupEgg(e2) && g.carriedEgg);
+        rs.data.ph = 'done';
+        rs.data.doneAt = rs.t;
+      }
+    },
+    ended(rs) { return rs.data.ph === 'done' && rs.t - (rs.data.doneAt || 0) >= 0.3; },
+    checks(rs, S) {
+      const g = S.game;
+      const d = rs.data;
+      return [
+        chk('Яйцо подхвачено из гнезда', d.picked === true, 'picked=' + d.picked),
+        chk('Яйцо разбилось и пропало с лопаты', d.picked === true && d.carriedAfterBreak === false && d.stateAfterBreak === 'broken', 'carried=' + d.carriedAfterBreak + ', state=' + d.stateAfterBreak),
+        chk('Счётчик яиц уменьшился на одно', d.before > 0 && d.after === d.before - 1, d.before + ' → ' + d.after + ' из ' + d.total),
+        chk('Можно взять следующее яйцо', d.picked2 === true && !!g.carriedEgg && g.carriedEgg !== d.egg, 'picked2=' + d.picked2),
+        chk('Оператор не ближе OP_MIN_DIST', d.minOp == null || d.minOp >= OP_MIN_DIST - 0.002, 'минимум ' + (d.minOp == null ? '—' : d.minOp.toFixed(3)) + ' м'),
+      ];
+    },
+  },
 ];
 
 // ============================================================
@@ -1038,13 +1490,15 @@ function fullShift(id, mode, shift, title, desc, opts = {}) {
       const bot = createRunBot();
       bot.attach(g);
       S._bot = bot;
-      rs.full = { bot, endMode: '' };
+      rs.full = { bot, endMode: '', bossSeen: false };
       if (shift <= 1) g.startNewGame();
       else g.startShift(shift, {});
     },
     tick(rs, dt, S) {
       if (!rs.full) return;
-      rs.full.bot.step(S.game, dt, (gg) => { if (typeof gg.advanceCutscene === 'function') gg.advanceCutscene(); });
+      const g = S.game;
+      if (!rs.full.bossSeen && Array.isArray(g.crocs) && g.crocs.some((c) => c.isBoss)) rs.full.bossSeen = true;
+      rs.full.bot.step(g, dt, (gg) => { if (typeof gg.advanceCutscene === 'function') gg.advanceCutscene(); });
     },
     ended(rs, S) {
       const g = S.game;
@@ -1069,6 +1523,14 @@ function fullShift(id, mode, shift, title, desc, opts = {}) {
       if (mode === 'selfie') out.push(chk('Селфи-кадр снят, героя не съели', (c.selfieOk || 0) >= 1 && (c.selfieEaten || 0) === 0, 'кадров ' + (c.selfieOk || 0) + ', съеден ' + (c.selfieEaten || 0)));
       if (mode === 'sand') out.push(chk('Песок попадал в пасть', (c.sandHit || 0) >= 1, 'попаданий ' + (c.sandHit || 0) + ', промахов ' + (c.sandMiss || 0)));
       if (mode === 'poop') out.push(chk('Говно попадало в пасть', (c.poopHit || 0) >= 1, 'попаданий ' + (c.poopHit || 0) + ', промахов ' + (c.poopMiss || 0)));
+      const d = g.dom || {};
+      const txt = (el) => (el && el.textContent ? el.textContent.trim() : '');
+      out.push(chk('Погода смены корректна', ALL_WEATHERS.includes(g.weather) && g.night === isNightWeather(g.weather) && (mode !== 'selfie' || NIGHT_WEATHERS.has(g.weather)), 'погода ' + g.weather + ', ночь=' + g.night));
+      const bossDef = typeof g.bossForShift === 'function' ? g.bossForShift(shift, mode) : null;
+      if (bossDef) out.push(chk('Босс смены вышел на поле', F.bossSeen === true, 'босс ' + bossDef.name + ', замечен=' + !!F.bossSeen));
+      const nextHtml = d.btnNext ? d.btnNext.innerHTML : '';
+      out.push(chk('Экран результата заполнен', !!txt(d.resScore) && !!txt(d.resTotal) && !!txt(d.resTime) && !!txt(d.resBonus) && !!txt(d.btnNext) && !/Enter/i.test(nextHtml), 'счёт ' + txt(d.resScore) + ', всего ' + txt(d.resTotal) + ', время ' + txt(d.resTime) + ', бонус ' + txt(d.resBonus) + ', кнопка ' + txt(d.btnNext)));
+      if (mode === 'selfie' && (c.selfieOk || 0) > 0) out.push(chk('Фото селфи на экране результата', !!(d.resPhoto && !d.resPhoto.classList.contains('hidden') && d.resPhotoImg && String(d.resPhotoImg.getAttribute('src') || '').indexOf('data:image') === 0), 'фото ' + (d.resPhoto && !d.resPhoto.classList.contains('hidden') ? 'видно' : 'скрыто') + ', src ' + (d.resPhotoImg ? String(d.resPhotoImg.getAttribute('src') || '').slice(0, 22) : '—')));
       if (opts.extra) for (const x of opts.extra(c, st, rs, g)) out.push(x);
       const opMin = bot && Number.isFinite(bot.opMin) ? bot.opMin.toFixed(3) : '—';
       out.push(chk('Оператор не ближе OP_MIN_DIST', !!bot && bot.opMin >= OP_MIN_DIST - 0.002, 'мин. дистанция ' + opMin + ' м (нужно ≥ ' + OP_MIN_DIST + ')' + (bot && bot.opMinAt ? ', t=' + bot.opMinAt + ' с (' + bot.opMinMode + ')' : '')));
@@ -1091,21 +1553,35 @@ const FULL_SCENARIOS = [
   fullShift('full-normal-10', 'normal', 10, 'Полная смена: обычная 10'),
   fullShift('full-normal-11', 'normal', 11, 'Полная смена: обычная 11'),
   fullShift('full-normal-12', 'normal', 12, 'Полная смена: обычная 12 (босс Зина, ночь)', undefined, { dur: 420 }),
+  fullShift('full-normal-13', 'normal', 13, 'Полная смена: обычная 13'),
+  fullShift('full-normal-15', 'normal', 15, 'Полная смена: обычная 15 (босс Гена, цикл)', undefined, { dur: 420 }),
+  fullShift('full-normal-18', 'normal', 18, 'Полная смена: обычная 18 (босс Клавдия, цикл)', undefined, { dur: 420 }),
+  fullShift('full-normal-24', 'normal', 24, 'Полная смена: обычная 24 (босс Зина, ночь, цикл)', undefined, { dur: 480 }),
   fullShift('full-eggs-1', 'eggs', 1, 'Полная смена: яйца 1'),
   fullShift('full-eggs-2', 'eggs', 2, 'Полная смена: яйца 2'),
   fullShift('full-eggs-3', 'eggs', 3, 'Полная смена: яйца 3'),
   fullShift('full-eggs-4', 'eggs', 4, 'Полная смена: яйца 4'),
   fullShift('full-eggs-5', 'eggs', 5, 'Полная смена: яйца 5'),
+  fullShift('full-eggs-6', 'eggs', 6, 'Полная смена: яйца 6'),
+  fullShift('full-eggs-9', 'eggs', 9, 'Полная смена: яйца 9', undefined, { dur: 420 }),
+  fullShift('full-eggs-12', 'eggs', 12, 'Полная смена: яйца 12', undefined, { dur: 420 }),
   fullShift('full-selfie-1', 'selfie', 1, 'Полная смена: селфи 1'),
   fullShift('full-selfie-2', 'selfie', 2, 'Полная смена: селфи 2'),
   fullShift('full-selfie-3', 'selfie', 3, 'Полная смена: селфи 3'),
   fullShift('full-selfie-4', 'selfie', 4, 'Полная смена: селфи 4'),
+  fullShift('full-selfie-5', 'selfie', 5, 'Полная смена: селфи 5'),
+  fullShift('full-selfie-6', 'selfie', 6, 'Полная смена: селфи 6', undefined, { dur: 420 }),
+  fullShift('full-selfie-8', 'selfie', 8, 'Полная смена: селфи 8', undefined, { dur: 420 }),
   fullShift('full-sand-1', 'sand', 1, 'Полная смена: только песок 1'),
   fullShift('full-sand-2', 'sand', 2, 'Полная смена: только песок 2'),
   fullShift('full-sand-3', 'sand', 3, 'Полная смена: только песок 3'),
+  fullShift('full-sand-4', 'sand', 4, 'Полная смена: только песок 4'),
+  fullShift('full-sand-9', 'sand', 9, 'Полная смена: только песок 9', undefined, { dur: 420 }),
   fullShift('full-poop-1', 'poop', 1, 'Полная смена: только говно 1'),
   fullShift('full-poop-2', 'poop', 2, 'Полная смена: только говно 2'),
   fullShift('full-poop-3', 'poop', 3, 'Полная смена: только говно 3'),
+  fullShift('full-poop-4', 'poop', 4, 'Полная смена: только говно 4'),
+  fullShift('full-poop-10', 'poop', 10, 'Полная смена: только говно 10', undefined, { dur: 420 }),
 ];
 
 function chk(name, ok, detail = '') {

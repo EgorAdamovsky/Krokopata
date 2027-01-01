@@ -678,6 +678,27 @@ export class FX {
     }
 
     this.popupLayer.appendChild(el);
+    // Надпись не должна обрезаться о край окна: якорь бывает за кадром или у самой рамки.
+    // Считаем габарит с учётом поворота (--tilt до 7°) и анимации всплытия (scale 1.2 на 13%, translate до -154% к 72%).
+    // Держим в окне читаемую фазу (opacity 1); на затухании (72–100%) надпись может уйти за верх.
+    const W = el.offsetWidth;
+    const H = el.offsetHeight;
+    if (W > 0 && H > 0) {
+      const cs = Math.cos((7 * Math.PI) / 180);
+      const sn = Math.sin((7 * Math.PI) / 180);
+      const pad = 6;
+      const peak = 1.2; // scale на 13% анимации
+      const halfW = peak * (W * cs + H * sn) * 0.5 + pad;
+      const halfH = (H * cs + W * sn) * 0.5 + pad;
+      const xMin = halfW;
+      const xMax = Math.max(xMin, w - halfW);
+      // Верх читаемой фазы: 13% (translate -78%, scale 1.2) или 72% (translate -154%, opacity 1)
+      const yMin = Math.max(pad + Math.max(peak * halfH + H * 0.28, halfH + H * 1.06), pad);
+      // Низ: 0% (translate -40%, scale 0.5) или 13% (translate -78%, scale 1.2)
+      const yMax = Math.max(yMin, h - pad - Math.max(H * 0.1 + halfH * 0.5, peak * halfH - H * 0.28));
+      el.style.left = `${Math.min(xMax, Math.max(xMin, x))}px`;
+      el.style.top = `${Math.min(yMax, Math.max(yMin, y))}px`;
+    }
     const cleanup = () => el.remove();
     el.addEventListener('animationend', cleanup, { once: true });
     setTimeout(cleanup, 1500);
