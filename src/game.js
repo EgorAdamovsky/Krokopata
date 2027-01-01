@@ -3804,6 +3804,9 @@ export class Game {
     const p = this.player;
     if (this.friend) this.friend.snapTo(p.x, p.z, p.yaw);
     if (this.avatar) this.avatar.reset();
+    // reset() включает модель героя (для забега и селфи), а смена стартует от первого лица:
+    // без этого тело героя и яйцо на его лопате попадали в кадр записи с камеры на лбу
+    this.showFirstPersonView();
     if (this.recorder) {
       this.recorder.fade = 0;
       // Селфи-режим: одна финальная фотография за смену, ролик не записываем
@@ -7980,7 +7983,16 @@ export class Game {
   updateHeadLamp() {
     const rec = this.recorder;
     if (!rec || typeof rec.setHeadLamp !== 'function') return;
-    const firstPerson = this.mode === 'playing' && this.night && !(this.gameMode === 'selfie' && this.selfiePose);
+    // Фонарь на камере нужен только от первого лица, когда тела героя в кадре нет.
+    // В QTE, перелазе и селфи герой виден со стороны: светит его собственный налобник,
+    // а второй прожектор на камере давал двойной свет и рывки яркости.
+    const firstPerson =
+      this.mode === 'playing' &&
+      this.night &&
+      !(this.gameMode === 'selfie' && this.selfiePose) &&
+      !this.qte &&
+      !this.climbCutscene &&
+      !(this.avatar && this.avatar.group.visible);
     rec.setHeadLamp(firstPerson);
   }
 

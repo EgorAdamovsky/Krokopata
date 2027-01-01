@@ -1562,6 +1562,10 @@ export class ClipRecorder {
       // В наблюдении в кадре и герой, и оператор; в кинокамере — только герой
       friend.group.visible = cctvMode;
       avatar.group.visible = true;
+    } else {
+      // Камера на лбу всегда снимает от первого лица: тело героя и яйцо на его лопате
+      // не должны попадать в кадр даже в начале смены
+      avatar.group.visible = false;
     }
     const shadowAuto = renderer.shadowMap.autoUpdate;
     renderer.shadowMap.autoUpdate = false;
