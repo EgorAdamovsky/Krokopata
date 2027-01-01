@@ -6676,20 +6676,32 @@ export class Game {
    * а запись обязана остаться от первого лица — тогда отдаём позу глаз героя.
    */
   headClipPose() {
-    const third = this.mode === 'dying' || this.qteCamK > 0.02;
+    // Запись с камеры на лбу всегда идёт от первого лица. В перелазе, финальном забеге,
+    // QTE и при гибели главная камера смотрит со стороны, поэтому отдаём позу глаз героя.
+    const kin = this.mode === 'climb' || (this.mode === 'result' && !!this.ending);
+    const third = this.mode === 'dying' || this.qteCamK > 0.02 || kin;
     if (!third) return null;
     const p = this.player;
     const time = this._camTime || 0;
     const s = this.trauma * this.trauma;
     const sx = (Math.sin(time * 83.0) * 0.055 + Math.sin(time * 47.3 + 1.7) * 0.03) * s;
     const sy = (Math.sin(time * 71.0 + 0.9) * 0.05 + Math.sin(time * 39.1) * 0.022) * s;
-    const eye = EYE + Math.sin(p.bobPhase * 2) * 0.032 * p.speedFactor;
-    const roll = Math.cos(p.bobPhase) * 0.006 * p.speedFactor;
     const airY = p.hitT >= 0 ? p.hitY || 0 : 0;
-    let x = p.x + sx;
-    let y = eye + airY + sy;
-    let z = p.z;
-    let yaw = p.yaw + Math.sin(time * 67.0 + 2.0) * 0.02 * s;
+    // Перелаз: герой подтягивается вверх вместе с подъёмом через забор
+    const climbY = kin && this.climb ? this.climb.lift || 0 : 0;
+    // Финальный забег: герой бежит по своей дуге, а не стоит на месте
+    const hero = kin && this.ending ? this.ending.hero : null;
+    const baseX = hero ? hero.x : p.x;
+    const baseZ = hero ? hero.z : p.z;
+    const baseYaw = hero ? hero.yaw : p.yaw;
+    const bob = hero ? hero.bob || 0 : p.bobPhase;
+    const speedK = hero ? hero.speed || 0 : p.speedFactor;
+    const eyeH = EYE + Math.sin(bob * 2) * 0.032 * speedK;
+    const roll = Math.cos(bob) * 0.006 * speedK;
+    let x = baseX + sx;
+    let y = eyeH + airY + climbY + sy;
+    let z = baseZ;
+    let yaw = baseYaw + Math.sin(time * 67.0 + 2.0) * 0.02 * s;
     let pitch = p.pitch + Math.sin(time * 73.0 + 1.1) * 0.02 * s;
     let r = roll + Math.sin(time * 59.0 + 0.4) * 0.045 * s + (p.hitT >= 0 ? Math.sin(p.hitT * 9.5) * 0.055 : 0);
     // Отбрасывание камеры от укуса — как в обычном виде от первого лица

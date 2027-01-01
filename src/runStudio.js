@@ -1899,7 +1899,7 @@ const SCENARIOS = [
   },
   {
     id: 'cctv-raw', group: 'Ракурсы', mode: 'normal', clipCam: 'cctv', title: 'Камера наблюдения: вертикальный сырой кадр с артефактами CCTV',
-    desc: 'Ролик пишется с камеры наблюдения: вертикальный кадр 9:16 с реалистичными артефактами CCTV — мягкое зерно матрицы, строки развёртки, хроматическое расслоение, блочный «снег», дрожание строк, редкие срывы и потери сигнала, виньетка, полоса синхронизации, мерцание, мигающая метка REC, номер камеры и часы. Камера медленно доворачивается за героем только по горизонтали (PTZ), наклон зафиксирован. Подписей-комментариев на кадре нет, только OSD камеры. Звук глухой, будто издалека, с тихим гулом линии. Монтажа нет: стикеров, конфетти, эмодзи, вспышек и субтитров оператора нет. Запись идёт в реальном времени.',
+    desc: 'Ролик пишется с камеры наблюдения: вертикальный чёрно-белый кадр 9:16 (ночью ИК-режим с лёгкой прозеленью) с мягкими артефактами CCTV — слабое зерно матрицы, тонкие строки развёртки, редкие блочные артефакты, лёгкое дрожание строк, редкие срывы и потери сигнала, виньетка, полоса синхронизации, слабое мерцание, мигающая метка REC, номер камеры и часы. Камера медленно доворачивается за героем только по горизонтали (PTZ), наклон зафиксирован, и осторожно наезжает, когда герой далеко. Снизу одна подпись на всю запись, выбранная при старте. Звук глухой, будто издалека, с тихим гулом линии. Монтажа нет: стикеров, конфетти, эмодзи, вспышек и субтитров оператора нет. Запись идёт в реальном времени.',
     view: 'orbit', cam: { yaw: 0.78, radius: 5.6, pitch: 0.26 }, dur: 4.2,
     setup(rs, S) {
       const g = S.game;
@@ -1920,6 +1920,8 @@ const SCENARIOS = [
         rec.pulse(0.9, '#ffe600', 'win');
         rec.showLine('Проверка субтитра оператора', '', 1.2);
         rs.data.lineNull = rec._line === null;
+        // Одна подпись на всю запись: запоминаем её на старте и сверяем в конце
+        rs.data.cap0 = rec._cctvCaption || '';
         // Звук записи в наблюдении должен идти по «глухому» тракту (lowpass/highpass + тихий гул)
         const cap = g.sound && g.sound.capture;
         rs.data.soundCctv = !!(cap && cap.cctv === true && cap.lp && cap.hp && cap.hiss);
@@ -1933,7 +1935,8 @@ const SCENARIOS = [
       return [
         chk('Ракурс — камера наблюдения', g.clipCam === 'cctv' && !!rec && rec.clipCam === 'cctv', `clipCam=${g.clipCam}, recorder=${rec ? rec.clipCam : '—'}`),
         chk('Сырые кадры идут в ролик в реальном времени', rs.probe.cctvFrames > 10 && rs.probe.captures > 10 && rs.rec.frames > 10, `кадров наблюдения ${rs.probe.cctvFrames}, захватов ${rs.probe.captures}, кадров записи ${rs.rec.frames}`),
-        chk('Подписей-комментариев на кадре нет, только OSD камеры', (rs.probe.caption || '') === '' && !rec._cctvCaption, `подпись «${rs.probe.caption || ''}»`),
+        chk('Одна подпись на всю запись есть и не меняется', !!rs.probe.caption && rs.probe.caption === d.cap0 && !!rec && rec._cctvCaption === d.cap0, `подпись «${rs.probe.caption || '—'}», на старте «${d.cap0 || '—'}»`),
+        chk('Авто-зум камеры осторожный: FOV в пределах и меняется плавно', rs.probe.cctvFovMin !== undefined && rs.probe.cctvFovMin >= 59.9 && rs.probe.cctvFovMax <= 88.1, `FOV ${Number(rs.probe.cctvFovMin || 0).toFixed(1)}…${Number(rs.probe.cctvFovMax || 0).toFixed(1)}°`),
         chk('PTZ-камера ходит только по горизонтали и в пределах лимита', rs.probe.cctvYawMin !== undefined && Math.abs(rs.probe.cctvYawMin) <= 0.44 && Math.abs(rs.probe.cctvYawMax) <= 0.44 && Math.abs(rs.probe.cctvPitchMin ?? 1) < 1e-6 && Math.abs(rs.probe.cctvPitchMax ?? 1) < 1e-6, `yaw ${Number(rs.probe.cctvYawMin || 0).toFixed(3)}…${Number(rs.probe.cctvYawMax || 0).toFixed(3)} рад, pitch ${Number(rs.probe.cctvPitchMin || 0).toFixed(3)}…${Number(rs.probe.cctvPitchMax || 0).toFixed(3)} рад`),
         chk('Звук записи глухой, как из камеры наблюдения', d.soundCctv === true, `глухой тракт=${d.soundCctv === true}`),
         chk('Субтитр оператора подавлен', d.probed === true && d.lineNull === true && !!rec && rec._line === null, `проверено=${d.probed}, lineNull=${d.lineNull}, _line=${rec && rec._line ? 'есть' : 'нет'}`),
@@ -2991,8 +2994,15 @@ export class RunStudio {
       if (probe.cctvFx) rs.probe.cctvFx = Math.max(rs.probe.cctvFx || 0, probe.cctvFx);
       if (probe.cctvSize) rs.probe.cctvSize = probe.cctvSize;
       if (probe.cctvNight !== undefined) rs.probe.cctvNight = !!probe.cctvNight;
-      // Подписи-комментария у наблюдения нет: probe.caption всегда пустая строка
-      rs.probe.caption = probe.caption || '';
+      // Одна подпись камеры наблюдения на весь ролик
+      if (probe.caption) rs.probe.caption = probe.caption;
+      // Осторожный авто-зум: крайние значения FOV за весь ролик
+      if (probe.cctvFov !== undefined) {
+        const fmin = probe.cctvFovMin !== undefined ? probe.cctvFovMin : probe.cctvFov;
+        const fmax = probe.cctvFovMax !== undefined ? probe.cctvFovMax : probe.cctvFov;
+        if (rs.probe.cctvFovMin === undefined || fmin < rs.probe.cctvFovMin) rs.probe.cctvFovMin = fmin;
+        if (rs.probe.cctvFovMax === undefined || fmax > rs.probe.cctvFovMax) rs.probe.cctvFovMax = fmax;
+      }
       // Доворот PTZ за весь ролик: минимум и максимум yaw/pitch
       if (probe.cctvYaw !== undefined) {
         const ymin = probe.cctvYawMin !== undefined ? probe.cctvYawMin : probe.cctvYaw;

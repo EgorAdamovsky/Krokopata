@@ -560,6 +560,18 @@ export default {
       win: ['VICTORY!', 'HYPE!', 'EASY!', 'GG!'],
       death: ['EATEN!', 'F', 'THE END!', 'SHAME!'],
     },
+    cctv: {
+      cameraLabel: 'CAMERA 4 · "TOOTHY" ENCLOSURE · REC',
+      observing: 'Observation in progress.',
+      neutral: [
+        'CCTV footage. Someone climbed over the fence again.',
+        'Unknown person inside the enclosure. The crocodiles already know.',
+        'Intruder in the enclosure. The cameraman is filming. So is the camera.',
+        'Footage from the fence camera. Let us see how this goes.',
+        'Another clout chaser went to the crocodiles. Let us see how it ends.',
+      ],
+      shift: (n) => `Shift ${n}. The intruder is still alive.`,
+    },
   },
   world: {
     info: {

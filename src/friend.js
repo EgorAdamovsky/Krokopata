@@ -1230,9 +1230,10 @@ export function createFriend(scene) {
         let corr = 0;
         const maxSpeed = evading ? 5.2 : 5.5;
         if (hold) {
-          // Стоит на месте у сумки: держит заданную точку. Если герой сам подошёл
-          // ближе OP_MIN_DIST — плавно отступает на разрешённую дистанцию, и только.
-          keepAwayFromPlayer(p.x, p.z, hold.x, hold.z, _spot);
+          // Режим яиц: оператор стоит с сумкой на заданной точке и НЕ отбегает от героя.
+          // Игрок должен иметь возможность подойти вплотную и бросить яйцо в сумку.
+          _spot.x = hold.x;
+          _spot.z = hold.z;
           if (!spotValid(_spot.x, _spot.z)) clampToArena(_spot.x, _spot.z, _spot);
           const hdx = _spot.x - this.x;
           const hdz = _spot.z - this.z;
@@ -1403,7 +1404,9 @@ export function createFriend(scene) {
       // СТРОГИЙ ЗАПРЕТ (итоговая страховка для любого режима движения, включая
       // финальный забег и режим яиц): оператор не ближе OP_MIN_DIST к герою.
       // Исключение одно: постановочный перелаз, где оператор лезет за героем вплотную.
-      if (!(follow && follow.noMin)) {
+      // Исключение второе: режим яиц (hold), где оператор ждёт героя с сумкой на месте
+      // и не убегает, когда игрок подходит отдать яйцо.
+      if (!(follow && follow.noMin) && !hold) {
         keepAwayFromPlayer(p.x, p.z, this.x, this.z, _spot);
         this.x = _spot.x;
         this.z = _spot.z;
