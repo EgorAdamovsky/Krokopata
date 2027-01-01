@@ -56,6 +56,15 @@ const STAMP_EMOJI = {
 
 const CONFETTI_COLORS = ['#ffe600', '#00f2ea', '#ff4d6d', '#50fa7b', '#ffffff', '#ff9f1c'];
 
+// Кинокамера: супер-ракурсы без оглядки на правдоподобность, планы сменяются каждые ~1.7 с
+const CINE_SHOTS = ['low', 'orbit', 'crane', 'croc', 'push', 'wide'];
+const CINE_SHOT_DUR = 1.7;
+// Камера наблюдения: статичный ракурс с высоты забора, смотрит в центр вольера
+const CCTV_ANGLE = -0.72;
+const CCTV_RADIUS = 20.9;
+const CCTV_Y = 4.4;
+const CCTV_FOV = 62;
+
 /** Малый детерминированный генератор: монтаж должен выглядеть одинаково при повторном просмотре кадров. */
 function seeded(seed) {
   let a = seed >>> 0;
@@ -130,8 +139,17 @@ export class ClipRecorder {
     // Хук игры: возвращает служебные объекты, которых нет в реальности (круги атаки,
     // кольца гнезда и яиц, яйцо на риге перед камерой). На время кадра ролика они скрываются
     this.markersOf = null;
-    // Камера ролика: 'operator' - друг снимает героя со стороны, 'head' - камера на лбу героя (вид от первого лица)
+    // Камера ролика: 'operator' - друг снимает героя со стороны, 'head' - камера на лбу героя (вид от первого лица),
+    // 'cctv' - статичная камера наблюдения, 'cinema' - кинокамера с супер-ракурсами
     this.clipCam = 'operator';
+    // Камеры новых ракурсов: создаются лениво под размер канваса ролика
+    this._cctvCam = null;
+    this._cctvCaption = '';
+    this._cineCam = null;
+    this._cineShot = '';
+    this._cineShotSeq = 0;
+    this._cineIdx = -1;
+    this._cineShotsSeen = [];
     // Хук игры: идёт ли сейчас ночь (для налобного фонарика в режиме камеры на лбу)
     this.isNight = null;
     // Налобный фонарик: создаётся при первом ночном кадре в режиме 'head'
@@ -184,6 +202,8 @@ export class ClipRecorder {
 
   /** Сброс всего монтажного состояния: импульсы, стикеры, конфетти, глитч. */
   _resetEdit() {
+    // Проба кадров начинается заново с каждого нового ролика
+    this._captureProbe = null;
     this._pulse = 0;
     this._pulseColor = '#ffe600';
     this._fxT = 0;
@@ -210,6 +230,12 @@ export class ClipRecorder {
     this._scanCv = null;
     // Вспышка затвора на селфи-кадре
     this._selfieFlash = 0;
+    // Наблюдение и кинокамера: подпись кадра и текущий план
+    this._cctvCaption = '';
+    this._cineShot = '';
+    this._cineShotSeq = 0;
+    this._cineIdx = -1;
+    this._cineShotsSeen = [];
   }
 
   /**
@@ -218,6 +244,8 @@ export class ClipRecorder {
    */
   pulse(amount = 0.6, color = '#ffe600', kind = '') {
     if (!this.recording || this.paused) return;
+    // Камера наблюдения — сырой архив: никаких стикеров, конфетти, эмодзи и вспышек
+    if (this.clipCam === 'cctv') return;
     // QTE и уворот в ролике не дают вспышки, глитча, зума и тряски: только стикер с эмодзи,
     // чтобы начало полосы не «портило» кадр резкой засветкой
     if (kind === 'qte' || kind === 'dodge') {
@@ -240,6 +268,7 @@ export class ClipRecorder {
 
   /** Отреагировать на игровое событие монтажом: стикер, конфетти. */
   _onEdit(kind, amount, color) {
+    if (this.clipCam === 'cctv') return;
     const seq = this._hitSeq;
     const stamps = STAMPS[kind] || STAMPS.bonk;
     const side = seq % 2 ? 1 : -1;
@@ -287,8 +316,10 @@ export class ClipRecorder {
     if (this.recording) this.cancel();
     this._revoke();
     const small = typeof window !== 'undefined' && window.innerWidth < 700;
-    this.w = small ? 360 : 540;
-    this.h = small ? 640 : 960;
+    // Наблюдение — горизонтальный кадр 16:9, остальные ракурсы — вертикаль 9:16
+    const cctv = this.clipCam === 'cctv';
+    this.w = cctv ? (small ? 640 : 960) : small ? 360 : 540;
+    this.h = cctv ? (small ? 360 : 540) : small ? 640 : 960;
     this.canvas.width = this.w;
     this.canvas.height = this.h;
     this.meta = { ...meta };
@@ -303,6 +334,16 @@ export class ClipRecorder {
     this._lineSeq = 0;
     this.capInterval = CAPTURE_STEP;
     this._resetEdit();
+    // Подпись камеры наблюдения выбирается один раз на весь ролик и не меняется
+    this._cctvCaption = cctv ? this._pickCctvCaption(this.meta) : '';
+    // Камеры новых ракурсов создаём сразу: пространственный звук должен идти из правильной камеры
+    if (cctv) this._ensureCctvCam();
+    if (this.clipCam === 'cinema') this._ensureCineCam();
+    for (const cam of [this._cctvCam, this._cineCam]) {
+      if (!cam) continue;
+      cam.aspect = this.w / this.h;
+      cam.updateProjectionMatrix();
+    }
 
     let stream = null;
     try {
@@ -582,6 +623,8 @@ export class ClipRecorder {
    * Подпись «оператор» не показывается: комментарий читается как голос за кадром.
    */
   showLine(text, label = '', durHint = 0) {
+    // В наблюдении и кинокамере субтитров оператора нет: у первой своя подпись, у второй немой монтаж
+    if (this.clipCam === 'cctv' || this.clipCam === 'cinema') return;
     void label;
     const s = String(text || '').trim();
     if (!s) return;
@@ -645,9 +688,19 @@ export class ClipRecorder {
     this._line = null;
   }
 
-  /** Выбрать камеру ролика: 'operator' или 'head'. Действует сразу, в том числе во время записи. */
+  /** Выбрать камеру ролика: 'operator', 'head', 'cctv' или 'cinema'. Действует сразу, в том числе во время записи. */
   setClipCam(mode) {
-    this.clipCam = mode === 'head' ? 'head' : 'operator';
+    this.clipCam = mode === 'head' || mode === 'cctv' || mode === 'cinema' ? mode : 'operator';
+  }
+
+  /** Камера, из которой идёт пространственный звук текущего кадра ролика. */
+  listenerCamera() {
+    if (!this.recording) return this.camera;
+    const fallback = this.friend && this.friend.camera ? this.friend.camera : this.camera;
+    if (this.clipCam === 'head') return this.camera;
+    if (this.clipCam === 'cctv') return this._cctvCam || fallback;
+    if (this.clipCam === 'cinema') return this._cineCam || fallback;
+    return fallback;
   }
 
   /** Налобный фонарик героя: горит ночью в игре и попадает в ролик с камеры на лбу. */
@@ -679,6 +732,220 @@ export class ClipRecorder {
     return this._headLamp;
   }
 
+  /** Детерминированная подпись камеры наблюдения: погода, смена и режим дают одну и ту же фразу. */
+  _pickCctvCaption(meta = {}) {
+    const C = TEXTS.clip && TEXTS.clip.cctv;
+    if (!C) return '';
+    const weather = String(meta.weather || '');
+    const shift = Math.max(1, Math.floor(Number(meta.shift) || 1));
+    const pool = [];
+    if (Array.isArray(C.neutral)) pool.push(...C.neutral);
+    const wl = C.weather && C.weather[weather];
+    if (Array.isArray(wl)) pool.push(...wl);
+    if (typeof C.shift === 'function') pool.push(C.shift(shift));
+    if (!pool.length) return '';
+    const key = `${meta.mode || ''}|${shift}|${weather}`;
+    let h = 2166136261;
+    for (let i = 0; i < key.length; i += 1) {
+      h ^= key.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return String(pool[h % pool.length] || '');
+  }
+
+  /** Камера наблюдения: статичный ракурс с высоты забора, смотрит в центр вольера. */
+  _ensureCctvCam() {
+    if (this._cctvCam || typeof THREE === 'undefined') return this._cctvCam;
+    try {
+      const cam = new THREE.PerspectiveCamera(CCTV_FOV, this.w / this.h, 0.1, 320);
+      cam.name = 'clipCctvCam';
+      cam.position.set(Math.sin(CCTV_ANGLE) * CCTV_RADIUS, CCTV_Y, Math.cos(CCTV_ANGLE) * CCTV_RADIUS);
+      cam.lookAt(0, 1, -0.5);
+      cam.updateMatrixWorld(true);
+      this._cctvCam = cam;
+    } catch {
+      this._cctvCam = null;
+    }
+    return this._cctvCam;
+  }
+
+  /** Кинокамера: своя камера для супер-ракурсов, каждый план ставится заново. */
+  _ensureCineCam() {
+    if (this._cineCam || typeof THREE === 'undefined') return this._cineCam;
+    try {
+      const cam = new THREE.PerspectiveCamera(52, this.w / this.h, 0.08, 320);
+      cam.name = 'clipCineCam';
+      this._cineCam = cam;
+    } catch {
+      this._cineCam = null;
+    }
+    return this._cineCam;
+  }
+
+  /** Очередной супер-ракурс кинокамеры: план меняется каждые ~1.7 с, без оглядки на правдоподобность. */
+  _updateCineCam(dt = 0) {
+    const cam = this._ensureCineCam();
+    if (!cam) return;
+    const now = Math.max(0, (this._fxT || 0) + dt);
+    const n = CINE_SHOTS.length;
+    const idx = Math.floor(now / CINE_SHOT_DUR) % n;
+    if (idx !== this._cineIdx) {
+      this._cineIdx = idx;
+      this._cineShot = CINE_SHOTS[idx];
+      this._cineShotSeq += 1;
+      if (!this._cineShotsSeen.includes(this._cineShot)) this._cineShotsSeen.push(this._cineShot);
+      // На склейке планов — лёгкий импульс, как от монтажного перехода
+      this._pulse = Math.min(1.35, (this._pulse || 0) + 0.2);
+    }
+    const t = clamp((now - (Math.floor(now / CINE_SHOT_DUR) * CINE_SHOT_DUR)) / CINE_SHOT_DUR, 0, 1);
+    const base = this._cineShotSeq * 1.37;
+    const hp = this.avatar && this.avatar.group ? this.avatar.group.position : null;
+    const hx = hp ? hp.x : 0;
+    const hz = hp ? hp.z : 0;
+    // Ближайший к герою крокодил — второй герой каждого плана
+    let cx = hx;
+    let cz = hz - 2.4;
+    let nearCroc = null;
+    let best = Infinity;
+    if (typeof this.crocsOf === 'function') {
+      for (const c of this.crocsOf() || []) {
+        if (!c) continue;
+        const d = Math.hypot(c.x - hx, c.z - hz);
+        if (d < best) { best = d; cx = c.x; cz = c.z; nearCroc = c; }
+      }
+    }
+    const midx = (hx + cx) / 2;
+    const midz = (hz + cz) / 2;
+    const shot = this._cineShot;
+    let px = hx;
+    let py = 1.4;
+    let pz = hz;
+    let lx = hx;
+    let ly = 1.05;
+    let lz = hz;
+    if (shot === 'low') {
+      // Нижний ракурс: камера у песка смотрит на героя снизу вверх
+      const a = base + 0.4 + t * 0.35;
+      px = hx + Math.sin(a) * 1.35;
+      pz = hz + Math.cos(a) * 1.35;
+      py = 0.32;
+      lx = hx; ly = 1.15; lz = hz;
+    } else if (shot === 'orbit') {
+      // Облёт героя по дуге
+      const a = base + t * 1.35;
+      px = hx + Math.sin(a) * 3.4;
+      pz = hz + Math.cos(a) * 3.4;
+      py = 1.45;
+      lx = hx; ly = 1.0; lz = hz;
+    } else if (shot === 'crane') {
+      // Кран: спуск сверху к герою
+      const a = base + 1.1;
+      const r = 4.6 - t * 1.2;
+      px = hx + Math.sin(a) * r;
+      pz = hz + Math.cos(a) * r;
+      py = 5.4 - t * 2.9;
+      lx = hx; ly = 0.9; lz = hz;
+    } else if (shot === 'croc') {
+      // Крупный план морды: камера снаружи, впереди-сбоку от головы, медленно наезжает.
+      // Центр крокодила для этого не годится: камера в паре метров от него оказывается
+      // внутри тела, и вместо морды в кадре спина вплотную.
+      let fx = cx;
+      let fy = 1.0;
+      let fz = cz;
+      let fdx = hx - cx;
+      let fdz = hz - cz;
+      if (nearCroc && typeof nearCroc.getFaceWorld === 'function' && nearCroc.root) {
+        const tmp = this._cineTmp || (this._cineTmp = nearCroc.root.position.clone());
+        const v = nearCroc.getFaceWorld(tmp);
+        fx = v.x; fy = v.y; fz = v.z;
+        // Направление морды: от центра тела к морде
+        fdx = fx - nearCroc.root.position.x;
+        fdz = fz - nearCroc.root.position.z;
+      }
+      const fl = Math.hypot(fdx, fdz) || 1;
+      fdx /= fl;
+      fdz /= fl;
+      const a = base + 0.35;
+      const ahead = Math.cos(a);
+      const side = Math.sin(a);
+      const r = 2.7 - t * 0.5;
+      px = fx + (fdx * ahead - fdz * side) * r;
+      pz = fz + (fdz * ahead + fdx * side) * r;
+      py = 1.0;
+      lx = fx; ly = fy + 0.04; lz = fz;
+    } else if (shot === 'push') {
+      // Наезд на крокодила от среднего плана к морде
+      const a = Math.atan2(hx - cx, hz - cz) + 0.28;
+      const r = 5.4 - t * 3.1;
+      px = cx + Math.sin(a) * r;
+      pz = cz + Math.cos(a) * r;
+      py = 1.25;
+      lx = cx; ly = 0.95; lz = cz;
+    } else {
+      // Общий план вольера: герой и крокодил в одном кадре
+      const a = base + 0.7 + t * 0.25;
+      px = midx + Math.sin(a) * 12.5;
+      pz = midz + Math.cos(a) * 12.5;
+      py = 5.2;
+      lx = midx; ly = 0.8; lz = midz;
+    }
+    cam.position.set(px, py, pz);
+    cam.lookAt(lx, ly, lz);
+    cam.updateMatrixWorld(true);
+  }
+
+  /** Подпись камеры наблюдения: тёмная плашка снизу по центру, светлый моноширинный текст. */
+  _drawCctvCaption(ctx, w, h) {
+    const text = this._cctvCaption;
+    if (!text) return;
+    try {
+      const k = w / 960;
+      const padX = 18 * k;
+      const padY = 10 * k;
+      const maxW = w - 48 * k;
+      const family = 'ui-monospace, "Consolas", "Courier New", monospace';
+      let fontSize = 22 * k;
+      let lines = [];
+      for (let pass = 0; pass < 6; pass += 1) {
+        ctx.font = `600 ${fontSize}px ${family}`;
+        lines = [];
+        let cur = '';
+        for (const word of String(text).split(/\s+/).filter(Boolean)) {
+          const next = cur ? cur + ' ' + word : word;
+          if (cur && ctx.measureText(next).width > maxW) {
+            lines.push(cur);
+            cur = word;
+          } else {
+            cur = next;
+          }
+        }
+        if (cur) lines.push(cur);
+        if (lines.length <= 2) break;
+        fontSize *= 0.9;
+      }
+      if (!lines.length) return;
+      const lineH = fontSize * 1.25;
+      const textW = Math.max(...lines.map((l) => ctx.measureText(l).width));
+      const plateW = Math.min(w - 24 * k, textW + padX * 2);
+      const plateH = lines.length * lineH + padY * 2 - (lineH - fontSize) * 0.5;
+      const x = (w - plateW) / 2;
+      const y = h - plateH - 20 * k;
+      ctx.save();
+      ctx.fillStyle = 'rgba(8, 10, 14, 0.62)';
+      roundRect(ctx, x, y, plateW, plateH, 6 * k);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(235, 240, 245, 0.94)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `600 ${fontSize}px ${family}`;
+      for (let i = 0; i < lines.length; i += 1) {
+        ctx.fillText(lines[i], w / 2, y + padY + lineH * (i + 0.5));
+      }
+      ctx.restore();
+    } catch {
+      /* подпись не повод ронять кадр */
+    }
+  }
   /** Отрисовать кадр с камеры друга в канвас ролика. Вызывать до основного рендера. */
   capture(dt = CAPTURE_STEP) {
     if (!this.recording || this.paused) return;
@@ -703,12 +970,24 @@ export class ClipRecorder {
     // Камера на лбу героя: наоборот, вид от первого лица с лопатой, тело героя скрыто, друг виден.
     // Видимость возвращаем как была: в начале смены герой виден и так.
     const headMode = this.clipCam === 'head';
+    const cctvMode = this.clipCam === 'cctv';
+    const cineMode = this.clipCam === 'cinema';
+    // Камера кадра: оператор, налобная, статичная наблюдения или кинокамера с супер-ракурсами
+    const cam = headMode
+      ? this.camera
+      : cctvMode
+        ? this._ensureCctvCam()
+        : cineMode
+          ? this._ensureCineCam()
+          : friend.camera;
+    if (!cam) return;
     const nightNow = typeof this.isNight === 'function' ? !!this.isNight() : !!(this.meta && this.meta.night);
     const vmWas = viewmodel.root.visible;
     const friendWas = friend.group.visible;
     const avWas = avatar.group.visible;
     viewmodel.root.visible = headMode;
-    friend.group.visible = headMode;
+    // В наблюдении в кадре и герой, и оператор; в кинокамере — только герой
+    friend.group.visible = headMode || cctvMode;
     avatar.group.visible = !headMode;
     const shadowAuto = renderer.shadowMap.autoUpdate;
     renderer.shadowMap.autoUpdate = false;
@@ -721,7 +1000,6 @@ export class ClipRecorder {
     const scale = Math.min(1, sw / w, sh / h);
     const rw = Math.max(1, Math.floor(w * scale));
     const rh = Math.max(1, Math.floor(h * scale));
-    const cam = headMode ? this.camera : friend.camera;
     const aspect = w / h;
     // В режиме камеры на лбу у основной камеры на время кадра ролика вертикальный aspect:
     // после рендера возвращаем экранный, чтобы основной вид не искажался
@@ -730,6 +1008,8 @@ export class ClipRecorder {
       cam.aspect = aspect;
       cam.updateProjectionMatrix();
     }
+    // Кинокамера ставит очередной супер-ракурс прямо перед рендером кадра
+    if (cineMode) this._updateCineCam(usedDt);
     cam.updateMatrixWorld(true);
     // Ночью в режиме камеры на лбу включаем налобный фонарик на время кадра ролика,
     // а после возвращаем прежнюю видимость: в игре он может гореть и так
@@ -795,6 +1075,10 @@ export class ClipRecorder {
       emissiveZeroed: emissiveWas.length,
       emissiveLit,
       emissiveRestored: 0,
+      // Кто реально попал в кадр: в кинокамере нет друга-оператора, в наблюдении виден и он
+      friendHidden: friend.group.visible === false,
+      avatarShown: avatar.group.visible === true,
+      viewmodelShown: viewmodel.root.visible === true,
       at: typeof performance !== 'undefined' ? performance.now() : 0,
     };
     this._captureProbe = probe;
@@ -827,8 +1111,34 @@ export class ClipRecorder {
     const ctx = this.ctx;
     if (!ctx) return;
 
+    if (cctvMode) {
+      // Камера наблюдения: сырой кадр без монтажа и фейда, только подпись снизу
+      try {
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.filter = 'none';
+        // Кадр ролика отрисован в левом нижнем углу WebGL-канваса, в 2D это полоса [sy, sh]
+        ctx.drawImage(gl, 0, sy, rw, rh, 0, 0, w, h);
+        this._drawCctvCaption(ctx, w, h);
+      } catch {
+        /* кадр не повод ронять запись */
+      }
+      probe.cctvFrames = (probePrev && probePrev.cctvFrames ? probePrev.cctvFrames : 0) + 1;
+      probe.caption = this._cctvCaption || '';
+      const costCctv = (typeof performance !== 'undefined' ? performance.now() : 0) - t0;
+      if (costCctv > 13) this.capInterval = Math.min(CAPTURE_SLOW_STEP, interval * 1.18);
+      else if (costCctv < 5) this.capInterval = Math.max(CAPTURE_STEP, interval * 0.94);
+      return;
+    }
+
     // Монтажные акценты: реплика, импульс и последний удар дают зум-панч, наклон, тряску, глитч и вспышки
     this._fxT += usedDt;
+    // Проба кинокамеры: сколько кадров снято и какие планы уже были
+    if (cineMode) {
+      probe.cineFrames = (probePrev && probePrev.cineFrames ? probePrev.cineFrames : 0) + 1;
+      probe.cineShot = this._cineShot;
+      probe.cineShots = this._cineShotsSeen ? this._cineShotsSeen.slice() : [];
+    }
     this._frame += 1;
     this._hitT += usedDt;
     const line = this._line;
@@ -861,7 +1171,7 @@ export class ClipRecorder {
       (pulse > 0.2 ? Math.sin(this._fxT * 37) * 0.008 * pulse : 0);
     // Телефон оператора: зум, расфокус при перефокусировке, авто-баланс белого и авто-экспозиция.
     // В режиме камеры на лбу героя этих эффектов нет: там своя камера с налобным фонариком
-    const phone = !headMode && friend ? friend : null;
+    const phone = !headMode && !cineMode && friend ? friend : null;
     const refocusK = phone && typeof phone.refocusK === 'number' ? clamp(phone.refocusK, 0, 1) : 0;
     const wb = phone && typeof phone.wb === 'number' ? clamp(phone.wb, -1, 1) : 0;
     const ae = phone && typeof phone.ae === 'number' ? clamp(phone.ae, 0.8, 1.4) : 1;
@@ -1409,6 +1719,8 @@ export class ClipRecorder {
    * Без подписи «оператор»: голос за кадром читается сам по себе, как в коротких видео.
    */
   _drawLine(ctx, w, h) {
+    // В наблюдении и кинокамере субтитры оператора не рисуются
+    if (this.clipCam === 'cctv' || this.clipCam === 'cinema') return;
     const line = this._line;
     if (!line) return;
     // Время субтитра идёт по стенным часам, как и звук в WebAudio: даже если кадры записи

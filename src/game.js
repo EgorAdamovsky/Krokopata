@@ -3677,6 +3677,11 @@ export class Game {
   //  ДРУГ-ОПЕРАТОР И РОЛИК ДЛЯ TIKTOK
   // ============================================================
 
+  /** Идёт ли запись по законам игры: в кинокамере ролик пишется, но слоу-мо и QTE работают как в обычной игре. */
+  recLive() {
+    return !!(this.recorder && this.recorder.recording && this.recorder.clipCam !== 'cinema');
+  }
+
   /** Передать в монтаж ролика импульс: вид события (kind) задаёт стикер, мем и силу глитча. */
   clipPulse(amount = 0.6, color = '#ffe600', kind = '') {
     if (this.recorder && this.recorder.recording && typeof this.recorder.pulse === 'function') {
@@ -3731,6 +3736,8 @@ export class Game {
           shift: this.shift,
           name: SHIFT_NAMES[(this.shift - 1) % SHIFT_NAMES.length],
           night: this.night,
+          mode: this.gameMode,
+          weather: this.weather,
         });
       }
     }
@@ -5463,7 +5470,7 @@ export class Game {
    *  крокодил идёт в реальном времени, без заморозки в выпаде. */
   handleWindup(croc) {
     if (this.mode !== 'playing') return;
-    const recNow = !!(this.recorder && this.recorder.recording);
+    const recNow = this.recLive();
     if (!recNow) return;
     if (this.qte || this.slowmoCd > 0) return;
     if (!this.lungeThreatens(croc)) return;
@@ -5472,7 +5479,7 @@ export class Game {
 
   /** Запуск QTE на крокодиле: слоу-мо, камера, полоса (в записи — с замаха, без замедления). */
   beginLungeQte(croc) {
-    const recNow = !!(this.recorder && this.recorder.recording);
+    const recNow = this.recLive();
     if (recNow) {
       // В записи с оператора замедления и вспышек слоу-мо нет: только короткая пауза
       this.slowmoCd = 0.35;
@@ -5496,7 +5503,7 @@ export class Game {
   /** Бросок крокодила вблизи: время почти встаёт, камера наезжает, чтобы игрок успел среагировать. */
   handleLunge(croc) {
     if (this.mode !== 'playing') return;
-    const recNow = !!(this.recorder && this.recorder.recording);
+    const recNow = this.recLive();
     // QTE на этого крокодила уже открыто (в записи — ещё на замахе): второй раз не запускаем
     if (this.qte && this.qte.croc === croc) return;
     if (!this.lungeThreatens(croc)) return;
@@ -5512,7 +5519,7 @@ export class Game {
 
   /** Очередь выпадов: отцепляет тех, кто уже не опасен, и запускает QTE следующему. */
   updateQteQueue() {
-    if (this.recorder && this.recorder.recording) {
+    if (this.recLive()) {
       if (this._qtePending.length) this._qtePending.length = 0;
       return;
     }
@@ -5599,7 +5606,7 @@ export class Game {
   startQte(croc) {
     const d = this.dom;
     if (!d.qteOverlay) return;
-    const recNow = !!(this.recorder && this.recorder.recording);
+    const recNow = this.recLive();
     this.qte = {
       croc,
       // В записи QTE идёт в реальном времени: с замаха, без слоу-мо и заморозки крокодила
@@ -6300,11 +6307,11 @@ export class Game {
       // В обычной игре крокодил замирает только пока горит первая полоса: потом мир
       // и так в слоу-мо. В записи с оператора не замораживаем никого: QTE открывается
       // с замаха, и выпад с укусом/промахом идёт в реальном времени
-      const recNow = !!(this.recorder && this.recorder.recording);
+      const recNow = this.recLive();
       const hold = !recNow && this.qte.phase === 1 && qst === 'bar';
       if (hold) holdLunge.add(this.qte.croc);
     }
-    if (!(this.recorder && this.recorder.recording)) {
+    if (!this.recLive()) {
       for (const c of this._qtePending) holdLunge.add(c);
     }
     const ctx = {
@@ -6325,7 +6332,7 @@ export class Game {
       // В записи QTE открывается только на замахе, поэтому замах без реальной угрозы
       // запрещён: иначе крокодил замахивается «в пустоту» без полосы, а потом герой
       // сам шагает в пасть, и увернуться уже нечем.
-      windupThreat: (this.recorder && this.recorder.recording) ? (c) => this.lungeThreatens(c) : null,
+      windupThreat: this.recLive() ? (c) => this.lungeThreatens(c) : null,
       allowAggro: this.crocGrace <= 0,
       // Режим яиц: стражи гнезда спят крепко и не просыпаются от близости героя
       eggs: this.mode === 'playing' && this.gameMode === 'eggs',
@@ -7289,10 +7296,11 @@ export class Game {
     }
   }
 
-  /** Выбор камеры ролика из localStorage: 'operator' или 'head'. */
+  /** Выбор камеры ролика из localStorage: 'operator', 'head', 'cctv' или 'cinema'. */
   loadClipCam() {
     try {
-      return localStorage.getItem(CLIP_CAM_KEY) === 'head' ? 'head' : 'operator';
+      const v = localStorage.getItem(CLIP_CAM_KEY);
+      return v === 'head' || v === 'cctv' || v === 'cinema' ? v : 'operator';
     } catch {
       return 'operator';
     }
@@ -7306,26 +7314,32 @@ export class Game {
     }
   }
 
-  /** Переключить камеру ролика: 'operator' (со стороны) или 'head' (на лбу героя). */
+  /** Переключить камеру ролика: 'operator', 'head', 'cctv' или 'cinema'. */
   setClipCam(mode) {
-    this.clipCam = mode === 'head' ? 'head' : 'operator';
+    this.clipCam = mode === 'head' || mode === 'cctv' || mode === 'cinema' ? mode : 'operator';
     this.saveClipCam();
     if (this.recorder && typeof this.recorder.setClipCam === 'function') this.recorder.setClipCam(this.clipCam);
     this.updateClipCamBtn();
   }
 
   toggleClipCam() {
-    this.setClipCam(this.clipCam === 'head' ? 'operator' : 'head');
+    // Цикл по доступным ракурсам: в селфи налобная камера пропускается
+    const order = ['operator', 'head', 'cctv', 'cinema'];
+    const avail = order.filter((id) => this.isClipCamAvailable(id));
+    const cur = avail.indexOf(this.clipCam);
+    this.setClipCam(avail[(cur + 1) % avail.length] || 'operator');
     return this.clipCam;
   }
 
-  /** Выбор камеры ролика на титуле: две карточки, как у режимов, выбор запоминается. */
+  /** Выбор камеры ролика на титуле: карточки ракурсов, как у режимов, выбор запоминается. */
   renderClipCamPicker() {
     const box = this.dom && this.dom.clipCamPicker;
     if (!box) return;
     const opts = [
       { id: 'operator', label: TEXTS.title.clipCamOperator },
       { id: 'head', label: TEXTS.title.clipCamHead },
+      { id: 'cctv', label: TEXTS.title.clipCamCctv },
+      { id: 'cinema', label: TEXTS.title.clipCamCinema },
     ];
     if (box.children.length !== opts.length) {
       box.replaceChildren();
@@ -8121,7 +8135,7 @@ export class Game {
     if (this.mode === 'dying') {
       this.deathT += realDt;
       // Запись с оператора идёт в реальном времени: в ней нет даже слоу-мо смертельного отлёта
-      const recDie = !!(this.recorder && this.recorder.recording);
+      const recDie = this.recLive();
       // Слоу-мо отлёта: полёт и крокодилы рядом идут в замедленном темпе, пока герой в воздухе
       if (this.hitSlow > 0) this.hitSlow = Math.max(0, this.hitSlow - realDt);
       const deathSimDt = realDt * (!recDie && this.hitSlow > 0 ? BITE_SLOW_SCALE : 1);
@@ -8207,7 +8221,7 @@ export class Game {
     // Запись ролика с оператора идёт в реальном времени: ни слоу-мо, ни стоп-кадров,
     // ни прочих нереальных замедлений в ней быть не должно (в селфи записи нет,
     // поэтому там замедление остаётся)
-    const recNow = !!(this.recorder && this.recorder.recording);
+    const recNow = this.recLive();
     // Замедление в момент броска крокодила
     let slowActive = false;
     if (recNow) {

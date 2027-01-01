@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import './runStudio.css';
-import { ARENA, SLOWMO, SHOVEL, SAND, clamp, wrapAngle, isNightWeather, ALL_WEATHERS, NIGHT_WEATHERS, weatherForMode } from './config.js';
+import { ARENA, SLOWMO, SHOVEL, SAND, clamp, wrapAngle, isNightWeather, ALL_WEATHERS, NIGHT_WEATHERS, NIGHT, BOSS_RULES, weatherForMode } from './config.js';
 import { OP_MIN_DIST } from './friend.js';
 import { createRunBot } from './runBot.js';
 import { TEXTS } from './texts.js';
@@ -205,7 +205,7 @@ function setupLunge(rs, S, croc, opts = {}) {
   const cz = hz - Math.cos(attYaw) * dist;
   // В записи ролика замедления нет, поэтому QTE открывается ещё на замахе, а крокодил
   // сам доходит до выпада в реальном времени; без записи (селфи) — как раньше, с выпада
-  const recNow = !!(g.recorder && g.recorder.recording);
+  const recNow = g.recLive ? g.recLive() : !!(g.recorder && g.recorder.recording);
   const windupQte = !!(qte && recNow);
   setupCrocAt(g, c, cx, cz, attYaw, {
     state: windupQte ? 'windup' : 'lunge',
@@ -1710,6 +1710,286 @@ const SCENARIOS = [
       ];
     },
   },
+  {
+    id: 'boss-gena-mouth', group: 'Смены', mode: 'normal', title: 'Босс Гена: песок и говно только в открытую пасть',
+    desc: 'Гена не берётся ни лопатой, ни брызгами мимо пасти, ни контратакой. Песок в пасть снимает 2 HP, говно — 3 HP; от одного броска босс не убегает.',
+    view: 'orbit', cam: { yaw: 0.8, radius: 6.2, pitch: 0.26 }, dur: 0.6,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 3);
+      const c = g.crocs.find((x) => x && x.bossId === 'gena') || g.crocs[0];
+      spreadOthers(g, c);
+      for (const x of g.crocs || []) if (x !== c) { x.sleepy = true; x.photoPacified = true; }
+      resetCombat(g);
+      setupCrocAt(g, c, 0, 6, 0, { state: 'idle', attackCooldown: 999, noFlee: true, sleepy: false });
+      const p = g.player;
+      p.x = 0; p.z = 12; p.yaw = 0; p.pitch = -0.07;
+      rs.mainCroc = c;
+      const d = rs.data;
+      d.c = c;
+      d.isGena = !!(c.isBoss && c.sandMouthOnly && c.bossId === 'gena');
+      d.shovelReason = c.shovelBlockedReason ? c.shovelBlockedReason() : '';
+      d.shovelImmune = !!(c.shovelImmune && c.shovelImmune());
+      d.counterImmune = !!(c.counterImmune && c.counterImmune());
+      d.sandFaceReason = c.sandFaceBlockedReason ? c.sandFaceBlockedReason() : '';
+      d.hp0 = c.hp;
+      const r1 = c.sandInMouth(false);
+      d.r1 = { dmg: (r1 && r1.dmg) || 0, fled: !!(r1 && r1.fled), blocked: !!(r1 && r1.blocked) };
+      d.hp1 = c.hp;
+      const r2 = c.sandInMouth(true);
+      d.r2 = { dmg: (r2 && r2.dmg) || 0, fled: !!(r2 && r2.fled), blocked: !!(r2 && r2.blocked) };
+      d.hp2 = c.hp;
+      const face = c.sandFace(0, 0, { dmg: 5 });
+      d.faceBlocked = !!(face && face.blocked && face.blockReason === 'gena');
+      d.hpFace = c.hp;
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const c = rs.data.c;
+      if (c) { c.attackCooldown = 999; c.noFlee = true; }
+      g.keys.w = false; g.keys.a = false; g.keys.s = false; g.keys.d = false;
+    },
+    ended(rs) { return rs.t >= 0.45; },
+    checks(rs) {
+      const d = rs.data;
+      const G = BOSS_RULES.gena;
+      return [
+        chk('Это босс Гена (только пасть)', d.isGena === true, `bossId=${d.c ? d.c.bossId : '—'}, sandMouthOnly=${d.c ? !!d.c.sandMouthOnly : false}`),
+        chk('Лопата и контратака не берут', d.shovelReason === 'gena' && d.shovelImmune === true && d.counterImmune === true, `лопата=${d.shovelReason || '—'}, immune=${d.shovelImmune}, counterImmune=${d.counterImmune}`),
+        chk('Брызги мимо пасти отскакивают', d.sandFaceReason === 'gena' && d.faceBlocked === true && d.hpFace === d.hp2, `причина=${d.sandFaceReason || '—'}, blocked=${d.faceBlocked}, HP ${d.hp2} → ${d.hpFace}`),
+        chk('Песок в пасть снимает 2 HP', d.r1.dmg === G.sandMouthDamage && d.hp0 - d.hp1 === G.sandMouthDamage && d.r1.fled === false, `урон ${d.r1.dmg}, HP ${d.hp0} → ${d.hp1}, сбежал=${d.r1.fled}`),
+        chk('Говно в пасть снимает 3 HP', d.r2.dmg === G.poopMouthDamage && d.hp1 - d.hp2 === G.poopMouthDamage && d.r2.fled === false, `урон ${d.r2.dmg}, HP ${d.hp1} → ${d.hp2}, сбежал=${d.r2.fled}`),
+        chk('Гена жив после двух бросков', d.hp2 > 0, `HP ${d.hp2}`),
+      ];
+    },
+  },
+  {
+    id: 'night-noise', group: 'Смены', mode: 'normal', title: 'Ночь: шум будит спящего в радиусе шага, потом погоня',
+    desc: 'Спящий крокодил не слышит шум дальше NIGHT.noiseStep: остаётся спать. Шум ближе радиуса поднимает его: сначала просыпается (stir), через stirTime бросается в погоню.',
+    view: 'orbit', cam: { yaw: 0.85, radius: 6.0, pitch: 0.3 }, dur: 2.6,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      setWeather(g, 'night');
+      const c = g.crocs[0];
+      spreadOthers(g, c);
+      for (const x of g.crocs || []) if (x !== c) { x.sleepy = true; x.photoPacified = true; }
+      resetCombat(g);
+      setupCrocAt(g, c, 0, 8, 0, { state: 'idle', attackCooldown: 999, noFlee: true, sleepy: true });
+      const p = g.player;
+      p.x = 0; p.z = 15; p.yaw = 0; p.pitch = -0.07;
+      g.crocGrace = 0;
+      rs.mainCroc = c;
+      Object.assign(rs.data, { c, farState: null, nearState: null, nearAt: null, chaseAt: null, chaseAfter: null, sawStir: false });
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const d = rs.data;
+      const c = d.c;
+      if (!c) return;
+      g.crocGrace = 0;
+      g.keys.w = false; g.keys.a = false; g.keys.s = false; g.keys.d = false;
+      c.attackCooldown = 999;
+      if (d.farAt == null && rs.t >= 0.15) {
+        d.farAt = rs.t;
+        // Точка шума в 4.0 м от крокодила: дальше радиуса шага 3.4 м — он не должен очнуться
+        g.emitNoise(0, 4.0, NIGHT.noiseStep);
+        d.farState = c.state;
+      }
+      if (d.farAt != null && d.nearAt == null && rs.t >= d.farAt + 0.15) {
+        d.nearAt = rs.t;
+        // Точка шума в 3.0 м: ближе радиуса шага — крокодил должен насторожиться
+        g.emitNoise(0, 5.0, NIGHT.noiseStep);
+        d.nearState = c.state;
+      }
+      if (c.state === 'stir') d.sawStir = true;
+      if (c.state === 'chase' && d.chaseAt == null && d.nearAt != null) {
+        d.chaseAt = rs.t;
+        d.chaseAfter = rs.t - d.nearAt;
+      }
+    },
+    ended(rs) { return rs.data.chaseAt != null && rs.t - rs.data.chaseAt >= 0.15; },
+    checks(rs, S) {
+      const g = S.game;
+      const d = rs.data;
+      const c = d.c;
+      return [
+        chk('Наступила ночь', g.night === true && g.weather === 'night', `night=${g.night}, weather=${g.weather}`),
+        chk('Дальний шум не разбудил', d.farState === 'idle', `после шума в 4.0 м: state=${d.farState}`),
+        chk('Шум ближе радиуса поднял крокодила', d.nearState === 'stir' && d.sawStir === true, `после шума в 3.0 м: state=${d.nearState}, stir=${d.sawStir}`),
+        chk('Через stirTime крокодил бросился в погоню', d.chaseAt != null && d.chaseAfter >= NIGHT.stirTime * 0.8 && d.chaseAfter <= NIGHT.stirTime + 0.4, `погоня через ${d.chaseAfter == null ? '—' : d.chaseAfter.toFixed(2)} с (stirTime ${NIGHT.stirTime})`),
+        chk('Герой не укушен', (rs.player.hpMin ?? 99) >= (rs.player.hpStart ?? 0) && (!c || c.state !== 'lunge'), `HP ${rs.player.hpStart} → ${rs.player.hpLast}, state=${c ? c.state : '—'}`),
+      ];
+    },
+  },
+  {
+    id: 'selfie-silent-steps', group: 'Селфи', mode: 'selfie', title: 'Селфи: шаги героя бесшумны, спящий не просыпается',
+    desc: 'Ночное селфи: герой обходит спящего крокодила по кругу в паре метров. Шаги в селфи не излучают шум, спящий не просыпается, QTE и укусов нет.',
+    view: 'orbit', cam: { yaw: 0.9, radius: 5.6, pitch: 0.34 }, dur: 6,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      setWeather(g, 'night');
+      const c = setupSelfie(rs, S);
+      if (!c) return;
+      for (const x of g.crocs || []) if (x !== c) { x.sleepy = true; x.photoPacified = true; }
+      g.crocGrace = 999;
+      const p = g.player;
+      // Герой на окружности вокруг спящего, лицом по касательной — как при обходе
+      p.x = c.x + 2.65;
+      p.z = c.z;
+      p.yaw = Math.atan2(-(p.z - c.z), (p.x - c.x));
+      if (!g.__noiseOrig) {
+        g.__noiseOrig = g.emitNoise;
+        g.emitNoise = function (x, z, radius, ...rest) {
+          const pr = g.__noiseProbe;
+          if (pr) {
+            pr.all += 1;
+            if (Math.abs(radius - NIGHT.noiseStep) < 0.05) pr.step += 1;
+          }
+          return g.__noiseOrig.call(g, x, z, radius, ...rest);
+        };
+      }
+      g.__noiseProbe = { all: 0, step: 0 };
+      Object.assign(rs.data, {
+        c, wakeAt: null, wakeState: '', qteSeen: false, path: 0, px: null, pz: null,
+        minR: 99, maxR: 0, walkUntil: 5.0, R: 2.9, look: 0.42,
+      });
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const d = rs.data;
+      const p = g.player;
+      const c = d.c;
+      if (!c || !p) return;
+      g.crocGrace = 999;
+      g.keys.a = false; g.keys.s = false; g.keys.d = false;
+      if (!d.wakeAt && !c.isSleeping()) { d.wakeAt = rs.t; d.wakeState = c.state; }
+      if (g.qte && !d.qteSeen) d.qteSeen = true;
+      const r = Math.hypot(p.x - c.x, p.z - c.z);
+      if (rs.t > 0.05 && rs.t <= d.walkUntil + 0.05) { d.minR = Math.min(d.minR, r); d.maxR = Math.max(d.maxR, r); }
+      if (d.px != null) d.path += Math.hypot(p.x - d.px, p.z - d.pz);
+      d.px = p.x; d.pz = p.z;
+      if (rs.t <= d.walkUntil) {
+        const ang = Math.atan2(p.x - c.x, p.z - c.z);
+        const la = ang + d.look;
+        const tx = c.x + Math.sin(la) * d.R;
+        const tz = c.z + Math.cos(la) * d.R;
+        p.yaw = Math.atan2(-(tx - p.x), -(tz - p.z));
+        p.pitch = -0.07;
+        g.keys.w = true;
+      } else {
+        g.keys.w = false;
+      }
+    },
+    ended(rs) { return rs.t >= 5.1; },
+    checks(rs, S) {
+      const g = S.game;
+      const d = rs.data;
+      const c = d.c;
+      const pr = g.__noiseProbe || { all: 0, step: 0 };
+      return [
+        chk('Режим селфи и ночь', g.gameMode === 'selfie' && g.night === true, `gameMode=${g.gameMode}, night=${g.night}`),
+        chk('Спящий не проснулся от шагов рядом', d.wakeAt == null && !!c && c.isSleeping(), `wakeAt=${d.wakeAt == null ? '—' : d.wakeAt.toFixed(2) + ' с (' + d.wakeState + ')'}, state=${c ? c.state : '—'}, sleepy=${c ? c.sleepy : '—'}`),
+        chk('Герой реально обошёл крокодила по кругу', d.path >= 15 && d.minR >= 2.2 && d.maxR <= 3.1, `путь ${d.path.toFixed(1)} м, радиус ${d.minR.toFixed(2)}–${d.maxR.toFixed(2)} м`),
+        chk('Шаги в селфи не излучают шум', pr.step === 0, `вызовов шума шага: ${pr.step} (всего emitNoise: ${pr.all})`),
+        chk('QTE и укусов нет', d.qteSeen === false && (rs.player.hpMin ?? 99) >= (rs.player.hpStart ?? 0), `QTE=${d.qteSeen}, HP ${rs.player.hpStart} → ${rs.player.hpLast}`),
+      ];
+    },
+  },
+  {
+    id: 'cctv-raw', group: 'Ракурсы', mode: 'normal', clipCam: 'cctv', title: 'Камера наблюдения: сырой горизонтальный кадр с подписью',
+    desc: 'Ролик пишется с неподвижной камеры наблюдения: горизонтальный кадр 16:9 без монтажа — стикеров, конфетти, эмодзи, вспышек и субтитров оператора нет. Снизу одна подпись камеры, она не меняется за ролик. Запись идёт в реальном времени.',
+    view: 'orbit', cam: { yaw: 0.78, radius: 5.6, pitch: 0.26 }, dur: 4.2,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      const c = setupLunge(rs, S, g.crocs[0], { dist: 2.8, attYaw: 0, facing: 'toward', qte: true });
+      rs.data.c = c;
+      rs.data.probed = false;
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const rec = g.recorder;
+      const c = rs.data.c;
+      if (c) { c.attackCooldown = 999; c.noFlee = true; }
+      if (!rs.data.probed && rs.t >= 0.35 && rec && rec.recording) {
+        rs.data.probed = true;
+        // Пытаемся устроить монтаж и реплику: камера наблюдения должна всё это отбросить
+        rec.pulse(1.1, '#ff2d55', 'crit');
+        rec.pulse(0.9, '#ffe600', 'win');
+        rec.showLine('Проверка субтитра оператора', '', 1.2);
+        rs.data.lineNull = rec._line === null;
+      }
+    },
+    ended(rs, S) { return (rs.qte.counterHit && !S.game.qte && rs.t > 1.8) || rs.t >= 4.0; },
+    checks(rs, S) {
+      const g = S.game;
+      const d = rs.data;
+      const rec = g.recorder;
+      return [
+        chk('Ракурс — камера наблюдения', g.clipCam === 'cctv' && !!rec && rec.clipCam === 'cctv', `clipCam=${g.clipCam}, recorder=${rec ? rec.clipCam : '—'}`),
+        chk('Сырые кадры идут в ролик в реальном времени', rs.probe.cctvFrames > 10 && rs.probe.captures > 10 && rs.rec.frames > 10, `кадров наблюдения ${rs.probe.cctvFrames}, захватов ${rs.probe.captures}, кадров записи ${rs.rec.frames}`),
+        chk('Подпись камеры есть и не меняется', (d.cctvCaption || '').length > 5 && d.cctvCaptionChanged !== true, `подпись «${d.cctvCaption || '—'}», менялась=${d.cctvCaptionChanged === true}`),
+        chk('Субтитр оператора подавлен', d.probed === true && d.lineNull === true && !!rec && rec._line === null, `проверено=${d.probed}, lineNull=${d.lineNull}, _line=${rec && rec._line ? 'есть' : 'нет'}`),
+        chk('Монтажа нет: ни стикеров, ни конфетти, ни эмодзи, ни вспышек', !!rec && rec._stamps.length === 0 && rec._confetti.length === 0 && (rec._emojiBursts || []).length === 0 && (rs.probe.flashMax || 0) === 0, `стикеров ${rec ? rec._stamps.length : '—'}, конфетти ${rec ? rec._confetti.length : '—'}, эмодзи ${rec ? (rec._emojiBursts || []).length : '—'}, вспышка ${rs.probe.flashMax || 0}`),
+        chk('Кадр горизонтальный 16:9', !!rec && rec.w > rec.h && rec.w / rec.h > 1.7, rec ? `${rec.w}×${rec.h}` : '—'),
+        chk('Запись без слоу-мо и стоп-кадров', rs.rec.frames > 0 && rs.rec.slowFrames === 0 && rs.rec.freezeFrames === 0 && rs.rec.minRatio > 0.999, `слоу-кадров ${rs.rec.slowFrames}, стоп-кадров ${rs.rec.freezeFrames}, min ratio ${Number.isFinite(rs.rec.minRatio) ? rs.rec.minRatio.toFixed(3) : '—'}`),
+      ];
+    },
+  },
+  {
+    id: 'cinema-cuts', group: 'Ракурсы', mode: 'normal', clipCam: 'cinema', title: 'Кинокамера: супер-ракурсы, слоу-мо и QTE как в жизни, без субтитров',
+    desc: 'Ролик снимается кинокамерой: планы сменяются каждые ~1.7 с (низ, облёт, кран, морда, наезд, общий). Запись идёт, но игра работает как обычно: QTE со слоу-мо и контратакой, монтажные стикеры остаются. Друг-оператор и вид от первого лица в кадр не попадают, субтитры оператора подавлены.',
+    view: 'orbit', cam: { yaw: 0.78, radius: 5.6, pitch: 0.26 }, dur: 6.6,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      const c = setupLunge(rs, S, g.crocs[0], { dist: 2.8, attYaw: 0, facing: 'toward', qte: true });
+      rs.data.c = c;
+      rs.data.probedLine = false;
+      rs.data.pulseOk = false;
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const rec = g.recorder;
+      const c = rs.data.c;
+      if (c) { c.attackCooldown = 999; c.noFlee = true; }
+      if (!rec || !rec.recording) return;
+      if (!rs.data.probedLine && rs.t >= 0.3) {
+        rs.data.probedLine = true;
+        rec.showLine('Проверка субтитра оператора', '', 1.2);
+        rs.data.lineNull = rec._line === null;
+      }
+      if (!rs.data.pulseOk && rs.t >= 0.45) {
+        rs.data.pulseOk = true;
+        const seq0 = rec._hitSeq || 0;
+        const st0 = rec._stamps ? rec._stamps.length : 0;
+        g.clipPulse(1.0, '#ffe600', 'crit');
+        rs.data.stickerAdded = (rec._hitSeq || 0) > seq0 && (rec._stamps ? rec._stamps.length : 0) >= Math.min(1, st0 + 1);
+      }
+    },
+    ended(rs, S) { return (rs.qte.counterHit && !S.game.qte && rs.t >= 5.3) || rs.t >= 6.5; },
+    checks(rs, S) {
+      const g = S.game;
+      const d = rs.data;
+      const rec = g.recorder;
+      const out = lungeQteChecks(rs, S);
+      const shots = rs.probe.cineShots || [];
+      out.unshift(
+        chk('Ракурс — кинокамера', g.clipCam === 'cinema' && !!rec && rec.clipCam === 'cinema', `clipCam=${g.clipCam}, recorder=${rec ? rec.clipCam : '—'}`),
+        chk('Игра идёт как обычно: слоу-мо сохраняется', g.recLive() === false && rs.slow.frames > 0, `recLive=${g.recLive()}, кадров слоу-мо ${rs.slow.frames}, супер ${rs.slow.superFrames}`),
+      );
+      out.push(
+        chk('Планы кинокамеры сменяются', rs.probe.cineFrames > 0 && shots.length >= 3 && new Set(shots).size > 1, `кадров ${rs.probe.cineFrames}, планы: ${shots.join(', ') || '—'}, последний ${rs.probe.cineShot || '—'}`),
+        chk('Субтитры оператора подавлены', d.probedLine === true && d.lineNull === true && !!rec && rec._line === null, `проверено=${d.probedLine}, lineNull=${d.lineNull}, _line=${rec && rec._line ? 'есть' : 'нет'}`),
+        chk('Монтажный импульс остался на месте', d.pulseOk === true && d.stickerAdded === true && (rs.probe.flashMax || 0) > 0, `pulse=${d.pulseOk}, стикер=${d.stickerAdded}, макс. засветка ${(rs.probe.flashMax || 0).toFixed(3)}`),
+        chk('В кадре только герой без друга-оператора и вида от первого лица', rs.probe.friendHidden === true && rs.probe.avatarShown === true && rs.probe.viewmodelShown === false, `друг скрыт=${rs.probe.friendHidden}, герой виден=${rs.probe.avatarShown}, viewmodel=${rs.probe.viewmodelShown}`),
+        chk('Кадры ролика захватываются без записи по законам игры', rs.probe.cineFrames > 0 && rs.probe.captures > 0 && rs.rec.frames === 0, `кадров кинокамеры ${rs.probe.cineFrames}, захватов ${rs.probe.captures}, кадров записи ${rs.rec.frames}`),
+      );
+      return out;
+    },
+  },
 ];
 
 // ============================================================
@@ -2386,7 +2666,7 @@ export class RunStudio {
       rec: { frames: 0, slowFrames: 0, freezeFrames: 0, hitStopFrames: 0, minRatio: Infinity, maxRatio: 0 },
       slow: { frames: 0, superFrames: 0, minRatio: Infinity },
       dyingSlowFrames: 0,
-      probe: { captures: 0, rawFrames: 0, ringsHidden: 0, markersHidden: 0, emissiveZeroed: 0, emissiveLit: 0, emissiveRestored: 0 },
+      probe: { captures: 0, rawFrames: 0, ringsHidden: 0, markersHidden: 0, emissiveZeroed: 0, emissiveLit: 0, emissiveRestored: 0, cctvFrames: 0, caption: '', cineFrames: 0, cineShot: '', cineShots: [], friendHidden: null, avatarShown: null, viewmodelShown: null },
       qte: {
         seen: false, phase2: false, dodged: null, failed: false, miss: false, counterHit: false,
         swing: false, hold: false, earlyTried: false, earlyDone: false,
@@ -2429,6 +2709,9 @@ export class RunStudio {
     if (g.stats) for (const k of Object.keys(g.stats)) if (typeof g.stats[k] === 'number') g.stats[k] = 0;
     g.gameMode = sc.mode || 'normal';
     if (typeof g.renderModePicker === 'function') g.renderModePicker();
+    // Камера ролика задаётся сценарием до setup: запись стартует уже с нужным ракурсом
+    g.clipCam = sc.clipCam || 'operator';
+    if (g.recorder && typeof g.recorder.setClipCam === 'function') g.recorder.setClipCam(g.clipCam);
     const rs = this.#makeRs(sc);
     this.rs = rs;
     this.paused = false;
@@ -2698,6 +2981,21 @@ export class RunStudio {
         rs._probePrev = probe.frames;
       }
       if (probe.flashMax) rs.probe.flashMax = Math.max(rs.probe.flashMax || 0, probe.flashMax);
+      if (probe.cctvFrames) rs.probe.cctvFrames = Math.max(rs.probe.cctvFrames || 0, probe.cctvFrames);
+      if (probe.caption) {
+        if (!rs.data.cctvCaption) rs.data.cctvCaption = probe.caption;
+        else if (rs.data.cctvCaption !== probe.caption) rs.data.cctvCaptionChanged = true;
+        rs.probe.caption = probe.caption;
+      }
+      if (probe.cineFrames) rs.probe.cineFrames = Math.max(rs.probe.cineFrames || 0, probe.cineFrames);
+      if (probe.cineShot) rs.probe.cineShot = probe.cineShot;
+      if (Array.isArray(probe.cineShots)) {
+        if (!Array.isArray(rs.probe.cineShots)) rs.probe.cineShots = [];
+        for (const sh of probe.cineShots) if (!rs.probe.cineShots.includes(sh)) rs.probe.cineShots.push(sh);
+      }
+      if (probe.friendHidden !== undefined) rs.probe.friendHidden = probe.friendHidden;
+      if (probe.avatarShown !== undefined) rs.probe.avatarShown = probe.avatarShown;
+      if (probe.viewmodelShown !== undefined) rs.probe.viewmodelShown = probe.viewmodelShown;
       const strongNow = probe.strongFrames || 0;
       if (strongNow > (rs._strongPrev || 0)) rs.probe.strongFrames = (rs.probe.strongFrames || 0) + (strongNow - (rs._strongPrev || 0));
       rs._strongPrev = strongNow;

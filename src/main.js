@@ -74,9 +74,11 @@ async function boot() {
   const studio = new Studio(game);
   const runs = new RunStudio(game);
   // Пространственный звук: в обычной игре слушатель — камера игрока,
-  // в записи с оператора — камера друга-оператора (та, что пишется в клип)
+  // в записи — та камера ролика, которая реально пишется в клип
   sound.setListenerSource(() => (
-    recorder.recording && recorder.clipCam !== 'head' ? friend.camera : camera
+    recorder.listenerCamera ? recorder.listenerCamera() : (
+      recorder.recording && recorder.clipCam !== 'head' ? friend.camera : camera
+    )
   ));
 
   // Размер берём у самой сцены (#app прибит к видимому окну через 100dvh),

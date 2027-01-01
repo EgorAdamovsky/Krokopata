@@ -2438,3 +2438,24 @@ pm run build ок (3.81 с, предупреждение о размере ча�
 
 Не проверено: звук на слух, реальный телефон/GPU, живой GitHub Pages.
 
+
+### Заметка 86: камера наблюдения и кинокамера в ролике, 5 новых сценариев студии (01.01.2027)
+
+Ракурсы ролика (`clipCam` в `game.js`): `'operator'` (по умолчанию), `'head'`, `'cctv'`, `'cinema'`; выбор `renderClipCamPicker`, `loadClipCam`/`setClipCam`/`toggleClipCam`. Студия в `select()` ставит `g.clipCam = sc.clipCam || 'operator'` и `recorder.setClipCam` до setup; `openStudio` сохраняет и возвращает прежний ракурс.
+
+- **Камера наблюдения (`cctv`)** (`src/clip.js`): статичная `THREE.PerspectiveCamera` `_cctvCam` (fov 62, angle -0.72, radius 20.9, y 4.4, lookAt (0,1,-0.5)), горизонтальный кадр 960×540 (small 640×360). Сырой кадр без монтажа: `pulse()` в cctv ничего не делает, `_onEdit`/`showLine`/`_drawLine` подавлены. Одна подпись снизу (`_drawCctvCaption`), выбирается один раз в `start()` из `TEXTS.clip.cctv` (neutral + weather + shift) по хэшу `mode|shift|weather`. Запись real-time (`recLive()` true), в кадре friend и avatar, viewmodel скрыт. Звук слушает `_cctvCam` (`listenerCamera()` в `clip.js`, `sound.setListenerSource` в `main.js`).
+- **Кинокамера (`cinema`)**: `recLive() = !!(recorder.recording && recorder.clipCam !== 'cinema')` — ролик идёт, но игра работает как обычно: QTE, слоу-мо, контратака остаются. `_cineCam` + `CINE_SHOTS = ['low','orbit','crane','croc','push','wide']`, `CINE_SHOT_DUR = 1.7`; `_updateCineCam(usedDt)` перед `cam.updateMatrixWorld`. На смене плана `_cineShotSeq++`, `_pulse += 0.2`, `_cineShotsSeen.push(id)`. Монтажные эффекты остаются, реплики оператора подавлены; в кадре только герой (friend скрыт, avatar виден, viewmodel скрыт), звук с `_cineCam`.
+- **План «морда» (`croc`)** привязан к `getFaceWorld()` морды крокодила: камера снаружи, впереди-сбоку (`base + 0.35`, r 2.7 → 2.2, y 1.0), смотрит в морду. До этого камера стояла в 1.75 м от центра крокодила и оказывалась внутри тела — на кадре была спина вплотную (видно по скриншотам канваса рекордера).
+- Исправлен баг `capture()` в cctv-ветке: кадр ролика лежит в левом нижнем углу WebGL-канваса (`sy = sh - rh`), теперь `ctx.drawImage(gl, 0, sy, rw, rh, 0, 0, w, h)`.
+- Студия (`src/runStudio.js`): в probe добавлены `cctvFrames, caption, cineFrames, cineShot, cineShots, friendHidden, avatarShown, viewmodelShown` (в `#makeRs`/`#observe`, слияние и слежение за `cctvCaption`); `_resetEdit()` сбрасывает `_captureProbe`. В конец `SCENARIOS` (не в `FULL_SCENARIOS`) добавлены 5 сценариев: `boss-gena-mouth` (10 проверок), `night-noise` (9), `selfie-silent-steps` (5), `cctv-raw` (11), `cinema-cuts` (14). `runAll()` = 42 сценария, `runFull()` — по-прежнему 41.
+- Тексты `TEXTS.clip.cctv` в `src/texts.js`, переводы в `src/locales/en.js` и `be.js`, `src/locales/i18n-state.json` принят (`npm run i18n:check` — новых/устаревших 0).
+
+Проверки:
+- `node --check` по изменённым файлам OK; `game.js` CRLF 8399/0; `npm run i18n:check` 0/0; `npm run build` OK (14.4 с); dev 5173 = 200.
+- CDP `r9_all_main.mjs`: `runAll` 42/42, bad 0, ошибок нет; новые сценарии: `boss-gena-mouth` 10/10, `night-noise` 9/9, `selfie-silent-steps` 5/5, `cctv-raw` 11/11, `cinema-cuts` 14/14.
+- Живой прогон новых сценариев: Гена HP 9→7 (песок в пасть, −2) →4 (говно в пасть, −3), не сбежал, брызги мимо пасти блок `gena`, лопата и контратака immune; ночь: шум в 4.0 м — `idle`, в 3.0 м — `stir`, погоня через 0.70 с (`stirTime` 0.7), HP 100→100; селфи: путь 22.8 м по кругу радиусом 2.65–2.80 м, вызовов шума шага 0, QTE и урона нет; cctv: подпись выбрана и не менялась, 960×540, стикеров/конфетти/эмодзи/вспышки 0, `_line` null; кинокамера: `recLive` false, слоу-мо 150 кадров (супер 85), уворот+контратака (HP 3→2), планы low/orbit/crane/croc/push/wide, стикер и вспышка 0.325, друг скрыт, герой виден, viewmodel скрыт, кадров записи 0.
+- Кадры канваса рекордера сняты и просмотрены: cctv — тёмный туманный кадр с подписью внизу (подпись для тумана/смены, детерминированная); кинокамера — low (герой с лопатой снизу), orbit, crane (сверху на героя), croc (морда: красные глаза, зубы, пасть), push (герой и крокодил).
+- Полные смены через `runFull()`: `full-normal-3,6,9,12` (боссы Гена, Клавдия, Борис, Зина; погода и босс корректны) — 14/14; `full-selfie-1,6,8` — 10/10.
+- Регрессии: `voicecheck` (operator lines 254, missing 0), `live76a` (42/42), `live75b` (42/42), `live75d`, `live74modes` (FAILS []), `live78death`, `live78eggs`, `live78qte`, `live85anim`, `live85studio` (42/42), `live85full` (7/7) — без провалов, `ERRORS []`.
+
+Не проверено: звук на слух, реальный телефон/GPU, живой GitHub Pages.
