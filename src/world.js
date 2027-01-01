@@ -1298,9 +1298,15 @@ function createGrass(scene) {
 
 function createWater() {
   const size = (POOL.r + 0.12) * 2;
-  const geo = new THREE.PlaneGeometry(size, size, 30, 30);
+  const geo = new THREE.PlaneGeometry(size, size, 40, 40);
   const uniforms = {
     uTime: { value: 0 },
+    // Небо и свет: вода меняет цвет вместе с погодой (день, закат, ночь, пасмурность)
+    uNight: { value: 0 },
+    uDay: { value: 0 },
+    uOver: { value: 0 },
+    uSunDir: { value: new THREE.Vector3(-0.48, 0.27, -0.83).normalize() },
+    // Палитра погоды (день/ночь/шторм/туман) — шейдер смешивает её по uDay/uNight/uOver
     uDeep: { value: new THREE.Color(0x0f5a70) },
     uShallow: { value: new THREE.Color(0x38bdb4) },
     uFoam: { value: new THREE.Color(0xfff3da) },
@@ -1310,36 +1316,89 @@ function createWater() {
     vertexShader: /* glsl */ `
       uniform float uTime;
       varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vNormalW;
+      // Спокойные волны: три пологих направления, без резких гребней
+      float waveH(vec2 p) {
+        return sin(p.x * 1.15 + p.y * 0.35 + uTime * 1.05) * 0.028
+             + sin(p.y * 1.55 - p.x * 0.45 - uTime * 0.85) * 0.022
+             + sin((p.x + p.y) * 2.35 + uTime * 1.45) * 0.009;
+      }
       void main() {
         vUv = uv;
         vec3 p = position;
-        float w = sin(p.x * 1.35 + uTime * 1.5) * 0.045
-                + sin(p.y * 2.0 - uTime * 1.2) * 0.035
-                + sin((p.x + p.y) * 2.6 + uTime * 2.1) * 0.018;
-        p.z += w;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+        float h = waveH(p.xy);
+        // Производные по локальным осям: наклон поверхности для нормали
+        float e = 0.08;
+        float hx = (waveH(p.xy + vec2(e, 0.0)) - h) / e;
+        float hy = (waveH(p.xy + vec2(0.0, e)) - h) / e;
+        p.z += h;
+        vec4 wp = modelMatrix * vec4(p, 1.0);
+        vWorldPos = wp.xyz;
+        // Плоскость повёрнута на -90° вокруг X: локальный z смотрит вверх, локальный y — в -мировой z
+        vNormalW = normalize(vec3(-hx, 1.0, hy));
+        gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
     fragmentShader: /* glsl */ `
       uniform float uTime;
-      uniform vec3 uDeep;
-      uniform vec3 uShallow;
-      uniform vec3 uFoam;
+      uniform float uNight;
+      uniform float uDay;
+      uniform float uOver;
+      uniform vec3 uSunDir;
       varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vNormalW;
       void main() {
         vec2 q = vUv - 0.5;
         float r = length(q) * 2.0;
         if (r > 0.997) discard;
-        vec3 col = mix(uShallow, uDeep, smoothstep(0.08, 0.93, r));
-        float wave = sin(vUv.x * 46.0 + sin(vUv.y * 14.0 + uTime * 1.3) * 2.0 + uTime * 0.8);
-        float glint = smoothstep(0.86, 0.99, wave) * (0.2 + 0.35 * smoothstep(0.12, 0.8, r));
-        col = mix(col, uFoam, glint * 0.3);
-        float band = smoothstep(0.5, 0.62, r) * (1.0 - smoothstep(0.8, 0.93, r));
-        col += vec3(0.08, 0.2, 0.2) * band * (0.5 + 0.5 * sin(vUv.x * 22.0 - uTime * 1.1));
+        // Палитра меняется с погодой: закат тёплый и тёмный, полдень яркий бирюзовый, ночь приглушённая
+        vec3 deepC = mix(vec3(0.05, 0.105, 0.19), vec3(0.012, 0.22, 0.35), uDay);
+        vec3 shalC = mix(vec3(0.21, 0.25, 0.28), vec3(0.16, 0.52, 0.55), uDay);
+        deepC = mix(deepC, vec3(0.012, 0.024, 0.055), uNight);
+        shalC = mix(shalC, vec3(0.03, 0.06, 0.11), uNight);
+        deepC = mix(deepC, vec3(0.09, 0.12, 0.14), uOver * 0.75);
+        shalC = mix(shalC, vec3(0.15, 0.19, 0.2), uOver * 0.75);
+        vec3 col = mix(shalC, deepC, smoothstep(0.08, 0.92, r));
+        // Нормаль: волны из вершин плюс мелкая рябь
+        vec3 N = normalize(vNormalW);
+        vec2 wp = vWorldPos.xz;
+        N.x += 0.075 * sin(wp.x * 3.4 + wp.y * 1.1 + uTime * 1.9) + 0.04 * sin(wp.x * 6.3 - wp.y * 2.2 - uTime * 2.3);
+        N.z += 0.075 * cos(wp.y * 3.0 - wp.x * 0.9 - uTime * 1.6) + 0.04 * cos(wp.y * 5.7 + wp.x * 2.4 + uTime * 2.1);
+        N = normalize(N);
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        float ndv = clamp(dot(N, V), 0.0, 1.0);
+        // Френель: у скользящего взгляда вода отражает небо
+        float fres = pow(1.0 - ndv, 4.0);
+        vec3 skyRef = mix(vec3(0.6, 0.36, 0.44), vec3(0.32, 0.58, 0.92), uDay);
+        skyRef = mix(skyRef, vec3(0.03, 0.05, 0.12), uNight);
+        skyRef = mix(skyRef, vec3(0.55, 0.58, 0.62), uOver);
+        col = mix(col, skyRef, fres * mix(0.5, 0.68, uDay));
+        // Тёплый отсвет заката на воде
+        float warm = (1.0 - uDay) * (1.0 - uNight);
+        col += vec3(1.0, 0.5, 0.32) * warm * 0.07 * (0.35 + fres);
+        // Солнечная (и лунная) дорожка: широкий блик и острые искры на ряби
+        vec3 L = normalize(uSunDir);
+        vec3 H = normalize(L + V);
+        float ndh = max(dot(N, H), 0.0);
+        float spec = pow(ndh, 140.0) * 1.6 + pow(ndh, 18.0) * 0.22;
+        float sunK = (1.0 - uNight) * (1.0 - 0.82 * uOver);
+        col += vec3(1.0, 0.86, 0.64) * spec * sunK;
+        col += vec3(0.6, 0.72, 1.0) * spec * uNight;
+        // Мягкие пятна-блики, бегущие по воде: без грубых полос
+        float sp1 = sin(wp.x * 2.1 + wp.y * 0.7 + uTime * 0.9 + sin(wp.y * 1.6 - uTime * 0.6) * 1.8);
+        float sp2 = sin(wp.y * 2.7 - wp.x * 0.5 - uTime * 1.05 + sin(wp.x * 1.4 + uTime * 0.7) * 1.7);
+        float sparkle = smoothstep(0.72, 0.98, sp1 * sp2);
+        col += vec3(1.0, 0.95, 0.85) * sparkle * 0.09 * sunK * smoothstep(0.12, 0.55, r);
+        col += vec3(0.55, 0.68, 1.0) * sparkle * 0.045 * uNight * smoothstep(0.12, 0.55, r);
+        // Пенная кайма у берега: мягкие языки, а не ровное кольцо
         float ang = atan(q.y, q.x);
-        float foamEdge = 0.925 + sin(ang * 9.0 + uTime * 1.2) * 0.012 + sin(ang * 17.0 - uTime * 0.8) * 0.006;
-        float foam = smoothstep(foamEdge, foamEdge + 0.045, r);
-        col = mix(col, uFoam, foam * 0.88);
+        float foamEdge = 0.922 + sin(ang * 7.0 + uTime * 0.65) * 0.009 + sin(ang * 13.0 - uTime * 0.45) * 0.005;
+        float foamNoise = 0.5 + 0.5 * sin(wp.x * 6.5 + uTime * 1.1 + sin(wp.y * 4.2 - uTime * 0.8) * 1.6);
+        float foam = smoothstep(foamEdge, foamEdge + 0.04, r) * (0.5 + 0.5 * foamNoise);
+        vec3 foamC = mix(vec3(0.96, 0.93, 0.85), vec3(0.28, 0.34, 0.48), uNight * 0.85);
+        col = mix(col, foamC, foam * 0.72);
         gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
       }
@@ -1352,7 +1411,6 @@ function createWater() {
   mesh.renderOrder = 2;
   return { mesh, uniforms };
 }
-
 function createSky(sunDir) {
   const geo = new THREE.SphereGeometry(180, 32, 18);
   const mat = new THREE.ShaderMaterial({
@@ -2249,12 +2307,13 @@ export function buildWorld(scene, renderer) {
     scene.add(createFlowerBed(fx, fz, 7));
   }
 
-  // Плакат на заборе справа от пролёта, через который лезет герой: виден в стартовом ролике
+  // Плакат на заборе: в пролёте правее пролёта оператора (x≈4.2, между столбами x≈2.8 и 5.6),
+  // чтобы ничего не висело на пути перелаза ни героя (x=-1.4), ни оператора (x=1.4)
   const serviceSign = createFenceSign({
-    angle: 0.055,
+    angle: 0.21,
     y: 1.98,
-    width: 2.2,
-    height: 0.9,
+    width: 2.0,
+    height: 0.88,
     texture: makeFenceSignTexture({
       title: TEXTS.world.service.title,
       sub: TEXTS.world.service.sub,
@@ -2708,37 +2767,61 @@ export function buildWorld(scene, renderer) {
     scene.add(g);
   }
 
-  // Пирс у бассейна
+  // Пирс у бассейна: дощатый настил на сваях от берега в воду, со ступеньками и перилами
   {
     const jettyA = 0.36;
     const g = new THREE.Group();
-    const start = polar(jettyA, POOL.r - 0.9);
-    g.position.set(POOL.x + start.x, 0.3, POOL.z + start.z);
-    g.rotation.y = jettyA;
-    for (let i = 0; i < 10; i++) {
-      const plank = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.07, 0.3), i % 2 ? pWood : pWoodDark);
-      plank.position.set(rand(-0.03, 0.03), 0, 0.2 + i * 0.37);
-      plank.castShadow = true;
-      g.add(plank);
-    }
-    for (const sx of [-0.58, 0.58]) {
-      const stringer = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 3.9), pWoodDark);
-      stringer.position.set(sx, -0.1, 1.95);
-      g.add(stringer);
-      for (const zz of [0.25, 1.95, 3.65]) {
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.09, 1.25, 6), pWoodDark);
-        post.position.set(sx + (sx < 0 ? -0.07 : 0.07), -0.1, zz);
-        post.castShadow = true;
-        g.add(post);
+    // Начало на песке у земляного вала; настил идёт к центру пруда и заходит в воду на ~2.5 м
+    const outR = POOL.r + 1.9;
+    const start = polar(jettyA, outR);
+    g.position.set(POOL.x + start.x, 0.34, POOL.z + start.z);
+    g.rotation.y = jettyA + Math.PI;
+    const addBox = (w, h, d, x, y, z, mat) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.position.set(x, y, z);
+      m.castShadow = true;
+      g.add(m);
+      return m;
+    };
+    const deckLen = 4.3;
+    // Сваи с поперечными балками и два продольных лежня под настилом
+    for (const z of [0.35, 1.75, 3.15, 4.15]) {
+      addBox(1.5, 0.09, 0.12, 0, -0.075, z, pWoodDark);
+      for (const sx of [-0.6, 0.6]) {
+        const pile = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.1, 1.9, 7), pWoodDark);
+        pile.position.set(sx, -1.05, z);
+        pile.castShadow = true;
+        g.add(pile);
       }
-      const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 3.4, 4), pRope);
-      rope.rotation.x = Math.PI / 2;
-      rope.position.set(sx + (sx < 0 ? -0.07 : 0.07), 0.6, 1.95);
-      g.add(rope);
+    }
+    for (const sx of [-0.56, 0.56]) {
+      addBox(0.11, 0.15, deckLen, sx, -0.15, deckLen / 2, pWoodDark);
+    }
+    // Настил: 12 ровных досок поперёк, порода чередуется
+    const planks = 12;
+    for (let i = 0; i < planks; i++) {
+      addBox(1.52, 0.06, 0.31, 0, 0, 0.17 + (i * (deckLen - 0.34)) / (planks - 1), i % 2 ? pWood : pWoodDark);
+    }
+    // Две ступеньки с песка на настил
+    addBox(1.28, 0.06, 0.24, 0, -0.17, -0.27, pWood);
+    addBox(1.28, 0.06, 0.24, 0, -0.31, -0.5, pWoodDark);
+    // Стойки и поручни по бокам, под поручнем — провисающая верёвка
+    for (const sx of [-0.63, 0.63]) {
+      for (const z of [0.35, 4.15]) addBox(0.08, 0.98, 0.08, sx, 0.49, z, pWoodDark);
+      addBox(0.075, 0.075, 4.0, sx, 0.94, 2.25, pWood);
+      const ropeFrom = new THREE.Vector3(sx, 0.74, 0.35);
+      const ropeMid = new THREE.Vector3(sx, 0.52, 2.25);
+      const ropeTo = new THREE.Vector3(sx, 0.74, 4.15);
+      for (const [a, b] of [[ropeFrom, ropeMid], [ropeMid, ropeTo]]) {
+        const dir = b.clone().sub(a);
+        const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, dir.length(), 5), pRope);
+        rope.position.copy(a).addScaledVector(dir, 0.5);
+        rope.quaternion.setFromUnitVectors(up, dir.clone().normalize());
+        g.add(rope);
+      }
     }
     scene.add(g);
   }
-
   // Спасательный круг на стойке у бассейна
   {
     const lb = new THREE.Group();
@@ -3153,6 +3236,11 @@ export function buildWorld(scene, renderer) {
   world.update = (dt, time) => {
     world.uniforms.uTime.value = time;
     sky.material.uniforms.uTime.value = time;
+    // Вода берёт у неба время суток и погоду, а у солнца/луны — направление для блика
+    world.uniforms.uNight.value = sky.material.uniforms.uNight.value;
+    world.uniforms.uDay.value = sky.material.uniforms.uDay.value;
+    world.uniforms.uOver.value = sky.material.uniforms.uOver.value;
+    world.uniforms.uSunDir.value.copy(sun.position).normalize();
     // Свет на склонах гор идёт от текущего солнца/луны
     for (const mat of world.ridgeMats) mat.uniforms.uLightDir.value.copy(sun.position).normalize();
 

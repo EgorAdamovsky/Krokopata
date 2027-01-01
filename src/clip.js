@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp } from './config.js';
+import { ARENA, clamp } from './config.js';
 import { TEXTS } from './texts.js';
 
 // Запись ролика для TikTok: друг-оператор снимает игрока со стороны,
@@ -56,13 +56,17 @@ const STAMP_EMOJI = {
 
 const CONFETTI_COLORS = ['#ffe600', '#00f2ea', '#ff4d6d', '#50fa7b', '#ffffff', '#ff9f1c'];
 
-// Кинокамера: супер-ракурсы без оглядки на правдоподобность, планы сменяются каждые ~1.7 с
+// Кинокамера: супер-ракурсы без оглядки на правдоподобность, каждый план раскрывается за ~2.4 с
 const CINE_SHOTS = ['low', 'orbit', 'crane', 'croc', 'push', 'wide'];
-const CINE_SHOT_DUR = 1.7;
+const CINE_SHOT_DUR = 2.4;
+// Базовый угол и запас от забора: камера не проваливается в песок и за ограду
+const CINE_FOV = 50;
+const CINE_FENCE_MARGIN = 1.8;
 // Камера наблюдения: статичный ракурс с высоты забора, смотрит в центр вольера
 const CCTV_ANGLE = -0.72;
-const CCTV_RADIUS = 20.9;
-const CCTV_Y = 4.4;
+// Камера висит внутри забора: снаружи в объектив упирались кроны деревьев
+const CCTV_RADIUS = 18.4;
+const CCTV_Y = 4.6;
 const CCTV_FOV = 62;
 
 /** Малый детерминированный генератор: монтаж должен выглядеть одинаково при повторном просмотре кадров. */
@@ -720,11 +724,16 @@ export class ClipRecorder {
       lamp.visible = false;
       lamp.position.set(0.12, 0.14, 0.05);
       const target = new THREE.Object3D();
-      target.position.set(0, -0.12, -6);
       lamp.target = target;
-      // Фонарик висит на камере игрока: светит туда, куда смотрит герой
-      this.camera.add(lamp);
-      this.camera.add(target);
+      // Фонарик живёт в сцене, а позицию и направление ему каждый кадр ставит камера:
+      // свет, прикреплённый к камере вне сцены, рендер вообще не видит
+      if (this.scene) {
+        this.scene.add(lamp);
+        this.scene.add(target);
+      } else {
+        this.camera.add(lamp);
+        this.camera.add(target);
+      }
       this._headLamp = lamp;
     } catch {
       this._headLamp = null;
@@ -753,6 +762,32 @@ export class ClipRecorder {
     return String(pool[h % pool.length] || '');
   }
 
+  /** Прожектор на камере ролика: светит туда, куда смотрит камера. Нужен ночью, когда у героя нет налобника. */
+  _attachCamSpot(cam, { name, color, intensity, distance, angle, penumbra, decay }) {
+    if (!cam || typeof THREE === 'undefined' || typeof cam.add !== 'function') return null;
+    try {
+      const lamp = new THREE.SpotLight(color, intensity, distance, angle, penumbra, decay);
+      lamp.name = name;
+      lamp.castShadow = false;
+      lamp.visible = false;
+      const target = new THREE.Object3D();
+      lamp.target = target;
+      lamp.userData.clipCam = cam;
+      // В сцену, а не на камеру: камеры ролика не входят в граф сцены,
+      // и свет, прикреплённый к ним, оставался невидимым для рендера
+      if (this.scene) {
+        this.scene.add(lamp);
+        this.scene.add(target);
+      } else {
+        cam.add(lamp);
+        cam.add(target);
+      }
+      return lamp;
+    } catch {
+      return null;
+    }
+  }
+
   /** Камера наблюдения: статичный ракурс с высоты забора, смотрит в центр вольера. */
   _ensureCctvCam() {
     if (this._cctvCam || typeof THREE === 'undefined') return this._cctvCam;
@@ -761,6 +796,10 @@ export class ClipRecorder {
       cam.name = 'clipCctvCam';
       cam.position.set(Math.sin(CCTV_ANGLE) * CCTV_RADIUS, CCTV_Y, Math.cos(CCTV_ANGLE) * CCTV_RADIUS);
       cam.lookAt(0, 1, -0.5);
+      // ИК-прожектор камеры наблюдения: ночью освещает вольер холодным белым светом
+      this._cctvLamp = this._attachCamSpot(cam, {
+        name: 'clipCctvLamp', color: 0xdfe9ff, intensity: 120, distance: 70, angle: 0.62, penumbra: 0.9, decay: 1.45,
+      });
       cam.updateMatrixWorld(true);
       this._cctvCam = cam;
     } catch {
@@ -775,6 +814,10 @@ export class ClipRecorder {
     try {
       const cam = new THREE.PerspectiveCamera(52, this.w / this.h, 0.08, 320);
       cam.name = 'clipCineCam';
+      // Киношный заполняющий свет: мягко подсвечивает героя и крокодилов ночью
+      this._cineLamp = this._attachCamSpot(cam, {
+        name: 'clipCineLamp', color: 0xfff1dc, intensity: 26, distance: 45, angle: 0.72, penumbra: 0.95, decay: 1.45,
+      });
       this._cineCam = cam;
     } catch {
       this._cineCam = null;
@@ -782,7 +825,7 @@ export class ClipRecorder {
     return this._cineCam;
   }
 
-  /** Очередной супер-ракурс кинокамеры: план меняется каждые ~1.7 с, без оглядки на правдоподобность. */
+  /** Очередной супер-ракурс кинокамеры: план меняется каждые ~2.4 с, без оглядки на правдоподобность. */
   _updateCineCam(dt = 0) {
     const cam = this._ensureCineCam();
     if (!cam) return;
@@ -794,17 +837,16 @@ export class ClipRecorder {
       this._cineShot = CINE_SHOTS[idx];
       this._cineShotSeq += 1;
       if (!this._cineShotsSeen.includes(this._cineShot)) this._cineShotsSeen.push(this._cineShot);
-      // На склейке планов — лёгкий импульс, как от монтажного перехода
-      this._pulse = Math.min(1.35, (this._pulse || 0) + 0.2);
     }
-    const t = clamp((now - (Math.floor(now / CINE_SHOT_DUR) * CINE_SHOT_DUR)) / CINE_SHOT_DUR, 0, 1);
-    const base = this._cineShotSeq * 1.37;
+    const t = clamp((now - Math.floor(now / CINE_SHOT_DUR) * CINE_SHOT_DUR) / CINE_SHOT_DUR, 0, 1);
+    // Плавный разгон и торможение вместо линейного хода: камера не рвётся на старте плана
+    const e = t * t * (3 - 2 * t);
     const hp = this.avatar && this.avatar.group ? this.avatar.group.position : null;
     const hx = hp ? hp.x : 0;
     const hz = hp ? hp.z : 0;
-    // Ближайший к герою крокодил — второй герой каждого плана
+    // Ближайший крокодил — партнёр по кадру; ось «герой → крокодил» задаёт композицию всех планов
     let cx = hx;
-    let cz = hz - 2.4;
+    let cz = hz - 3.0;
     let nearCroc = null;
     let best = Infinity;
     if (typeof this.crocsOf === 'function') {
@@ -814,84 +856,137 @@ export class ClipRecorder {
         if (d < best) { best = d; cx = c.x; cz = c.z; nearCroc = c; }
       }
     }
+    // Ось пары: ax/az — от героя к крокодилу, sx/sz — вбок от неё
+    let ax = cx - hx;
+    let az = cz - hz;
+    const al = Math.hypot(ax, az) || 1;
+    ax /= al;
+    az /= al;
+    const sx = az;
+    const sz = -ax;
     const midx = (hx + cx) / 2;
     const midz = (hz + cz) / 2;
-    const shot = this._cineShot;
     let px = hx;
     let py = 1.4;
     let pz = hz;
     let lx = hx;
     let ly = 1.05;
     let lz = hz;
-    if (shot === 'low') {
-      // Нижний ракурс: камера у песка смотрит на героя снизу вверх
-      const a = base + 0.4 + t * 0.35;
-      px = hx + Math.sin(a) * 1.35;
-      pz = hz + Math.cos(a) * 1.35;
-      py = 0.32;
-      lx = hx; ly = 1.15; lz = hz;
-    } else if (shot === 'orbit') {
-      // Облёт героя по дуге
-      const a = base + t * 1.35;
-      px = hx + Math.sin(a) * 3.4;
-      pz = hz + Math.cos(a) * 3.4;
-      py = 1.45;
-      lx = hx; ly = 1.0; lz = hz;
-    } else if (shot === 'crane') {
-      // Кран: спуск сверху к герою
-      const a = base + 1.1;
-      const r = 4.6 - t * 1.2;
-      px = hx + Math.sin(a) * r;
-      pz = hz + Math.cos(a) * r;
-      py = 5.4 - t * 2.9;
-      lx = hx; ly = 0.9; lz = hz;
-    } else if (shot === 'croc') {
-      // Крупный план морды: камера снаружи, впереди-сбоку от головы, медленно наезжает.
-      // Центр крокодила для этого не годится: камера в паре метров от него оказывается
-      // внутри тела, и вместо морды в кадре спина вплотную.
+    let fov = CINE_FOV;
+    if (this._cineShot === 'low') {
+      // Нижний ракурс: камера у песка перед героем, смотрит снизу вверх и медленно приближается
+      const ahead = 2.1 - e * 0.45;
+      const side = 0.7 - e * 0.45;
+      px = hx + ax * ahead + sx * side;
+      pz = hz + az * ahead + sz * side;
+      py = 0.3;
+      lx = hx; ly = 1.25; lz = hz;
+      fov = 50 - e * 4;
+    } else if (this._cineShot === 'orbit') {
+      // Облёт пары по дуге сбоку: взгляд всё время держит середину между героем и крокодилом
+      const ang = -0.8 + e * 1.6;
+      const r = 4.2 + e * 0.5;
+      px = midx + (ax * Math.cos(ang) + sx * Math.sin(ang)) * r;
+      pz = midz + (az * Math.cos(ang) + sz * Math.sin(ang)) * r;
+      py = 1.5;
+      lx = midx; ly = 1.0; lz = midz;
+      fov = 48;
+    } else if (this._cineShot === 'crane') {
+      // Кран: плавный спуск сверху из-за спины героя, кадр сужается к паре
+      const back = 5.6 - e * 1.2;
+      const side = 1.5 + e * 0.4;
+      px = hx - ax * back + sx * side;
+      pz = hz - az * back + sz * side;
+      py = 6.4 - e * 2.8;
+      lx = hx; ly = 0.95; lz = hz;
+      fov = 46;
+    } else if (this._cineShot === 'croc') {
+      // Крупный план морды: спереди-сбоку от пасти, медленный наезд.
+      // Центр крокодила не годится: камера в паре метров от него оказывается внутри тела.
       let fx = cx;
       let fy = 1.0;
       let fz = cz;
-      let fdx = hx - cx;
-      let fdz = hz - cz;
+      // Направление морды: от крокодила к герою, а если есть модель — от тела к пасти
+      let fdx = -ax;
+      let fdz = -az;
       if (nearCroc && typeof nearCroc.getFaceWorld === 'function' && nearCroc.root) {
         const tmp = this._cineTmp || (this._cineTmp = nearCroc.root.position.clone());
         const v = nearCroc.getFaceWorld(tmp);
         fx = v.x; fy = v.y; fz = v.z;
-        // Направление морды: от центра тела к морде
         fdx = fx - nearCroc.root.position.x;
         fdz = fz - nearCroc.root.position.z;
+        const fl = Math.hypot(fdx, fdz);
+        if (fl > 0.01) { fdx /= fl; fdz /= fl; }
+        else { fdx = -ax; fdz = -az; }
       }
-      const fl = Math.hypot(fdx, fdz) || 1;
-      fdx /= fl;
-      fdz /= fl;
-      const a = base + 0.35;
-      const ahead = Math.cos(a);
-      const side = Math.sin(a);
-      const r = 2.7 - t * 0.5;
-      px = fx + (fdx * ahead - fdz * side) * r;
-      pz = fz + (fdz * ahead + fdx * side) * r;
-      py = 1.0;
-      lx = fx; ly = fy + 0.04; lz = fz;
-    } else if (shot === 'push') {
-      // Наезд на крокодила от среднего плана к морде
-      const a = Math.atan2(hx - cx, hz - cz) + 0.28;
-      const r = 5.4 - t * 3.1;
-      px = cx + Math.sin(a) * r;
-      pz = cz + Math.cos(a) * r;
-      py = 1.25;
+      const rx = fdz;
+      const rz = -fdx;
+      const ang = 0.6 - e * 0.15;
+      const r = 2.8 - e * 0.6;
+      px = fx + (fdx * Math.cos(ang) + rx * Math.sin(ang)) * r;
+      pz = fz + (fdz * Math.cos(ang) + rz * Math.sin(ang)) * r;
+      py = fy + 0.18;
+      lx = fx; ly = fy + 0.06; lz = fz;
+      fov = 44 - e * 3;
+    } else if (this._cineShot === 'push') {
+      // Наезд на крокодила: камера со стороны героя, сбоку от оси, накатывается на пасть
+      const ang = 0.9 - e * 0.2;
+      const r = 5.4 - e * 2.5;
+      px = cx + (-ax * Math.cos(ang) + sx * Math.sin(ang)) * r;
+      pz = cz + (-az * Math.cos(ang) + sz * Math.sin(ang)) * r;
+      py = 1.3 + e * 0.1;
       lx = cx; ly = 0.95; lz = cz;
+      fov = 48 - e * 4;
     } else {
-      // Общий план вольера: герой и крокодил в одном кадре
-      const a = base + 0.7 + t * 0.25;
-      px = midx + Math.sin(a) * 12.5;
-      pz = midz + Math.cos(a) * 12.5;
-      py = 5.2;
+      // Общий план вольера: герой и крокодил в одном кадре, медленный облёт
+      const ang = 0.55 + e * 0.35;
+      const r = 13.5 - e * 1.2;
+      px = hx - ax * Math.cos(ang) * r + sx * Math.sin(ang) * r;
+      pz = hz - az * Math.cos(ang) * r + sz * Math.sin(ang) * r;
+      py = 5.8 - e * 0.6;
       lx = midx; ly = 0.8; lz = midz;
+      fov = 44;
+    }
+    // Камера остаётся внутри вольера, не уходит под песок и не влезает в крокодила
+    py = Math.max(0.26, py);
+    const maxR = ARENA.fenceRadius - CINE_FENCE_MARGIN;
+    const rr = Math.hypot(px, pz);
+    if (rr > maxR) {
+      px *= maxR / rr;
+      pz *= maxR / rr;
+    }
+    if (nearCroc) {
+      const dcx = px - nearCroc.x;
+      const dcz = pz - nearCroc.z;
+      const dc = Math.hypot(dcx, dcz);
+      const minD = 1.5;
+      if (dc < minD && dc > 0.001) {
+        px = nearCroc.x + (dcx / dc) * minD;
+        pz = nearCroc.z + (dcz / dc) * minD;
+      }
     }
     cam.position.set(px, py, pz);
     cam.lookAt(lx, ly, lz);
+    if (Math.abs(cam.fov - fov) > 0.01) {
+      cam.fov = fov;
+      cam.updateProjectionMatrix();
+    }
     cam.updateMatrixWorld(true);
+  }
+
+  /** Поставить прожектор в камеру: позиция и направление берутся из её мировой матрицы. */
+  _placeCamSpot(lamp, cam) {
+    if (!lamp || !cam || !cam.matrixWorld) return;
+    const v = this._camSpotDir || (this._camSpotDir = new THREE.Vector3());
+    const e = cam.matrixWorld.elements;
+    lamp.position.set(e[12], e[13], e[14]);
+    // Камера смотрит вдоль -Z: третий столбец матрицы с минусом
+    v.set(-e[8], -e[9], -e[10]).normalize();
+    if (lamp.target) {
+      lamp.target.position.set(e[12], e[13], e[14]).addScaledVector(v, 12);
+      lamp.target.updateMatrixWorld(true);
+    }
+    lamp.updateMatrixWorld(true);
   }
 
   /** Подпись камеры наблюдения: тёмная плашка снизу по центру, светлый моноширинный текст. */
@@ -985,10 +1080,15 @@ export class ClipRecorder {
     const vmWas = viewmodel.root.visible;
     const friendWas = friend.group.visible;
     const avWas = avatar.group.visible;
-    viewmodel.root.visible = headMode;
-    // В наблюдении в кадре и герой, и оператор; в кинокамере — только герой
-    friend.group.visible = headMode || cctvMode;
-    avatar.group.visible = !headMode;
+    // Камера на лбу — это ровно то, что видит игрок: в QTE и при гибели игра сама
+    // переходит в вид со стороны (герой виден, лопата скрыта, камера от третьего лица),
+    // и запись обязана повторить этот кадр, а не насильно возвращать вид от первого лица
+    if (!headMode) {
+      viewmodel.root.visible = false;
+      // В наблюдении в кадре и герой, и оператор; в кинокамере — только герой
+      friend.group.visible = cctvMode;
+      avatar.group.visible = true;
+    }
     const shadowAuto = renderer.shadowMap.autoUpdate;
     renderer.shadowMap.autoUpdate = false;
 
@@ -1012,16 +1112,26 @@ export class ClipRecorder {
     if (cineMode) this._updateCineCam(usedDt);
     cam.updateMatrixWorld(true);
     // Ночью в режиме камеры на лбу включаем налобный фонарик на время кадра ролика,
-    // а после возвращаем прежнюю видимость: в игре он может гореть и так
+    // а после возвращаем прежнюю видимость: в игре он может гореть и так.
+    // Камерам наблюдения и кинокамере ночью включаем собственный прожектор: иначе кадр чёрный
     let headLamp = null;
     let headLampWas = false;
+    let camLamp = null;
+    let camLampWas = false;
     if (headMode && nightNow) {
       headLamp = this._ensureHeadLamp();
-      if (headLamp) {
-        headLampWas = headLamp.visible;
-        headLamp.visible = true;
-        if (headLamp.target) headLamp.target.updateMatrixWorld(true);
-      }
+    } else if (!headMode && nightNow && (cctvMode || cineMode)) {
+      camLamp = cctvMode ? this._cctvLamp : this._cineLamp;
+    }
+    if (headLamp) {
+      headLampWas = headLamp.visible;
+      headLamp.visible = true;
+      this._placeCamSpot(headLamp, cam);
+    }
+    if (camLamp) {
+      camLampWas = camLamp.visible;
+      camLamp.visible = true;
+      this._placeCamSpot(camLamp, cam);
     }
     const scissorWas = renderer.getScissorTest();
     renderer.setScissorTest(true);
@@ -1084,6 +1194,7 @@ export class ClipRecorder {
     this._captureProbe = probe;
     renderer.render(scene, cam);
     if (headLamp) headLamp.visible = headLampWas;
+    if (camLamp) camLamp.visible = camLampWas;
     if (headMode) {
       cam.aspect = mainAspectWas;
       cam.updateProjectionMatrix();

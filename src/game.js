@@ -101,6 +101,8 @@ const CLIMB = {
 };
 // Тексты чата, оператора и зрителей лежат в src/texts.js
 const DEATH_LINES = TEXTS.death.operatorLines;
+// Режим яиц: общая пауза между атаками крокодилов после каждого QTE
+const EGG_ATTACK_GAP = 2.0;
 // Слоу-мо отлёта после укуса: пока герой летит кубарем (и в смертельном укусе тоже),
 // мир идёт медленнее, чтобы полёт и приземление успели прочитаться
 const BITE_SLOW_SCALE = 0.42;
@@ -499,6 +501,8 @@ export class Game {
     // Финальный забег героя и оператора к забору после победы в смене
     this.ending = null;
     this.crocGrace = 0;
+    // Режим яиц: пауза между атаками крокодилов после каждого QTE
+    this._eggAtkGap = 0;
     this.deathT = 0;
     // Время анимации полёта тела в гибели: идёт вместе с физикой отлёта, с учётом слоу-мо
     this.deathAnimT = 0;
@@ -2033,7 +2037,11 @@ export class Game {
     const lvl = n + streak;
     const bossDef = demo ? null : this.bossForShift(n, gm);
     this.bossDef = bossDef;
-    const count = Math.min(4 + n + Math.floor(streak / 2), 11);
+    // Режим яиц: крокодилов заметно меньше, иначе гнездо не обокрасть —
+    // стражи окружают и заваливают QTE один за другим
+    const count = !demo && gm === 'eggs'
+      ? Math.min(3 + Math.floor((n - 1) / 2) + Math.floor(streak / 2), 7)
+      : Math.min(4 + n + Math.floor(streak / 2), 11);
     // Режим яиц: первые два крокодила — охрана гнезда, они дремлют у кладки
     const guardNest = !demo && gm === 'eggs' ? this.eggNestPos || (this.eggNestPos = this.pickEggNest()) : null;
     let points;
@@ -5659,6 +5667,11 @@ export class Game {
   }
 
   clearQte() {
+    // Режим яиц: после любого QTE крокодилы берут паузу, чтобы следующий не начинал замах
+    // в тот же миг и герой успевал перевести дух и унести яйцо
+    if (this.mode === 'playing' && this.gameMode === 'eggs') {
+      this._eggAtkGap = Math.max(this._eggAtkGap || 0, EGG_ATTACK_GAP);
+    }
     this.qte = null;
     this.qteSlideT = -1;
     this.qteSwingT = -1;
@@ -6297,6 +6310,7 @@ export class Game {
     if (dt <= 0) return;
     // Стартовая пауза агрессии тикает только в самой игре, а не в меню, роликах и катсценах
     if (playerActive && this.crocGrace > 0) this.crocGrace = Math.max(0, this.crocGrace - dt);
+    if (playerActive && this._eggAtkGap > 0) this._eggAtkGap = Math.max(0, this._eggAtkGap - dt);
     const selfieCtx = this.mode === 'playing' && this.gameMode === 'selfie';
     // QTE: крокодил замирает с распахнутой пастью, пока игрок целится в полосу уворота.
     // В очереди так же ждут те, кто выпал, пока шло чужое QTE
@@ -6323,6 +6337,7 @@ export class Game {
       // Иначе второй крокодил кусал во время чужого QTE без шанса увернуться.
       attackBusy: (self) => {
         if (this.qte || this._qtePending.length || this.slowmoCd > 0) return true;
+        if (this._eggAtkGap > 0) return true;
         for (const c of this.crocs) {
           if (c === self || c.inPool) continue;
           if (c.state === 'windup' || c.state === 'lunge') return true;

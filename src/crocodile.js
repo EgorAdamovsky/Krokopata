@@ -1460,7 +1460,8 @@ export class Crocodile {
         this.yaw = turnToward(this.yaw, targetYaw, this.turnSpeed * 0.75 * dt);
         if (this.stateTime >= this.recoverTime + this.staggerExtra) {
           this.staggerExtra = 0;
-          this.attackCooldown = 0.3;
+          // В яйцах крокодил после промаха дольше собирается с силами: не spam QTE
+          this.attackCooldown = ctx.eggs ? rand(1.9, 2.5) : 0.3;
           this.setState('chase');
         }
         break;
@@ -1476,7 +1477,7 @@ export class Crocodile {
             this.startFlee();
             break;
           }
-          this.attackCooldown = 0.22;
+          this.attackCooldown = ctx.eggs ? 1.3 : 0.22;
           this.setState('chase');
           this.hooks.onAggro?.(this);
         }
