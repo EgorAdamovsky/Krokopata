@@ -7,6 +7,8 @@ Thumbs.db
 USER_MESSAGES.md
 .tmp/
 uploads/
+# Временные отчёты и кадры CDP-проб
+tools/cdp/out/
 
 # В репозитории нужна только картинка для README, остальные скриншоты это локальный мусор
 screenshots/*
