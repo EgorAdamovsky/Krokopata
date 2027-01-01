@@ -6571,7 +6571,19 @@ export class Game {
           pvz + dz * lookFin
         );
         const kp = easeInOut(clamp(this.qteCamPhaseK, 0, 1));
-        _qteCamPos.lerp(_qteCamPos2, kp);
+        // Переход ведём по дуге вокруг пары, а не по прямой: прямая от бокового ракурса
+        // к ракурсу из-за плеча проходила вплотную к голове героя и на миг закрывала кадр
+        const y1 = _qteCamPos.y;
+        let da = orbit2 - orbit1;
+        while (da > Math.PI) da -= Math.PI * 2;
+        while (da < -Math.PI) da += Math.PI * 2;
+        const aM = orbit1 + da * kp;
+        const rM = r1 + (r2 - r1) * kp;
+        _qteCamPos.set(
+          midX + Math.sin(aM) * rM,
+          lerp(y1, _qteCamPos2.y, kp),
+          midZ + Math.cos(aM) * rM
+        );
         _qteCamLook.lerp(_qteCamLook2, kp);
         rollTarget = lerp(rollTarget, side * (0.07 + 0.06 * finK) + Math.sin(ot * 2.1) * 0.025, kp);
       }

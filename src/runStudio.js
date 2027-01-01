@@ -308,6 +308,7 @@ const SCENARIOS = [
       const st = rs.qte.recStates || [];
       out.push(chk('Крокодил в записи не заморожен: замах → выпад', st.includes('windup') && st.includes('lunge') && (rs.qte.recCrocMove || 0) > 0.5, `состояния ${st.join(' → ') || '—'}, прошёл ${(rs.qte.recCrocMove || 0).toFixed(2)} м`));
       out.push(chk('В записи нет вспышки и глитча на QTE', (rs.probe.strongFrames || 0) === 0 && (rs.probe.flashMax || 0) < 0.2, `сильных ударов ${rs.probe.strongFrames || 0}, макс. засветка ${(rs.probe.flashMax || 0).toFixed(3)}`));
+      out.push(chk('Камера при смене ракурса QTE не проходит сквозь героя', rs.qte.camHeroMin != null && rs.qte.camHeroMin > 1.2, rs.qte.camHeroMin == null ? 'замеров нет' : `мин. расстояние до головы ${rs.qte.camHeroMin.toFixed(2)} м`));
       return out;
     },
   },
@@ -2156,6 +2157,7 @@ export class RunStudio {
         swing: false, hold: false, earlyTried: false, earlyDone: false,
         initialYawErr: 0, yawErrAtPhase2: null, yawErrLastBar: null, yawErrAtSwing: null,
         counterHpBefore: null, counterHpAfter: null, croc: null,
+        camHeroMin: null,
       },
       dodge: { start: null, dist: 0, maxT: 0, distToCrocAfter: null, active: false, crocAtStart: null },
       player: { hpStart: null, hpMin: null, hpLast: null },
@@ -2492,6 +2494,14 @@ export class RunStudio {
     const q = g.qte;
     if (q) {
       rs.qte.seen = true;
+      // Камера QTE при переходе из первой фазы во вторую (смена ракурса) не должна
+      // проходить вплотную к голове героя и перекрывать кадр его моделью
+      const avG = g.avatar && g.avatar.group;
+      if (avG && avG.visible && g.qteCamPhaseK > 0.05 && g.qteCamPhaseK < 0.95) {
+        const cp = g.camera.position;
+        const dAv = Math.hypot(cp.x - avG.position.x, cp.y - (avG.position.y + 1.5), cp.z - avG.position.z);
+        rs.qte.camHeroMin = Math.min(rs.qte.camHeroMin == null ? 99 : rs.qte.camHeroMin, dAv);
+      }
       const cr = q.croc || rs.qteCroc || rs.mainCroc;
       if (cr) { rs.qte.croc = cr; rs.qteCroc = cr; }
       // Телеметрия QTE в записи: крокодил должен пройти замах и выпад в реальном времени
