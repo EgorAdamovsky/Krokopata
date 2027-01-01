@@ -697,6 +697,15 @@ export class ClipRecorder {
   /** Выбрать камеру ролика: 'operator', 'head', 'cctv' или 'cinema'. Действует сразу, в том числе во время записи. */
   setClipCam(mode) {
     this.clipCam = mode === 'head' || mode === 'cctv' || mode === 'cinema' ? mode : 'operator';
+    // Ракурс могли переключить уже во время записи: как и в start(), подпись камеры
+    // наблюдения выбирается один раз на ролик; при уходе с неё подпись сбрасывается
+    if (this.clipCam === 'cctv') {
+      if (this.recording && !this._cctvCaption) this._cctvCaption = this._pickCctvCaption(this.meta || {});
+      this._ensureCctvCam();
+    } else {
+      this._cctvCaption = '';
+    }
+    if (this.clipCam === 'cinema') this._ensureCineCam();
   }
 
   /** Камера, из которой идёт пространственный звук текущего кадра ролика. */
