@@ -1898,8 +1898,8 @@ const SCENARIOS = [
     },
   },
   {
-    id: 'cctv-raw', group: 'Ракурсы', mode: 'normal', clipCam: 'cctv', title: 'Камера наблюдения: сырой горизонтальный кадр с подписью',
-    desc: 'Ролик пишется с неподвижной камеры наблюдения: горизонтальный кадр 16:9 без монтажа — стикеров, конфетти, эмодзи, вспышек и субтитров оператора нет. Снизу одна подпись камеры, она не меняется за ролик. Запись идёт в реальном времени.',
+    id: 'cctv-raw', group: 'Ракурсы', mode: 'normal', clipCam: 'cctv', title: 'Камера наблюдения: вертикальный сырой кадр с артефактами CCTV',
+    desc: 'Ролик пишется с неподвижной камеры наблюдения: вертикальный кадр 9:16 с типичными артефактами CCTV — зерно матрицы, строки развёртки, виньетка, плывущая полоса синхронизации, редкие срывы строк, мигающая метка REC, номер камеры и часы. Монтажа нет: стикеров, конфетти, эмодзи, вспышек и субтитров оператора нет. Снизу одна подпись камеры, она не меняется за ролик. Запись идёт в реальном времени.',
     view: 'orbit', cam: { yaw: 0.78, radius: 5.6, pitch: 0.26 }, dur: 4.2,
     setup(rs, S) {
       const g = S.game;
@@ -1933,7 +1933,8 @@ const SCENARIOS = [
         chk('Подпись камеры есть и не меняется', (d.cctvCaption || '').length > 5 && d.cctvCaptionChanged !== true, `подпись «${d.cctvCaption || '—'}», менялась=${d.cctvCaptionChanged === true}`),
         chk('Субтитр оператора подавлен', d.probed === true && d.lineNull === true && !!rec && rec._line === null, `проверено=${d.probed}, lineNull=${d.lineNull}, _line=${rec && rec._line ? 'есть' : 'нет'}`),
         chk('Монтажа нет: ни стикеров, ни конфетти, ни эмодзи, ни вспышек', !!rec && rec._stamps.length === 0 && rec._confetti.length === 0 && (rec._emojiBursts || []).length === 0 && (rs.probe.flashMax || 0) === 0, `стикеров ${rec ? rec._stamps.length : '—'}, конфетти ${rec ? rec._confetti.length : '—'}, эмодзи ${rec ? (rec._emojiBursts || []).length : '—'}, вспышка ${rs.probe.flashMax || 0}`),
-        chk('Кадр горизонтальный 16:9', !!rec && rec.w > rec.h && rec.w / rec.h > 1.7, rec ? `${rec.w}×${rec.h}` : '—'),
+        chk('Кадр вертикальный 9:16', !!rec && rec.h > rec.w && Math.abs(rec.w / rec.h - 9 / 16) < 0.01, rec ? `${rec.w}×${rec.h}` : '—'),
+        chk('Артефакты CCTV рисуются в каждом кадре', (rs.probe.cctvFx || 0) > 0 && rs.probe.cctvSize === `${rec.w}x${rec.h}`, `кадров с артефактами ${rs.probe.cctvFx || 0}, размер ${rs.probe.cctvSize || '—'}`),
         chk('Запись без слоу-мо и стоп-кадров', rs.rec.frames > 0 && rs.rec.slowFrames === 0 && rs.rec.freezeFrames === 0 && rs.rec.minRatio > 0.999, `слоу-кадров ${rs.rec.slowFrames}, стоп-кадров ${rs.rec.freezeFrames}, min ratio ${Number.isFinite(rs.rec.minRatio) ? rs.rec.minRatio.toFixed(3) : '—'}`),
       ];
     },
@@ -2982,6 +2983,9 @@ export class RunStudio {
       }
       if (probe.flashMax) rs.probe.flashMax = Math.max(rs.probe.flashMax || 0, probe.flashMax);
       if (probe.cctvFrames) rs.probe.cctvFrames = Math.max(rs.probe.cctvFrames || 0, probe.cctvFrames);
+      if (probe.cctvFx) rs.probe.cctvFx = Math.max(rs.probe.cctvFx || 0, probe.cctvFx);
+      if (probe.cctvSize) rs.probe.cctvSize = probe.cctvSize;
+      if (probe.cctvNight !== undefined) rs.probe.cctvNight = !!probe.cctvNight;
       if (probe.caption) {
         if (!rs.data.cctvCaption) rs.data.cctvCaption = probe.caption;
         else if (rs.data.cctvCaption !== probe.caption) rs.data.cctvCaptionChanged = true;

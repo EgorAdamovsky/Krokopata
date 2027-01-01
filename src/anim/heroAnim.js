@@ -43,6 +43,8 @@ export function createHeroAnimator(rig) {
   let cheerCur = 0;
   // Селфи-режим: плавный вход в позу у спящего крокодила
   let selfieCur = 0;
+  // Свободные руки в селфи-беге (когда герой не в позе): лопаты в руках нет
+  let selfieFreeCur = 0;
   // Смена селфи-позы на ходу тоже идёт переходом из прошлой позы, а не скачком
   const SELFIE_MIX_T = 0.26;
   let sfPoseKey = '';
@@ -919,6 +921,7 @@ export function createHeroAnimator(rig) {
       readyCur = 0;
       cheerCur = 0;
       selfieCur = 0;
+      selfieFreeCur = 0;
       sfPoseKey = '';
       sfFromKey = '';
       sfMixT = 1;
@@ -1879,6 +1882,36 @@ export function createHeroAnimator(rig) {
       dmg1.visible = dmg >= 1;
       faceDmg.visible = dmg >= 1;
       dmg2.visible = dmg >= 2;
+
+      // Селфи без позы: лопаты в руках нет, но руки всё ещё держали невидимый черенок —
+      // со стороны это читалось как бег с лопатой. Даём рукам свободный беговой мах,
+      // в противофазе ногам, с лёгким сгибом локтей; вес плавный (selfieFreeCur), а поза
+      // селфи ниже (sk²) сама перекроет руки, когда герой встанет в кадр.
+      const selfieFreeTgt = st.selfieMode ? clamp(1 - (st.selfieK || 0), 0, 1) : 0;
+      selfieFreeCur += (selfieFreeTgt - selfieFreeCur) * (1 - Math.exp(-stepDt * 9));
+      if (Math.abs(selfieFreeCur - selfieFreeTgt) < 0.002) selfieFreeCur = selfieFreeTgt;
+      if (selfieFreeCur > 0.002) {
+        const fw = selfieFreeCur;
+        const sw = Math.sin(phase);
+        const run = moveK;
+        const idleArm = 1 - run;
+        // Правая рука идёт вперёд с левой ногой (stride = sin(phase) * 0.68 * moveK: левая нога
+        // вперёд при sw < 0), поэтому знаки у плеч противоположные
+        _avEuler.set(-0.62 * sw * run + 0.03 * Math.sin(time * 1.1) * idleArm, 0, 0.16 + 0.05 * run + 0.02 * Math.sin(time * 0.9), 'XYZ');
+        _avProcS.setFromEuler(_avEuler);
+        _avEuler.set(0.72 + 0.42 * Math.max(0, -sw) * run - 0.06 * run, 0, 0, 'XYZ');
+        _avProcE.setFromEuler(_avEuler);
+        armR.shoulder.quaternion.slerp(_avProcS, fw);
+        armR.elbow.quaternion.slerp(_avProcE, fw);
+        armR.wrist.quaternion.slerp(_avIdQ, fw);
+        _avEuler.set(0.62 * sw * run + 0.03 * Math.sin(time * 1.1 + 0.8) * idleArm, 0, -0.16 - 0.05 * run - 0.02 * Math.sin(time * 0.9 + 0.5), 'XYZ');
+        _avProcS.setFromEuler(_avEuler);
+        _avEuler.set(0.72 + 0.42 * Math.max(0, sw) * run - 0.06 * run, 0, 0, 'XYZ');
+        _avProcE.setFromEuler(_avEuler);
+        armL.shoulder.quaternion.slerp(_avProcS, fw);
+        armL.elbow.quaternion.slerp(_avProcE, fw);
+        armL.wrist.quaternion.slerp(_avIdQ, fw);
+      }
 
       // Селфи-режим: герой позирует перед камерой у спящего крокодила.
       // Позы заданы таблицей SELFIE_POSES в координатах героя (x вправо, лицо в -Z):

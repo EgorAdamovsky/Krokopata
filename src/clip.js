@@ -67,7 +67,9 @@ const CCTV_ANGLE = -0.72;
 // Камера висит внутри забора: снаружи в объектив упирались кроны деревьев
 const CCTV_RADIUS = 18.4;
 const CCTV_Y = 4.6;
-const CCTV_FOV = 62;
+// Вертикальный кадр 9:16 при том же расстоянии: шире вертикальный угол, чтобы в кадр попадал вольер,
+// а не узкая полоса; это даёт характерный широкоугольный «глазок» наблюдения
+const CCTV_FOV = 88;
 
 /** Малый детерминированный генератор: монтаж должен выглядеть одинаково при повторном просмотре кадров. */
 function seeded(seed) {
@@ -320,10 +322,10 @@ export class ClipRecorder {
     if (this.recording) this.cancel();
     this._revoke();
     const small = typeof window !== 'undefined' && window.innerWidth < 700;
-    // Наблюдение — горизонтальный кадр 16:9, остальные ракурсы — вертикаль 9:16
+    // Все ракурсы — вертикаль 9:16: камера наблюдения тоже пишет вертикальное видео
     const cctv = this.clipCam === 'cctv';
-    this.w = cctv ? (small ? 640 : 960) : small ? 360 : 540;
-    this.h = cctv ? (small ? 360 : 540) : small ? 640 : 960;
+    this.w = small ? 360 : 540;
+    this.h = small ? 640 : 960;
     this.canvas.width = this.w;
     this.canvas.height = this.h;
     this.meta = { ...meta };
@@ -710,7 +712,15 @@ export class ClipRecorder {
   /** Налобный фонарик героя: горит ночью в игре и попадает в ролик с камеры на лбу. */
   setHeadLamp(on) {
     const lamp = this._ensureHeadLamp();
-    if (lamp) lamp.visible = !!on;
+    if (lamp) {
+      lamp.visible = !!on;
+      // Фонарь живёт в сцене, а не на камере, поэтому в живой игре (не только в записи)
+      // его надо каждый кадр ставить в камеру героя и направлять туда, куда она смотрит
+      if (on && this.camera) {
+        this.camera.updateMatrixWorld(true);
+        this._placeCamSpot(lamp, this.camera);
+      }
+    }
     return lamp;
   }
 
@@ -798,7 +808,7 @@ export class ClipRecorder {
       cam.lookAt(0, 1, -0.5);
       // ИК-прожектор камеры наблюдения: ночью освещает вольер холодным белым светом
       this._cctvLamp = this._attachCamSpot(cam, {
-        name: 'clipCctvLamp', color: 0xdfe9ff, intensity: 120, distance: 70, angle: 0.62, penumbra: 0.9, decay: 1.45,
+        name: 'clipCctvLamp', color: 0xdfe9ff, intensity: 130, distance: 70, angle: 0.95, penumbra: 0.9, decay: 1.4,
       });
       cam.updateMatrixWorld(true);
       this._cctvCam = cam;
@@ -989,12 +999,149 @@ export class ClipRecorder {
     lamp.updateMatrixWorld(true);
   }
 
+  /** Артефакты камеры наблюдения поверх сырого кадра: зерно, строки развёртки, виньетка,
+   *  «плывущая» полоса синхронизации, редкие срывы строк, метка записи с мигающей точкой и часы. */
+  _drawCctvFx(ctx, w, h, night) {
+    try {
+      const k = Math.min(w, h) / 540;
+      const t = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const frame = (this._cctvFxFrame = (this._cctvFxFrame || 0) + 1);
+      // Ночью матрица уходит в ИК-режим: лёгкая прозелень поверх чёрно-белого кадра; днём — холодный оттенок
+      ctx.save();
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = night ? 'rgba(90, 200, 140, 0.10)' : 'rgba(150, 185, 205, 0.06)';
+      ctx.fillRect(0, 0, w, h);
+      // Зерно матрицы: маленький шумный тайл, обновляется через кадр и растягивается на весь кадр
+      let tile = this._cctvNoise;
+      if (!tile && typeof document !== 'undefined') {
+        tile = this._cctvNoise = document.createElement('canvas');
+        tile.width = 120;
+        tile.height = 72;
+        this._cctvNoiseCtx = tile.getContext('2d');
+        this._cctvNoiseFrame = -99;
+      }
+      if (tile && this._cctvNoiseCtx && frame - this._cctvNoiseFrame >= 2) {
+        this._cctvNoiseFrame = frame;
+        const nctx = this._cctvNoiseCtx;
+        const tw = tile.width;
+        const th = tile.height;
+        const img = nctx.createImageData(tw, th);
+        const data = img.data;
+        let s = (Math.imul(frame, 2654435761) ^ 0x9e3779b9) >>> 0;
+        for (let i = 0; i < data.length; i += 4) {
+          s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+          const v = 60 + ((s >>> 25) * 3);
+          data[i] = v;
+          data[i + 1] = night ? v : Math.min(255, v + 6);
+          data[i + 2] = v;
+          data[i + 3] = 255;
+        }
+        nctx.putImageData(img, 0, 0);
+      }
+      if (tile) {
+        ctx.globalCompositeOperation = 'overlay';
+        ctx.globalAlpha = night ? 0.30 : 0.24;
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(tile, 0, 0, tile.width, tile.height, 0, 0, w, h);
+        ctx.imageSmoothingEnabled = true;
+      }
+      // Строки развёртки: тёмная полоса через каждые 3 пикселя (паттерн кэшируется)
+      if (!this._cctvScan && typeof document !== 'undefined') {
+        const sc = document.createElement('canvas');
+        sc.width = 1;
+        sc.height = 3;
+        const sctx = sc.getContext('2d');
+        sctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+        sctx.fillRect(0, 0, 1, 1);
+        this._cctvScan = sc;
+        this._cctvScanPat = ctx.createPattern(sc, 'repeat');
+      }
+      if (this._cctvScanPat) {
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = night ? 0.34 : 0.28;
+        ctx.fillStyle = this._cctvScanPat;
+        ctx.fillRect(0, 0, w, h);
+      }
+      // «Плывущая» полоса синхронизации: медленно ползёт сверху вниз, как на старом видеомагнитофоне
+      const bandH = 18 * k;
+      const bandY = ((t * 0.045) % (h + bandH * 3)) - bandH * 2;
+      ctx.globalAlpha = 0.16;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, bandY, w, bandH);
+      ctx.globalAlpha = 0.2;
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, bandY + bandH, w, 2 * k);
+      // Срыв строк: раз в ~3.7 с на пару кадров лента дёргается — полоса съезжает и светится
+      const gy = Math.floor(t / 3700);
+      const gt = t - gy * 3700;
+      if (gt < 110) {
+        const hash = Math.imul(gy + 1, 2654435761) >>> 0;
+        const by = ((hash >>> 8) % 100) / 100 * Math.max(1, h - 40 * k);
+        const bh = 14 * k + ((hash >>> 3) % 20) * k;
+        const dx = ((hash >>> 16) % 2 ? 1 : -1) * (5 + ((hash >>> 12) % 9)) * k;
+        ctx.globalAlpha = 1;
+        ctx.drawImage(ctx.canvas, 0, by, w, bh, dx, by, w, bh);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+        ctx.fillRect(0, by, w, bh);
+      }
+      // Тёплый/зеленоватый шумовой паразитный оттенок в тенях и виньетка объектива
+      const vkey = w + 'x' + h;
+      if (this._cctvVigKey !== vkey) {
+        const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.34, w / 2, h / 2, Math.hypot(w, h) * 0.56);
+        g.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        g.addColorStop(0.7, 'rgba(0, 0, 0, 0.10)');
+        g.addColorStop(1, 'rgba(0, 0, 0, 0.64)');
+        this._cctvVig = g;
+        this._cctvVigKey = vkey;
+      }
+      if (this._cctvVig) {
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = this._cctvVig;
+        ctx.fillRect(0, 0, w, h);
+      }
+      // Наложение камеры: слева сверху мигающая метка записи и номер камеры, справа сверху дата и время
+      const family = 'ui-monospace, "Consolas", "Courier New", monospace';
+      const fs = Math.round(17 * k);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.textBaseline = 'top';
+      ctx.font = `700 ${fs}px ${family}`;
+      const pad = 16 * k;
+      // Тень под текстом, чтобы читался и на песке, и на небе
+      const label = (txt, x, y, align) => {
+        ctx.textAlign = align;
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.62)';
+        ctx.fillText(txt, x + 1.5 * k, y + 1.5 * k);
+        ctx.fillStyle = 'rgba(240, 244, 248, 0.92)';
+        ctx.fillText(txt, x, y);
+      };
+      const recOn = (t % 1000) < 640;
+      const dotR = 5 * k;
+      ctx.beginPath();
+      ctx.arc(pad + dotR, pad + fs * 0.52, dotR, 0, Math.PI * 2);
+      ctx.fillStyle = recOn ? 'rgba(255, 56, 48, 0.95)' : 'rgba(255, 56, 48, 0.28)';
+      ctx.fill();
+      label('REC', pad + dotR * 2 + 7 * k, pad, 'left');
+      // Номер камеры под меткой записи
+      label('CAM 04', pad, pad + fs + 5 * k, 'left');
+      // Часы камеры: дата и время с секундами
+      const now = new Date();
+      const p2 = (n) => String(n).padStart(2, '0');
+      const clock = `${p2(now.getDate())}.${p2(now.getMonth() + 1)}.${now.getFullYear()} ${p2(now.getHours())}:${p2(now.getMinutes())}:${p2(now.getSeconds())}`;
+      label(clock, w - pad, pad, 'right');
+      label(night ? 'IR ON' : 'AWB AUTO', w - pad, pad + fs + 5 * k, 'right');
+      ctx.restore();
+    } catch {
+      /* артефакты не повод ронять кадр */
+    }
+  }
+
   /** Подпись камеры наблюдения: тёмная плашка снизу по центру, светлый моноширинный текст. */
   _drawCctvCaption(ctx, w, h) {
     const text = this._cctvCaption;
     if (!text) return;
     try {
-      const k = w / 960;
+      const k = Math.min(w, h) / 540;
       const padX = 18 * k;
       const padY = 10 * k;
       const maxW = w - 48 * k;
@@ -1229,13 +1376,20 @@ export class ClipRecorder {
         ctx.globalCompositeOperation = 'source-over';
         ctx.filter = 'none';
         // Кадр ролика отрисован в левом нижнем углу WebGL-канваса, в 2D это полоса [sy, sh]
+        // Ночью камера уходит в ИК-режим: чёрно-белый кадр с прозеленью
+        ctx.filter = nightNow ? 'grayscale(1) brightness(1.08) contrast(1.16)' : 'none';
         ctx.drawImage(gl, 0, sy, rw, rh, 0, 0, w, h);
+        ctx.filter = 'none';
+        this._drawCctvFx(ctx, w, h, nightNow);
         this._drawCctvCaption(ctx, w, h);
       } catch {
         /* кадр не повод ронять запись */
       }
       probe.cctvFrames = (probePrev && probePrev.cctvFrames ? probePrev.cctvFrames : 0) + 1;
       probe.caption = this._cctvCaption || '';
+      probe.cctvFx = (probePrev && probePrev.cctvFx ? probePrev.cctvFx : 0) + 1;
+      probe.cctvSize = `${w}x${h}`;
+      probe.cctvNight = !!nightNow;
       const costCctv = (typeof performance !== 'undefined' ? performance.now() : 0) - t0;
       if (costCctv > 13) this.capInterval = Math.min(CAPTURE_SLOW_STEP, interval * 1.18);
       else if (costCctv < 5) this.capInterval = Math.max(CAPTURE_STEP, interval * 0.94);
