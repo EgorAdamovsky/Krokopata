@@ -91,10 +91,12 @@ const CLIMB = {
   climbT: 1.1,
   runT: 1.9,
   lift: 1.55,
-  // Оператор лезет через забор правее героя: боковое смещение больше OP_MIN_DIST (7.0),
-  // иначе, перелезая одновременно с героем, он оказался бы к нему ближе запретного
-  opLaneDX: 7.4,
-  opDelay: 0.16,
+  // Оператор лезет следом за героем через соседний пролёт справа (2.8 м, за столбом x=0),
+  // чтобы снимать его перелаз с телефона в паре метров, а не карабкаться где-то в стороне
+  opDelay: 0.34,
+  opSideDX: 2.8,
+  opStartDZ: 1.05,
+  opLandDX: 2.8,
 };
 // Тексты чата, оператора и зрителей лежат в src/texts.js
 const DEATH_LINES = TEXTS.death.operatorLines;
@@ -1353,10 +1355,10 @@ export class Game {
     this.popup(pos, P.eggPick, 'crit', P.eggPickSub);
     this.pushChat(P.eggPick, false);
     this.trauma = Math.min(1, this.trauma + 0.06);
-    // Охрана гнезда хорошо слышит, как яйцо снимают со штыка: шум с каждым яйцом
-    // расходится дальше
+    // Охрана гнезда слышит, как яйцо снимают со штыка: шум с каждым яйцом
+    // расходится дальше, но не поднимает на уши весь вольер
     const taken = this.stats.eggs || 0;
-    this.eggNoise(pos, Math.min(15, 6.2 + taken * 0.85 + 2.0));
+    this.eggNoise(pos, Math.min(10, 4.6 + taken * 0.7 + 1.4));
     this.updateEggHud();
     return true;
   }
@@ -1410,7 +1412,7 @@ export class Game {
     this.pushChat(P.eggDelivered, true);
     this.operatorSay('loaded');
     if (this.friend && typeof this.friend.catchEgg === 'function') this.friend.catchEgg();
-    this.eggNoise(new THREE.Vector3(sp.x, 1.2, sp.z), 7.5);
+    // Яйцо уже в сумке: сдача не шумит и не поднимает новых крокодилов
     this.updateEggHud();
     return true;
   }
@@ -1440,7 +1442,7 @@ export class Game {
     this.trauma = Math.min(1, this.trauma + 0.24);
     this.clipPulse(0.5, '#ff5d47', 'hurt');
     this.pushChat(P.eggDropped, true);
-    this.eggNoise(pos, 9.5);
+    this.eggNoise(pos, 8.0);
     this.updateEggHud();
   }
 
@@ -2129,12 +2131,12 @@ export class Game {
         hasHorns: isBoss ? (def && def.horns) ?? true : Math.random() < 0.4,
         scuteRows: isBoss ? (def && def.scutes) || 2 : Math.random() < 0.5 ? 1 : 2,
         hueShift: isBoss ? 0 : rand(-0.08, 0.08),
-        // Режим яиц: стражи гнезда быстрые и цепкие, почти как герой на бегу (4.6),
-        // а остальные крокодилы в этом режиме тоже заметно резвее обычных
+        // Режим яиц: стражи гнезда быстрее обычных крокодилов, но медленнее героя (4.6):
+        // пока герой бежит с яйцом, от них можно оторваться, а не стоять в вечном QTE
         chaseSpeed:
           gm === 'eggs' && isGuard
-            ? Math.min(4.8, 4.32 + lvl * 0.045)
-            : (2.0 + lvl * 0.08) * (def ? def.chase || 1 : 1) * (gm === 'eggs' ? 1.28 : 1),
+            ? Math.min(3.9, 3.45 + lvl * 0.05)
+            : (2.0 + lvl * 0.08) * (def ? def.chase || 1 : 1) * (gm === 'eggs' ? 1.22 : 1),
         // Убегает чуть медленнее игрока (4.6), чтобы его можно было догнать и хлопнуть ещё раз
         fleeSpeed: Math.min(4.3, 3.85 + lvl * 0.05),
         turnSpeed: gm === 'eggs' && isGuard ? 1.8 + lvl * 0.04 : (1.2 + lvl * 0.03) * (fast ? 1.15 : 1),
@@ -2144,7 +2146,7 @@ export class Game {
         lungeSpeed: (12.6 + lvl * 0.16) * (def ? def.lunge || 1 : 1),
         biteDamage: Math.min(62, (30 + (lvl - 1) * 1.6) * (def ? def.bite || 1 : 1)),
         aggroRadius:
-          gm === 'eggs' ? Math.min(12.5, 10.2 + (lvl - 1) * 0.2) : Math.min(11.5, 8.2 + (lvl - 1) * 0.25),
+          gm === 'eggs' ? Math.min(9.5, 7.6 + (lvl - 1) * 0.16) : Math.min(11.5, 8.2 + (lvl - 1) * 0.25),
         night: this.night,
         isGuard,
         noFlee: gm === 'eggs',
@@ -3792,10 +3794,10 @@ export class Game {
     const d = this.dom;
     this.mode = 'climb';
     this.cutscene = null;
-    // СТРОГИЙ ЗАПРЕТ: оператор стартует снаружи, но не ближе OP_MIN_DIST к герою.
-    // Он лезет через тот же южный забор на 7.4 м правее героя (дистанция 7.4 м > 7.0)
-    // и перелезает почти одновременно с ним, а не остаётся за забором позади.
-    const opStart = { x: CLIMB.laneX + CLIMB.opLaneDX, z: CLIMB.outZ };
+    // Оператор стартует снаружи за спиной героя, правее через пролёт, и лезет следом за ним
+    // рядом. В перелазе запрет дистанции не действует: это постановочная сцена, где оператор
+    // снимает героя с телефона в руках с пары метров.
+    const opStart = { x: CLIMB.laneX + CLIMB.opSideDX, z: CLIMB.outZ + CLIMB.opStartDZ };
     this.climb = {
       t: 0, lift: 0, climb: -1, footAcc: 0, climbSnd: 0, landed: false,
       opX: opStart.x, opZ: opStart.z, opLift: 0, opClimb: -1, opYaw: 0, opVx: 0, opVz: 0,
@@ -3936,45 +3938,56 @@ export class Game {
     c.lift = lift;
     c.climb = climb;
 
-    // СТРОГИЙ ЗАПРЕТ: оператор не приближается к герою ни на перелазе, ни после него.
-    // Он лезет через южный забор вслед за героем (с задержкой opDelay) своим пролётом
-    // на opLaneDX = 7.4 м правее: боковое смещение больше OP_MIN_DIST = 7.0, поэтому
-    // дистанция соблюдается весь перелаз. Так он перелезает на виду вместе с героем
-    // и к началу игры уже внутри вольера, а не остаётся за забором позади. В забеге
-    // внутри он уходит вглубь до точки за спиной героя (+OP_MIN_DIST + 0.3 по z).
-    const oLaneX = CLIMB.laneX + CLIMB.opLaneDX;
-    const oEndZ = ARENA.playerStart.z + OP_MIN_DIST + 0.3;
-    const ot = Math.max(0, t - CLIMB.opDelay);
-    const oX = oLaneX;
-    let oZ;
-    let oU = -1;
-    if (ot < tA) {
-      const u = clamp(ot / tA, 0, 1);
-      oZ = lerp(CLIMB.outZ, CLIMB.wallZ, easeInOut(u) * 0.35 + u * 0.65);
-    } else if (ot < tB) {
-      oU = clamp((ot - tA) / CLIMB.climbT, 0, 1);
-      oZ = lerp(CLIMB.wallZ, CLIMB.landZ, easeInOut(oU));
-    } else {
-      const oRunT = Math.max(0.2, tC - CLIMB.opDelay - tB);
-      const u = clamp((ot - tB) / oRunT, 0, 1);
-      oZ = lerp(CLIMB.landZ, oEndZ, u);
-    }
-    const oOnFence = oU >= 0 && oU <= 1;
-    const oLift = oOnFence ? CLIMB.lift * 0.96 * Math.sin(Math.PI * oU) : 0;
-    const oClimb = oOnFence ? oU : -1;
-    // Пока перелезает через жердь, смотрит прямо перед собой (вдоль хода),
-    // а когда уже перевалил — разворачивается на героя; на бегу смотрит на героя
-    const oYaw = oOnFence && oU < 0.48
-      ? 0
-      : Math.atan2(-(p.x - oX), -(p.z - oZ));
-    if (oOnFence) {
-      if (!c.opClimbSnd && oU >= 0.14) {
-        c.opClimbSnd = 1;
-        this.sound.synthClimb({ vol: 0.6 });
-      }
-      if (!c.opLanded && oU >= 0.9) {
-        c.opLanded = 1;
-        this.sound.synthStep({ vol: 0.6, rate: 0.95, pos: { x: oX, z: oZ } });
+    // Оператор лезет следом за героем соседним пролётом справа: подбегает к жерди
+    // и перелезает почти одновременно с ним, спрыгивает рядом и отходит в сторону.
+    // В конце забега он встаёт на дистанции OP_MIN_DIST + 0.35 от старта героя, чтобы
+    // переход в игру прошёл без рывка страховки запрета.
+    const oT = t - CLIMB.opDelay;
+    const oA = tA * 0.86;
+    const oC = CLIMB.climbT * 0.96;
+    const oStartX = CLIMB.laneX + CLIMB.opSideDX;
+    const oStartZ = CLIMB.outZ + CLIMB.opStartDZ;
+    const oLandX = CLIMB.laneX + CLIMB.opLandDX;
+    const oLandZ = CLIMB.landZ - 0.2;
+    const oEndX = ARENA.playerStart.x + 2.2;
+    const oEndZ = ARENA.playerStart.z + OP_MIN_DIST + 0.35;
+    let oX = oStartX;
+    let oZ = oStartZ;
+    let oLift = 0;
+    let oClimb = -1;
+    let oYaw = Math.atan2(-(p.x - oX), -(p.z - oZ));
+    if (oT >= 0) {
+      if (oT < oA) {
+        // Подбегает к своему месту у жерди справа от героя
+        const u = clamp(oT / oA, 0, 1);
+        const k = easeInOut(u) * 0.35 + u * 0.65;
+        oX = lerp(oStartX, oLandX, k);
+        oZ = lerp(oStartZ, CLIMB.wallZ, k);
+        oYaw = Math.atan2(-(oLandX - oX), -(CLIMB.wallZ - oZ));
+      } else if (oT < oA + oC) {
+        // Перелаз: те же фазы, что у героя, но чуть позже и правее
+        const u = clamp((oT - oA) / oC, 0, 1);
+        const k = easeInOut(u);
+        oX = oLandX;
+        oZ = lerp(CLIMB.wallZ, oLandZ, k);
+        oLift = CLIMB.lift * 0.96 * Math.sin(Math.PI * u);
+        oClimb = u;
+        oYaw = u < 0.48 ? 0 : Math.atan2(-(p.x - oX), -(p.z - oZ));
+        if (!c.opClimbSnd && u >= 0.14) {
+          c.opClimbSnd = 1;
+          this.sound.synthClimb({ vol: 0.6 });
+        }
+        if (!c.opLanded && u >= 0.9) {
+          c.opLanded = 1;
+          this.sound.synthStep({ vol: 0.6, rate: 0.95, pos: { x: oX, z: oZ } });
+        }
+      } else {
+        // Соскочил и отходит вбок, продолжая снимать героя
+        const u = clamp((oT - oA - oC) / Math.max(0.2, tC - CLIMB.opDelay - oA - oC), 0, 1);
+        const k = easeInOut(u) * 0.3 + u * 0.7;
+        oX = lerp(oLandX, oEndX, k);
+        oZ = lerp(oLandZ, oEndZ, k);
+        oYaw = Math.atan2(-(p.x - oX), -(p.z - oZ));
       }
     }
     const oIdt = stepDt > 0.0001 ? 1 / stepDt : 0;
@@ -4361,6 +4374,8 @@ export class Game {
         follow = {
           x: climb.opX, z: climb.opZ, yaw: climb.opYaw, vx: climb.opVx, vz: climb.opVz,
           climb: climb.opClimb, lift: climb.opLift, lead: 0.05,
+          // Постановочный перелаз: оператор лезет вплотную за героем, запрет дистанции не действует
+          noMin: true,
         };
       } else if (ending) {
         follow = {
@@ -5715,6 +5730,9 @@ export class Game {
     // на штыке удар его уронит. Уворот уже прошёл - закрываем QTE без второй фазы.
     if (!this.canCounterAttack()) {
       q.stage = 'dodged';
+      // В яйцах с яйцом на лопате контратаки нет: крокодил после промаха дольше
+      // приходит в себя, чтобы герой успел убежать, а не ловил QTE подряд
+      if (this.gameMode === 'eggs' && croc) croc.staggerExtra = Math.max(croc.staggerExtra || 0, 1.3);
       // Даём кувырку докрутиться целиком, чтобы уворот было видно в кадре
       q.finishing = Math.max(SLOWMO.dodgeHold, QTE_DODGE_T - 0.04);
       const el = this.dom.qteOverlay;
@@ -6165,6 +6183,8 @@ export class Game {
       // сам шагает в пасть, и увернуться уже нечем.
       windupThreat: (this.recorder && this.recorder.recording) ? (c) => this.lungeThreatens(c) : null,
       allowAggro: this.crocGrace <= 0,
+      // Режим яиц: стражи гнезда спят крепко и не просыпаются от близости героя
+      eggs: this.mode === 'playing' && this.gameMode === 'eggs',
       crocs: this.crocs,
       // Селфи-режим: цель спит, а патрульные ходят вокруг и смотрят конусом
       selfie: selfieCtx,

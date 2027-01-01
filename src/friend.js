@@ -782,10 +782,12 @@ export function createFriend(scene) {
         this.x = _spot.x;
         this.z = _spot.z;
       }
-      // Строгий запрет: даже явная точка не может оказаться ближе OP_MIN_DIST к герою.
-      keepAwayFromPlayer(px, pz, this.x, this.z, _spot);
-      this.x = _spot.x;
-      this.z = _spot.z;
+      // Строгий запрет: явная точка (постановочный перелаз) задаётся игрой и не проверяется.
+      if (!at) {
+        keepAwayFromPlayer(px, pz, this.x, this.z, _spot);
+        this.x = _spot.x;
+        this.z = _spot.z;
+      }
       this.vx = 0;
       this.vz = 0;
       this.sideCooldown = 0;
@@ -1383,11 +1385,13 @@ export function createFriend(scene) {
         this.vz = 0;
       }
       // СТРОГИЙ ЗАПРЕТ (итоговая страховка для любого режима движения, включая
-      // скриптовый перелаз, финальный забег и режим яиц): оператор не ближе
-      // OP_MIN_DIST к герою ни в одном кадре, без исключений.
-      keepAwayFromPlayer(p.x, p.z, this.x, this.z, _spot);
-      this.x = _spot.x;
-      this.z = _spot.z;
+      // финальный забег и режим яиц): оператор не ближе OP_MIN_DIST к герою.
+      // Исключение одно: постановочный перелаз, где оператор лезет за героем вплотную.
+      if (!(follow && follow.noMin)) {
+        keepAwayFromPlayer(p.x, p.z, this.x, this.z, _spot);
+        this.x = _spot.x;
+        this.z = _spot.z;
+      }
 
       // Смотрит на игрока, а на бегу чуть доворачивается по ходу движения
       const speed = Math.hypot(this.vx, this.vz);
@@ -1593,31 +1597,32 @@ export function createFriend(scene) {
       const swayZ = (Math.sin(time * 0.31 + 0.8) * 0.012 - 0.012) * orbit;
       // Дыхание зумом убрано: ступени зума на телефоне стоят на месте, пока оператор сам не переключит
 
-      // Когда герой лезет наверх, оператор чуть поднимает телефон, чтобы видеть его поверх жерди
-      const bounce = Math.abs(Math.sin(this.phase)) * 0.008 * this.moveK;
+      // Телефон в руке покачивается в такт шагам и чуть подпрыгивает на бегу
+      const bounce = Math.abs(Math.sin(this.phase)) * 0.032 * this.moveK;
+      const stepX = Math.sin(this.phase) * 0.02 * this.moveK;
       camera.position.set(
-        CAM_HOME.x + selfie * 0.12 + Math.sin(time * 0.9) * 0.004 + swayX,
-        CAM_HOME.y + clamp(lift * 0.26, 0, 0.45) + selfie * 0.24 + bounce + Math.sin(time * 1.4) * 0.002,
-        CAM_HOME.z - selfie * 0.66 + swayZ,
+        CAM_HOME.x + selfie * 0.12 + Math.sin(time * 0.9) * 0.008 + swayX + stepX,
+        CAM_HOME.y + clamp(lift * 0.26, 0, 0.45) + selfie * 0.24 + bounce + Math.sin(time * 1.4) * 0.006,
+        CAM_HOME.z - selfie * 0.66 + swayZ + Math.sin(this.phase * 0.5 + 0.7) * 0.014 * this.moveK,
       );
       const lead = info.dead
         ? 0.3
         : follow && typeof follow.lead === 'number'
           ? follow.lead
-          : climbing ? 0.02 : BEHIND_LEAD + (FRONT_LEAD - BEHIND_LEAD) * fk;
-      // Камера стабильнее: лёгкий дрейф в покое, дрожь усиливается только у пасти
-      const shake = 0.10 + ak * 0.30 + fear * 0.24;
+          : climbing ? 0.05 : BEHIND_LEAD + (FRONT_LEAD - BEHIND_LEAD) * fk;
+      // Ручная съёмка: дрейф, мелкая дрожь кисти и быстрая тряска, когда рядом пасть
+      const shake = 0.5 + ak * 0.6 + fear * 0.45;
       let lookX = p.x + fwdX * lead
-        + Math.sin(time * 1.1) * 0.005 + Math.sin(time * 2.7 + 1.3) * 0.002 * (0.4 + ak)
-        + Math.sin(time * 7.1) * 0.0025 * shake + Math.sin(time * 12.7 + 1.3) * 0.0010 * shake
-        + Math.sin(time * 23.3 + 0.4) * 0.002 * ak
-        + clamp(this.vx, -6, 6) * 0.0022;
+        + Math.sin(time * 1.1) * 0.008 + Math.sin(time * 2.7 + 1.3) * 0.004 * (0.4 + ak)
+        + Math.sin(time * 7.1) * 0.020 * shake + Math.sin(time * 12.7 + 1.3) * 0.007 * shake
+        + Math.sin(time * 23.3 + 0.4) * 0.006 * ak
+        + clamp(this.vx, -6, 6) * 0.012;
       let lookY = 1.06 + lift * 1.02
-        + Math.sin(time * 1.3 + 0.7) * 0.004 + Math.sin(time * 8.3 + 0.7) * 0.0025 * shake + Math.sin(time * 15.1) * 0.0010 * shake;
+        + Math.sin(time * 1.3 + 0.7) * 0.006 + Math.sin(time * 8.3 + 0.7) * 0.016 * shake + Math.sin(time * 15.1) * 0.005 * shake;
       let lookZ = p.z + fwdZ * lead
-        + Math.sin(time * 1.4 + 2.1) * 0.005 + Math.sin(time * 2.9 + 2.1) * 0.002 * (0.4 + ak)
-        + Math.sin(time * 6.1 + 2.1) * 0.0025 * shake + Math.sin(time * 24.7 + 1.9) * 0.002 * ak
-        + clamp(this.vz, -6, 6) * 0.0022;
+        + Math.sin(time * 1.4 + 2.1) * 0.008 + Math.sin(time * 2.9 + 2.1) * 0.004 * (0.4 + ak)
+        + Math.sin(time * 6.1 + 2.1) * 0.020 * shake + Math.sin(time * 24.7 + 1.9) * 0.006 * ak
+        + clamp(this.vz, -6, 6) * 0.012;
       if (aim && ak > 0.01) {
         // Наводится на крокодила, но не больше чем наполовину: герой остаётся в кадре
         const aimMix = ak * 0.62;
@@ -1686,14 +1691,26 @@ export function createFriend(scene) {
       this.camY = _lookC.y;
       this.camZ = _lookC.z;
       camera.lookAt(this.camX, this.camY, this.camZ);
-      // Наклон мягкий, сглаженный: без дрожи от каждого шага
+      // Живая ручная съёмка: телефон в руках покачивается и подрагивает в такт шагам,
+      // поэтому кадр чуть «дышит», как у человека с телефоном, а не едет на штативе
+      const handK = 1 + ak * 0.7 + fear * 0.5;
+      camera.rotateY(
+        (Math.sin(time * 1.9 + 0.4) * 0.014 + Math.sin(time * 5.3 + 1.1) * 0.006 + Math.sin(time * 9.1) * 0.003 * (0.5 + ak)) * handK +
+          Math.sin(this.phase * 0.5) * 0.012 * this.moveK
+      );
+      camera.rotateX(
+        (Math.sin(time * 2.3 + 1.7) * 0.010 + Math.sin(time * 6.1 + 0.3) * 0.005 + Math.sin(time * 10.7 + 1.9) * 0.003 * (0.5 + ak)) * handK +
+          Math.abs(Math.sin(this.phase)) * 0.008 * this.moveK
+      );
+      // Наклон от шагов и бега, на наведении и селфи чуть сильнее
       const wantRoll =
-        Math.sin(time * 1.1) * 0.0025 * (1 + ak) +
-        Math.sin(this.phase) * 0.004 * this.moveK +
-        clamp(speed / 8, 0, 1) * 0.002 +
-        Math.sin(time * 13.1) * 0.001 * ak +
+        Math.sin(time * 1.1) * 0.009 * (1 + ak) +
+        Math.cos(time * 4.7 + 0.8) * 0.006 * (0.5 + ak) +
+        Math.sin(this.phase) * 0.018 * this.moveK +
+        clamp(speed / 8, 0, 1) * 0.009 +
+        Math.sin(time * 13.1) * 0.004 * ak +
         selfie * Math.sin(time * 1.6) * 0.008;
-      this.camRoll += (wantRoll - this.camRoll) * (1 - Math.exp(-stepDt * 2.2));
+      this.camRoll += (wantRoll - this.camRoll) * (1 - Math.exp(-stepDt * 5.5));
       camera.rotateZ(this.camRoll);
       // Зум как на телефоне: оператор сам выбирает ступень по сцене, но переключает её,
       // только когда новая цель продержалась ~0.75 с, и держит ступень паузой после смены.

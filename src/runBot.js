@@ -537,8 +537,11 @@ export function createRunBot() {
     const f = g.friend;
     if (f && Number.isFinite(f.x) && Number.isFinite(f.z)) {
       const d = Math.hypot(f.x - p.x, f.z - p.z);
-      if (d < B.opMin) { B.opMin = +d.toFixed(3); B.opMinAt = Math.round(B.time); B.opMinMode = g.gameMode + '/' + g.mode; }
-      if (d < 6.5) anom('opClose', g.gameMode + '/' + g.mode + ' d=' + d.toFixed(2));
+      // Постановочный перелаз не считается: там оператор лезет вплотную за героем
+      if (g.mode !== 'climb') {
+        if (d < B.opMin) { B.opMin = +d.toFixed(3); B.opMinAt = Math.round(B.time); B.opMinMode = g.gameMode + '/' + g.mode; }
+        if (d < 6.5) anom('opClose', g.gameMode + '/' + g.mode + ' d=' + d.toFixed(2));
+      }
     }
   };
 

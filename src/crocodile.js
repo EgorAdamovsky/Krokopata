@@ -78,6 +78,8 @@ export class Crocodile {
     this.turnSpeed = opts.turnSpeed ?? 1.9;
     this.windupTime = opts.windupTime;
     this.recoverTime = opts.recoverTime ?? 1.0;
+    // Дополнительная пауза после промаха (например, уворот с яйцом в яйцах, без контратаки)
+    this.staggerExtra = 0;
     this.biteDamage = opts.biteDamage;
     this.aggroRadius = opts.aggroRadius ?? 8.2;
     this.lungeDur = opts.lungeDur ?? 0.3;
@@ -1193,6 +1195,9 @@ export class Crocodile {
           this.mouthTarget = 0.02;
           // Пока герой позирует для селфи вплотную к морде, спящий не просыпается от близости
           if (ctx.posing) break;
+          // Режим яиц: стражи гнезда спят крепко и не просыпаются от того, что герой просто
+          // подошёл. Их будит только шум (eggNoise: взял, разбил или выбросил яйцо).
+          if (ctx.eggs && this.isGuard) break;
           if (!this.photoPacified && playerActive && allowAggro && dist < this.aggroRadius && this.stateTime > 0.25) {
             // Селфи-режим: герой подкрадывается сам, поэтому крокодил просыпает только вплотную.
             // В остальных режимах спящего будит обычная дистанция (сзади - вдвое меньше).
@@ -1347,7 +1352,8 @@ export class Crocodile {
         // Промах: крокодил тяжело дышит с открытой пастью, окно для наказания
         this.mouthTarget = 0.52;
         this.yaw = turnToward(this.yaw, targetYaw, this.turnSpeed * 0.75 * dt);
-        if (this.stateTime >= this.recoverTime) {
+        if (this.stateTime >= this.recoverTime + this.staggerExtra) {
+          this.staggerExtra = 0;
           this.attackCooldown = 0.3;
           this.setState('chase');
         }

@@ -904,13 +904,15 @@ const SCENARIOS = [
     ended(rs) { return rs.data.playingAt != null && rs.t - rs.data.playingAt >= 0.5; },
     checks(rs, S) {
       const g = S.game;
-      const minD = rs.data.climbMinDist;
+      const nearD = rs.data.opNearClimb;
+      const startD = rs.data.opDistAtStart;
       const opR = rs.data.opRadiusAtStart;
       return [
         chk('Перелаз показан', !!rs.data.sawClimb, `sawClimb=${rs.data.sawClimb}`),
         chk('Оператор перелезает через забор вместе с героем', !!rs.data.sawOpClimb && !!rs.data.opWithHeroAtLand, `лез=${!!rs.data.sawOpClimb}, вместе к приземлению героя=${!!rs.data.opWithHeroAtLand}`),
+        chk('Оператор лезет рядом с героем, а не в стороне', nearD != null && nearD <= 3.0, `минимум ${nearD == null ? '—' : nearD.toFixed(2)} м (нужно ≤ 3.0)`),
         chk('Оператор внутри вольера к началу игры', opR != null && opR <= ARENA.fenceRadius, `радиус оператора ${opR == null ? '—' : opR.toFixed(2)} (забор ${ARENA.fenceRadius})`),
-        chk('Оператор не подходил к герою ближе OP_MIN_DIST', minD != null && minD >= OP_MIN_DIST, `минимум ${minD == null ? '—' : minD.toFixed(2)} м (нужно ≥ ${OP_MIN_DIST})`),
+        chk('К началу игры оператор на дистанции OP_MIN_DIST', startD != null && startD >= OP_MIN_DIST - 0.01, `дистанция ${startD == null ? '—' : startD.toFixed(2)} м (нужно ≥ ${OP_MIN_DIST})`),
         chk('Игра началась после перелаза', g.mode === 'playing' && !!rs.data.playingAt, `mode=${g.mode}`),
         chk('Запись ролика идёт', rs.rec.frames > 0 && rs.probe.captures > 0, `кадров записи ${rs.rec.frames}, захватов ${rs.probe.captures}`),
       ];
@@ -1131,7 +1133,9 @@ const SCENARIOS = [
         chk('Статистика гибели заполнена', !!G.sub && !!G.shift && !!G.score && !!G.retry, 'shift=' + G.shift + ', score=' + G.score + ', retry=' + (G.retry || '')),
         chk('«Ещё дубль» начинает новый забег с 1-й смены', rs.data.retried === true && g.shift === 1 && (g.mode === 'climb' || g.mode === 'playing'), 'mode=' + g.mode + ', shift=' + g.shift),
         chk('HP, счёт и экран гибели сброшены', g.player.hp > 0 && g.score === 0 && g.dom.screenGameover.classList.contains('hidden'), 'hp=' + g.player.hp + ', score=' + g.score + ', hidden=' + g.dom.screenGameover.classList.contains('hidden')),
-        chk('Оператор не ближе OP_MIN_DIST', fd == null || fd >= OP_MIN_DIST - 0.002, 'дистанция ' + (fd == null ? '—' : fd.toFixed(2)) + ' м'),
+        // В постановочном перелазе (mode climb) оператор лезет рядом с героем, запрет дистанции
+        // действует только в игре
+        chk('Оператор не ближе OP_MIN_DIST', fd == null || g.mode === 'climb' || fd >= OP_MIN_DIST - 0.002, 'режим ' + g.mode + ', дистанция ' + (fd == null ? '—' : fd.toFixed(2)) + ' м'),
       ];
     },
   },
@@ -1336,7 +1340,8 @@ const SCENARIOS = [
       const d = g.dom || {};
       const visible = (el) => !!(el && !el.classList.contains('hidden'));
       const st = rs.data;
-      if (g.player && g.friend) {
+      // В постановочном перелазе оператор лезет рядом с героем, дистанцию меряем в игре
+      if (g.player && g.friend && g.mode !== 'climb') {
         const fd = Math.hypot(g.friend.x - g.player.x, g.friend.z - g.player.z);
         if (st.minOp == null || fd < st.minOp) st.minOp = fd;
       }
@@ -2597,14 +2602,16 @@ export class RunStudio {
         rs.data.sawClimb = true;
         ev(rs, 'mode', 'Перелаз через забор');
       }
-      // Телеметрия перелаза оператора: он должен лезть через забор вместе с героем,
-      // а не оставаться снаружи, и не подходить к герою ближе OP_MIN_DIST
+      // Телеметрия перелаза оператора: он лезет следом за героем тем же пролётом,
+      // то есть в паре метров от него, а не в стороне
       const c = g.climb;
       const f = g.friend;
       if (c && f) {
         const fd = Math.hypot(f.x - g.player.x, f.z - g.player.z);
-        rs.data.climbMinDist = Math.min(rs.data.climbMinDist == null ? Infinity : rs.data.climbMinDist, fd);
-        if (c.opClimb >= 0) rs.data.sawOpClimb = true;
+        if (c.opClimb >= 0) {
+          rs.data.sawOpClimb = true;
+          rs.data.opNearClimb = Math.min(rs.data.opNearClimb == null ? Infinity : rs.data.opNearClimb, fd);
+        }
         if (c.landed && (c.opClimb >= 0 || Math.hypot(f.x, f.z) <= ARENA.fenceRadius)) {
           rs.data.opWithHeroAtLand = true;
         }

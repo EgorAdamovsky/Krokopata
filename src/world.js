@@ -2558,17 +2558,22 @@ export function buildWorld(scene, renderer) {
   // Трава
   world.grass = createGrass(scene);
 
-  // Камни за забором и мелкие камешки у забора
-  for (let i = 0; i < 20; i++) {
+  // Камни за забором и мелкие камешки у забора.
+  // Полосу у южного пролёта, где герой и оператор лезут через забор, оставляем пустой:
+  // никаких валунов перед героем на разбеге и в перелазе.
+  let rocksPlaced = 0;
+  for (let tries = 0; rocksPlaced < 20 && tries < 200; tries++) {
     const a = rand(0, TAU);
     const R = rand(22.5, 42);
     const p = polar(a, R);
+    if (p.x > -6.0 && p.x < 5.5 && p.z > 19.0) continue;
     const s = rand(0.4, 1.5);
-    const rock = new THREE.Mesh(rockGeo, rockMats[i % rockMats.length]);
+    const rock = new THREE.Mesh(rockGeo, rockMats[rocksPlaced % rockMats.length]);
     rock.position.set(p.x, s * 0.28, p.z);
     rock.scale.set(s * rand(0.8, 1.5), s * rand(0.55, 0.9), s * rand(0.8, 1.4));
     rock.rotation.set(rand(0, TAU), rand(0, TAU), rand(0, TAU));
     scene.add(rock);
+    rocksPlaced += 1;
   }
 
   // Опоры забора: нижняя жердь и диагональные подкосы у каждого 4-го столба
