@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ARENA, NIGHT, SHOVEL, clamp, lerp, rand, wrapAngle, easeOutCubic } from './config.js';
+import { ARENA, NIGHT, SHOVEL, BOSS_RULES, clamp, lerp, rand, wrapAngle, easeOutCubic } from './config.js';
 import { mergeRigid } from './batch.js';
 import { animateCrocodile } from './anim/crocAnim.js';
 
@@ -66,6 +66,19 @@ export class Crocodile {
     this.isGuard = !!opts.isGuard;
     // Броня (Билли Гавиаллингтон): обычный бонк не проходит, только крит или говно
     this.armor = !!opts.armor;
+    // Правила боссов (how_zahuyar): у каждого свой характер и свои запреты
+    this.bossId = opts.bossId || '';
+    this.isKid = !!opts.isKid;
+    this.parentBoss = opts.parentBoss || null;
+    // Гена: снаружи не пробивается, работают только песок или говно в открытую пасть
+    this.sandMouthOnly = !!opts.sandMouthOnly;
+    // Клавдия: пока живы детишки, её не взять
+    this.broodGuard = !!opts.broodGuard;
+    // Зина: отбежал подальше — она засыпает
+    this.dozesOff = !!opts.dozesOff;
+    this.awayT = 0;
+    this.awayDist = opts.awayDist ?? 10.5;
+    this.awayTime = opts.awayTime ?? 2.2;
     this.hooks = opts.hooks || {};
     this.color = opts.color ?? 0x537d3a;
 
@@ -666,6 +679,7 @@ export class Crocodile {
         this.alertRing.visible = false;
         break;
     }
+    if (state !== 'chase') this.awayT = 0;
     this._syncCone();
   }
 
@@ -773,6 +787,58 @@ export class Crocodile {
     return true;
   }
 
+  /** Детишки Клавдии ещё живы: хук смотрит список крокодилов на поле. */
+  broodAlive() {
+    if (!this.broodGuard) return false;
+    return typeof this.hooks.kidsAlive === 'function' ? !!this.hooks.kidsAlive(this) : false;
+  }
+
+  /** Чем блокируется удар лопатой: 'gena' | 'brood' | 'armor' | null. */
+  shovelBlockedReason(opts = {}) {
+    if (this.sandMouthOnly) return 'gena';
+    if (this.broodAlive()) return 'brood';
+    if (this.armor && !opts.counter) return 'armor';
+    return null;
+  }
+
+  /** Лопата по этому крокодилу не работает вовсе (ни бонк, ни крит, ни говно-бонк). */
+  shovelImmune() {
+    return !!(this.sandMouthOnly || this.broodAlive() || this.armor);
+  }
+
+  /** Контратака в QTE не работает: Гена и Клавдия с живыми детишками. */
+  counterImmune() {
+    return !!(this.sandMouthOnly || this.broodAlive());
+  }
+
+  /** Бросок мимо пасти (в морду) блокируется. */
+  sandFaceBlockedReason() {
+    if (this.broodAlive()) return 'brood';
+    if (this.armor) return 'armor';
+    if (this.sandMouthOnly) return 'gena';
+    return null;
+  }
+
+  /** Зина отбежала и засыпает: сон, но здоровье не восстанавливается. */
+  dozeOff() {
+    if (this.inPool || this.photoPacified) return false;
+    if (this.state === 'flee' || this.state === 'dive' || this.state === 'swim') return false;
+    this.awayT = 0;
+    this.baskOpen = false;
+    this.baskTimer = rand(0.8, 1.6);
+    this.mouthTarget = 0.02;
+    this.rageT = 0;
+    this.stunTime = 0;
+    this.stunOpen = false;
+    this.stinkTime = 0;
+    this.biteResolved = false;
+    this.attackCooldown = 0;
+    this.sleepy = true;
+    this.setState('idle');
+    this.stateTime = 0;
+    return true;
+  }
+
   /**
    * Достанет ли начатый выпад до точки (px, pz): считается по тем же правилам, что и
    * настоящий бросок (торможение у тела, дальность пасти, угол). Нужно, чтобы QTE
@@ -811,17 +877,20 @@ export class Crocodile {
     const stink = !!opts.stink;
     // noFlee: не даём крокодилу сбежать в бассейн (селфи — его ещё надо сфотографировать, яйца — он стережёт гнездо)
     const noFlee = !!opts.noFlee || this.noFlee;
-    // Броня: обычный бонк отскакивает без урона, пробивают только криты и говно
-    if (this.armor && !crit && !stink) {
+    // Правила боссов: Гене лопата не заходит, Клавдию с живыми детишками не взять,
+    // Бориса пробивает только контратака в QTE
+    const blockReason = this.shovelBlockedReason(opts);
+    if (blockReason) {
       this.flash = 0.6;
       this.squash = 0.5;
       this.hitWhip = 0.4;
       this.hitSide = Math.random() < 0.5 ? 1 : -1;
       this.hopTime = HOP_DUR;
       this.hopAmp = -0.08;
-      this.knockX += dirX * 1.2;
-      this.knockZ += dirZ * 1.2;
-      return { fled: false, chased: false, hpLeft: this.hp, dmg: 0, crit: false, stink: false, blocked: true };
+      const push = blockReason === 'armor' ? 1.2 : 0.9;
+      this.knockX += dirX * push;
+      this.knockZ += dirZ * push;
+      return { fled: false, chased: false, hpLeft: this.hp, dmg: 0, crit: false, stink: false, blocked: true, blockReason };
     }
     this.flash = crit ? 1.5 : 1;
     // Лопата бьёт сверху вниз: крокодила вдавливает в песок, он расплющивается и отпружинивает
@@ -883,6 +952,8 @@ export class Crocodile {
 
   sandInMouth(isPoop = false, opts = {}) {
     if (this.inPool || this.state === 'flee' || this.state === 'dive') return { fled: false, boss: false };
+    const blockReason = this.broodAlive() ? 'brood' : this.armor ? 'armor' : null;
+    if (blockReason) return { fled: false, boss: this.isBoss, blocked: true, blockReason };
     this.flash = 1.35;
     this.squash = 1.15;
     this.hitWhip = 0.9;
@@ -896,6 +967,25 @@ export class Crocodile {
       this.headShakeT = Math.max(this.headShakeT, 1.2);
     }
     if (this.isBoss) {
+      let dmg = 0;
+      if (this.sandMouthOnly) {
+        // Гена: работает только песок или говно в открытую пасть
+        dmg = isPoop ? BOSS_RULES.gena.poopMouthDamage : BOSS_RULES.gena.sandMouthDamage;
+        this.hp = Math.max(0, this.hp - dmg);
+        if (this.hp <= 0) {
+          const fled = this.startFlee();
+          return { fled, boss: true, dmg };
+        }
+        // Вторая фаза: босс звереет, ускоряется и бьёт злее
+        if (!this.enraged && this.hp <= this.enrageAt) {
+          this.enraged = true;
+          this.chaseSpeed *= 1.18;
+          this.lungeSpeed *= 1.12;
+          this.windupTime = Math.max(0.5, this.windupTime * 0.84);
+          this.turnSpeed *= 1.1;
+          this.hooks.onEnrage?.(this);
+        }
+      }
       // Босс не сдаётся от одного броска: песок или говно в пасть только злит,
       // ненадолго вырубает и заставляет трясти головой, а атака при этом сбивается
       this.defeated = false;
@@ -905,7 +995,7 @@ export class Crocodile {
       this.stinkTime = isPoop ? this.stunTime : 0;
       this.headShakeT = Math.max(this.headShakeT, this.stunTime + 0.5);
       this.setState('stunned');
-      return { fled: false, boss: true };
+      return { fled: false, boss: true, dmg };
     }
     const fled = this.startFlee();
     return { fled, boss: false };
@@ -917,6 +1007,7 @@ export class Crocodile {
    */
   sandFace(dirX = 0, dirZ = 0, opts = {}) {
     if (this.inPool || this.state === 'flee' || this.state === 'dive') return { hit: false, fled: false, hpLeft: this.hp };
+    const blockReason = this.sandFaceBlockedReason();
     const stink = !!opts.stink;
     const dmg = opts.dmg ?? 0;
     const bossKb = this.isBoss ? 0.45 : 1;
@@ -934,6 +1025,9 @@ export class Crocodile {
       this.poopSplat(20);
       this.headShakeT = Math.max(this.headShakeT, 1.4);
     }
+
+    // Правила боссов: мимо пасти не берёт ни Гену, ни Бориса, ни Клавдию с детишками
+    if (blockReason) return { hit: false, fled: false, hpLeft: this.hp, blocked: true, blockReason };
 
     this.hp = Math.max(this.noFlee ? 1 : 0, this.hp - dmg);
     if (this.hp <= 0) {
@@ -1271,6 +1365,18 @@ export class Crocodile {
           this.patrolLook = this.yaw;
           this.setState('patrol');
           break;
+        }
+        // Зина: герой отбежал подальше — она останавливается и засыпает
+        if (this.dozesOff && playerActive) {
+          if (dist >= this.awayDist) {
+            this.awayT += dt;
+            if (this.awayT >= this.awayTime) {
+              this.dozeOff();
+              break;
+            }
+          } else {
+            this.awayT = 0;
+          }
         }
         // Тяжёлый разворот: крокодил не юлит, а сначала доворачивает корпус
         this.yaw = turnToward(this.yaw, targetYaw, this.turnSpeed * dt);

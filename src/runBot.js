@@ -2,7 +2,7 @@
 // Играет смену от начала до экрана результата: обычные смены, яйца, селфи, песок, говно.
 // Тот же алгоритм, что проверялся внешним CDP-ботом, но без привязки к DOM:
 // поза селфи выставляется через game.setSelfiePose/completeSelfie, QTE — через pressAction.
-import { ARENA, clamp } from './config.js';
+import { ARENA, clamp, SAND } from './config.js';
 
 const POOL = ARENA.pool;
 const EYE = ARENA.eyeHeight;
@@ -23,6 +23,12 @@ export function createRunBot() {
   }
 
   const hyp = (ax, az, bx, bz) => Math.hypot(bx - ax, bz - az);
+
+  const wrapA = (a) => {
+    while (a > Math.PI) a -= 2 * Math.PI;
+    while (a < -Math.PI) a += 2 * Math.PI;
+    return a;
+  };
 
   B.attach = function (g) {
     if (B._detach) return;
@@ -241,7 +247,7 @@ export function createRunBot() {
     const r = (q.t - q.delay) / q.window;
     B.qteTrace.push({ t: +q.t.toFixed(3), r: +r.toFixed(3), st: q.stage, ph: q.phase, cst: q.croc ? q.croc.state : '?', s: +B.time.toFixed(2) });
     if (B.qteTrace.length > 30) B.qteTrace.shift();
-    if (q.phase === 2 && typeof g.canCounterAttack === 'function' && !g.canCounterAttack()) return;
+    if (q.phase === 2 && typeof g.canCounterAttack === 'function' && !g.canCounterAttack(q.croc)) return;
     if (q.lock > 0) return;
     if (r >= q.z0 + 0.035 && r <= q.z1 - 0.035) {
       const res = g.pressAction();
@@ -250,61 +256,238 @@ export function createRunBot() {
     }
   };
 
-  B.playNormal = function (g, dt) {
-    const p = g.player;
-    const loaded = !!p.sandLoaded || !!g.pooped;
-    if (loaded) {
-      if (g.pendingThrow) {
-        const t = B.throwTarget;
-        if (t && t.isTargetable && t.isTargetable() && !t.inPool) {
-          if (B.throwAim === 'mouth' && t.isMouthOpen()) aimMouth(g, t); else aimCore(g, t);
-        }
-        setKeys(g, false, false);
-        return;
-      }
-      if (p.sandCooldown > 0) { setKeys(g, false, false); return; }
-      const tgt = pickMouthTarget(g, 17.2);
-      if (tgt) {
-        setKeys(g, false, false);
-        aimMouth(g, tgt);
-        if (g.getAimedCroc('sand') === tgt && tgt.isMouthOpen()) {
-          const r = g.pressAction();
-          if (r === 'throw') { B.throwTarget = tgt; B.throwAim = 'mouth'; B.lastThrowT = B.time; }
-        }
-        return;
-      }
-      const near = nearestCroc(g, (c) => c.isTargetable() && c.state !== 'flee');
-      if (near) {
-        if (near.d > 3.2) steerWalk(g, near.c.x, near.c.z, 3.0);
-        else setKeys(g, false, false);
-        aimCore(g, near.c);
-        if (B.time - B.lastThrowT > 2.5 && near.d < 4.2 && g.getAimedCroc('sand') === near.c) {
-          const r = g.pressAction();
-          if (r === 'throw') { B.throwTarget = near.c; B.throwAim = 'core'; B.lastThrowT = B.time; }
-        }
-      } else setKeys(g, false, false);
-      return;
+  // ---------- Обычные смены и боссы (правила how_zahuyar) ----------
+  // Гена: только песок или говно в открытую пасть; лопата и бросок мимо — блок.
+  // Клавдия: пока живы детишки, мать неуязвима; детишек бьём как обычных.
+  // Борис: лопата и песок не берут, пробивает только контратака в QTE.
+  // Зина: обычный крокодил-босс; отбежала далеко — засыпает (тихий крит ×2).
+  // Клавдия, Борис и Зина не требуют отдельного боя: meleeStep сам обходит
+  // shovelImmune (мать с детишками, Борис) и бьёт детишек, Зину и обычных.
+  function onLand(c) {
+    return !!c && !c.inPool && c.state !== 'flee' && c.state !== 'dive' && c.state !== 'swim';
+  }
+  function findBoss(g, id) {
+    for (const c of g.crocs) if (c && c.isBoss && c.bossId === id) return c;
+    return null;
+  }
+  function isMeleeTarget(c) {
+    if (!onLand(c) || !c.isTargetable()) return false;
+    return !(typeof c.shovelImmune === 'function' && c.shovelImmune());
+  }
+  // Пасть открыта и гарантированно не закроется, пока груз летит со штыка (release 0.16 с) и попадает (travel 0.3 с)
+  function mouthThrowable(c) {
+    if (!onLand(c) || !c.isTargetable()) return false;
+    const st = c.state;
+    if (st !== 'idle' && st !== 'windup' && st !== 'recover' && st !== 'stunned') return false;
+    if (typeof c.shovelBlockedReason === 'function') {
+      const br = c.shovelBlockedReason();
+      if (br === 'armor' || br === 'brood') return false;
     }
-    const near = nearestCroc(g, (c) => c.isTargetable() && c.state !== 'flee');
-    if (!near) { setKeys(g, false, false); return; }
+    if (!c.isMouthOpen()) return false;
+    if (st === 'windup') return c.windupTime - c.stateTime >= SAND.release + 0.06 && c.mouthOpen > 0.36;
+    if (st === 'recover') return c.recoverTime - c.stateTime >= SAND.release + 0.05 && c.mouthOpen > 0.36;
+    if (st === 'stunned') return !!c.stunOpen && c.stunTime - c.stateTime >= SAND.release + 0.05 && c.mouthOpen > 0.34;
+    // idle: пасть приоткрыта на солнце; спящие (ночь) не цель
+    if (c.sleepy) return false;
+    return c.mouthOpen > 0.42 && !!c.baskOpen && c.baskTimer >= SAND.release + 0.08;
+  }
+  function pickThrowable(g, maxDist) {
+    const p = g.player;
+    const list = [];
+    for (const c of g.crocs) {
+      if (!mouthThrowable(c)) continue;
+      const d = hyp(p.x, p.z, c.x, c.z);
+      if (d > maxDist) continue;
+      list.push({ c, d, k: (c.isBoss ? 0 : 100) + d });
+    }
+    list.sort((a, b) => a.k - b.k);
+    for (const it of list) {
+      aimMouth(g, it.c);
+      if (g.getAimedCroc('sand') === it.c) return it.c;
+    }
+    return null;
+  }
+  function handlePendingThrow(g) {
+    setKeys(g, false, false);
+    const t = B.throwTarget;
+    if (t && !t.inPool && t.state !== 'dive') {
+      if (B.throwAim === 'mouth') aimMouth(g, t);
+      else if (B.throwAim === 'core') aimCore(g, t);
+    }
+  }
+  // Сбросить заряд в песок подальше от крокодилов: пусть пропадает, а не мешает махать
+  function dropCargo(g) {
+    const p = g.player;
+    if (g.pendingThrow) { handlePendingThrow(g); return false; }
+    if (p.sandCooldown > 0) { setKeys(g, false, false); return false; }
+    const oldYaw = p.yaw, oldPitch = p.pitch;
+    p.pitch = -0.62;
+    let bestYaw = null, bestGap = -1;
+    for (let i = 0; i < 36; i++) {
+      const y = (i / 36) * Math.PI * 2 - Math.PI;
+      let gap = Math.PI;
+      for (const c of g.crocs) {
+        if (c.inPool || c.state === 'dive' || c.state === 'swim') continue;
+        const d = hyp(p.x, p.z, c.x, c.z);
+        if (d > 21) continue;
+        const dy = Math.abs(wrapA(Math.atan2(-(c.x - p.x), -(c.z - p.z)) - y));
+        if (dy < gap) gap = dy;
+      }
+      if (gap <= bestGap) continue;
+      p.yaw = y;
+      if (g.getAimedCroc('sand')) continue;
+      bestGap = gap; bestYaw = y;
+    }
+    if (bestYaw == null) {
+      p.yaw = oldYaw; p.pitch = oldPitch; setKeys(g, false, false);
+      B.counters.dropNoYaw = (B.counters.dropNoYaw || 0) + 1;
+      return false;
+    }
+    p.yaw = bestYaw;
+    const r = g.pressAction();
+    if (r !== 'throw') { p.yaw = oldYaw; p.pitch = oldPitch; return false; }
+    B.throwTarget = null; B.throwAim = 'ground'; B.lastThrowT = B.time;
+    B.counters.cargoDrop = (B.counters.cargoDrop || 0) + 1;
+    return true;
+  }
+  // Вскоп песка: прицел в землю подальше от крокодилов и кучек, чтобы клик дал 'load'
+  function tryDig(g) {
+    const p = g.player;
+    if (p.sandCooldown > 0 || p.sandLoaded || g.pooped || g.pendingThrow || g.swingT >= 0) return false;
+    const oldYaw = p.yaw, oldPitch = p.pitch;
+    const list = [];
+    for (const c of g.crocs) {
+      if (c.inPool || c.state === 'dive' || c.state === 'swim') continue;
+      const d = hyp(p.x, p.z, c.x, c.z);
+      if (d > 5.8) continue;
+      list.push(Math.atan2(-(c.x - p.x), -(c.z - p.z)));
+    }
+    p.pitch = -0.62;
+    let bestYaw = null, bestGap = -1;
+    for (let i = 0; i < 36; i++) {
+      const y = (i / 36) * Math.PI * 2 - Math.PI;
+      let gap = Math.PI;
+      for (const y2 of list) {
+        const d = Math.abs(wrapA(y2 - y));
+        if (d < gap) gap = d;
+      }
+      if (gap <= bestGap) continue;
+      p.yaw = y;
+      if (g.getAimedCroc('shovel')) continue;
+      if (g.poopsEnabled && g.getAimedPoop()) continue;
+      bestGap = gap; bestYaw = y;
+    }
+    if (bestYaw == null) {
+      p.yaw = oldYaw; p.pitch = oldPitch;
+      B.counters.digNoYaw = (B.counters.digNoYaw || 0) + 1;
+      return false;
+    }
+    p.yaw = bestYaw;
+    const r = g.pressAction();
+    B.counters.loadTry = (B.counters.loadTry || 0) + 1;
+    if (r !== 'load') {
+      B.counters.loadOdd = (B.counters.loadOdd || 0) + 1;
+      p.yaw = oldYaw; p.pitch = oldPitch;
+      return false;
+    }
+    return true;
+  }
+  function meleeStep(g, dt, skip) {
+    const p = g.player;
+    const near = nearestCroc(g, (c) => isMeleeTarget(c) && !(skip && skip(c)));
+    if (!near) { setKeys(g, false, false); return false; }
     const c = near.c;
-    const isVuln = c.isVulnerable && c.isVulnerable();
-    const wantDist = c.armor ? 3.5 : 3.0;
+    const wantDist = c.isKid ? 2.6 : 3.0;
     if (near.d > wantDist + 0.25) {
       if (c.state === 'windup' || c.state === 'lunge') setKeys(g, false, false);
       else steerWalk(g, c.x, c.z, wantDist);
-      if (near.d < 6) aimCore(g, c);
-    } else {
-      setKeys(g, false, false);
-    }
+    } else setKeys(g, false, false);
     aimCore(g, c);
-    if (g.swingT >= 0 || g.pendingThrow) return;
-    if (near.d > 4.15) return;
-    if (c.armor && !isVuln) return;
-    if (c.state === 'lunge') return;
-    g.pressAction();
+    if (g.swingT >= 0 || g.pendingThrow) return false;
+    if (near.d > 4.15) return false;
+    if (c.state === 'lunge') return false;
+    const aim = g.getAimedCroc('shovel');
+    if (!aim || !onLand(aim) || (typeof aim.shovelImmune === 'function' && aim.shovelImmune())) return false;
+    const r = g.pressAction();
+    if (r === 'throw') {
+      // meleeStep не зовут с зарядом, но если клик всё же ушёл в бросок — ведём его как обычно
+      B.throwTarget = aim; B.throwAim = 'core'; B.lastThrowT = B.time;
+      B.counters.meleeOddThrow = (B.counters.meleeOddThrow || 0) + 1;
+    } else if (r === 'load') B.counters.meleeLoad = (B.counters.meleeLoad || 0) + 1;
+    else if (r === 'swing') B.counters.swingTry = (B.counters.swingTry || 0) + 1;
+    return true;
+  }
+  // Заряд на штыке (песок или говно), а Гены уже нет на суше: бросаем в подходящую пасть,
+  // иначе по морде ближнего или просто в землю
+  function throwCargo(g) {
+    const p = g.player;
+    if (g.pendingThrow) { handlePendingThrow(g); return; }
+    if (p.sandCooldown > 0) { setKeys(g, false, false); return; }
+    const tgt = pickThrowable(g, 17.6);
+    if (tgt) {
+      setKeys(g, false, false);
+      if (g.getAimedCroc('sand') !== tgt) return;
+      const r = g.pressAction();
+      if (r === 'throw') {
+        B.throwTarget = tgt; B.throwAim = 'mouth'; B.lastThrowT = B.time;
+        B.counters.cargoThrow = (B.counters.cargoThrow || 0) + 1;
+      }
+      return;
+    }
+    const near = nearestCroc(g, (c) => isMeleeTarget(c));
+    if (near && near.d <= 15) {
+      setKeys(g, false, false);
+      aimCore(g, near.c);
+      if (g.getAimedCroc('sand') === near.c) {
+        const r = g.pressAction();
+        if (r === 'throw') {
+          B.throwTarget = near.c; B.throwAim = 'core'; B.lastThrowT = B.time;
+          B.counters.cargoThrow = (B.counters.cargoThrow || 0) + 1;
+        }
+      }
+      return;
+    }
+    dropCargo(g);
+  }
+  function playMelee(g, dt, skip) {
+    const p = g.player;
+    if (g.pendingThrow) { handlePendingThrow(g); return; }
+    if (p.sandLoaded || g.pooped) { throwCargo(g); return; }
+    meleeStep(g, dt, skip);
+  }
+  function playGena(g, dt, gena) {
+    const p = g.player;
+    if (g.pendingThrow) { handlePendingThrow(g); return; }
+    if (p.sandLoaded || g.pooped) {
+      if (p.sandCooldown > 0) { setKeys(g, false, false); aimMouth(g, gena); return; }
+      const tgt = pickThrowable(g, 17.6);
+      if (tgt) {
+        setKeys(g, false, false);
+        if (g.getAimedCroc('sand') === tgt) {
+          const r = g.pressAction();
+          if (r === 'throw') {
+            B.throwTarget = tgt; B.throwAim = 'mouth'; B.lastThrowT = B.time;
+            B.counters.genaThrow = (B.counters.genaThrow || 0) + 1;
+          }
+        }
+        return;
+      }
+      // Цели в пасть нет: держим Гену на прицеле и ждём окно (замах, промах, солнце)
+      setKeys(g, false, false);
+      aimMouth(g, gena);
+      return;
+    }
+    // Груза нет: копаем песок (мигом), если можно; иначе хлопаем обычных крокодилов
+    if (p.sandCooldown <= 0 && g.swingT < 0) {
+      if (tryDig(g)) return;
+    }
+    meleeStep(g, dt, (c) => c === gena);
+  }
+  B.playNormal = function (g, dt) {
+    const gena = findBoss(g, 'gena');
+    if (gena && onLand(gena)) { playGena(g, dt, gena); return; }
+    playMelee(g, dt, null);
   };
-
   B.playSandPoop = function (g, dt, isPoop) {
     const p = g.player;
     const loaded = !!p.sandLoaded || !!g.pooped;
@@ -451,63 +634,162 @@ export function createRunBot() {
     let fx = mw.x - tgt.x, fz = mw.z - tgt.z;
     const fl = Math.hypot(fx, fz) || 1;
     fx /= fl; fz /= fl;
-    const gx = tgt.x + fx * 3.42;
-    const gz = tgt.z + fz * 3.42;
-    const dGoal = hyp(p.x, p.z, gx, gz);
     const dT = hyp(p.x, p.z, tgt.x, tgt.z);
-    if (dT <= 3.66 && dGoal < 0.8) {
+    const sleeping = typeof tgt.isSleeping === 'function' ? tgt.isSleeping() : false;
+    const aggressiveOf = (c) => c.state === 'chase' || c.state === 'windup' || c.state === 'lunge' || c.state === 'recover' || c.state === 'stunned';
+    const sleepingOf = (c) => typeof c.isSleeping === 'function' && c.isSleeping();
+    // Активный преследователь: уходим, пока не отстанет (бросает погоню за 9.5 м)
+    let chaser = null, cd = 1e9;
+    for (const c of g.crocs) {
+      if (c.inPool) continue;
+      if (c === tgt && !aggressiveOf(c)) continue;
+      if (!aggressiveOf(c)) continue;
+      const d = hyp(p.x, p.z, c.x, c.z);
+      if (d < cd) { cd = d; chaser = c; }
+    }
+    // В кадре: цель спит, герой в зоне съёмки со стороны морды — встаём и целимся
+    const vx0 = p.x - mw.x, vz0 = p.z - mw.z;
+    const vl0 = Math.hypot(vx0, vz0) || 1;
+    const frontK = (vx0 * fx + vz0 * fz) / vl0;
+    if (sleeping && dT <= 3.58 && frontK >= -0.2 && (!chaser || cd > 7.5)) {
       setKeys(g, false, false);
       p.yaw = Math.atan2(-(tgt.x - p.x), -(tgt.z - p.z));
       p.pitch = -0.1;
       return;
     }
-    // Активный преследователь: уходим, пока не отстанет (бросает погоню за 9.5 м)
-    let chaser = null, cd = 1e9;
-    for (const c of g.crocs) {
-      if (c === tgt || c.inPool) continue;
-      const aggressive = c.state === 'chase' || c.state === 'windup' || c.state === 'lunge' || c.state === 'recover' || c.state === 'stunned';
-      if (!aggressive) continue;
-      const d = hyp(p.x, p.z, c.x, c.z);
-      if (d < cd) { cd = d; chaser = c; }
-    }
-    const wrapA = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
-    const lim = 18.3;
-    let bestAng = null, bestScore = 1e9;
-    for (let i = 0; i < 24; i++) {
-      const ang = (i / 24) * Math.PI * 2;
-      const ux = Math.cos(ang), uz = Math.sin(ang);
-      const qx = p.x + ux * 1.0, qz = p.z + uz * 1.0;
-      if (Math.abs(qx) > lim || Math.abs(qz) > lim) continue;
-      if (Math.hypot(qx - POOL.x, qz - POOL.z) < POOL.r + 1.2) continue;
-      let score = chaser ? -hyp(qx, qz, chaser.x, chaser.z) : hyp(qx, qz, gx, gz);
+    const LIM = 18.45, POOL_MIN = POOL.r + 1.05;
+    const spotOk = (x, z) => {
+      if (Math.abs(x) > LIM || Math.abs(z) > LIM) return false;
+      if (Math.hypot(x - POOL.x, z - POOL.z) < POOL_MIN) return false;
+      const vx = x - mw.x, vz = z - mw.z;
+      const vl = Math.hypot(vx, vz) || 1;
+      if ((vx * fx + vz * fz) / vl < -0.2) return false;
       for (const c of g.crocs) {
         if (c === tgt || c.inPool || c.state === 'flee' || c.state === 'dive' || c.state === 'swim') continue;
-        const dq = hyp(qx, qz, c.x, c.z);
-        const aggressive = c.state === 'chase' || c.state === 'windup' || c.state === 'lunge' || c.state === 'recover' || c.state === 'stunned';
-        if (aggressive) {
-          if (c !== chaser && dq < 7) score += (7 - dq) * 40;
-          continue;
+        if (sleepingOf(c) && hyp(x, z, c.x, c.z) < 2.4) return false;
+      }
+      return true;
+    };
+    const wrapA = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
+    let gx = null, gz = null;
+    if (chaser) {
+      const lim = 18.45;
+      let bestAng = null, bestScore = 1e9;
+      for (let i = 0; i < 24; i++) {
+        const ang = (i / 24) * Math.PI * 2;
+        const ux = Math.cos(ang), uz = Math.sin(ang);
+        const qx = p.x + ux * 1.0, qz = p.z + uz * 1.0;
+        if (Math.abs(qx) > lim || Math.abs(qz) > lim) continue;
+        if (Math.hypot(qx - POOL.x, qz - POOL.z) < POOL.r + 1.0) continue;
+        if (tgt !== chaser && dT > 1.8 && hyp(qx, qz, tgt.x, tgt.z) < 1.8) continue;
+        let score = -hyp(qx, qz, chaser.x, chaser.z);
+        for (const c of g.crocs) {
+          if (c === tgt || c === chaser || c.inPool || c.state === 'flee' || c.state === 'dive' || c.state === 'swim') continue;
+          const dq = hyp(qx, qz, c.x, c.z);
+          if (aggressiveOf(c)) {
+            if (dq < 7) score += (7 - dq) * 40;
+            continue;
+          }
+          if (sleepingOf(c)) { if (dq < 2.4) score += (2.4 - dq) * 90; continue; }
+          if (dq < 3.4) score += (3.4 - dq) * 45;
+          const vr = (c.visionRange || 6.4) + 0.8;
+          if (dq < 1.4) score += 250;
+          else if (dq < vr) {
+            const yawTo = Math.atan2(qx - c.x, qz - c.z);
+            const facing = Math.cos(wrapA(yawTo - c.yaw));
+            const cosHalf = Math.cos((c.visionHalf || 0.6) + 0.14);
+            if (facing > cosHalf) {
+              const edge = (facing - cosHalf) / (1 - cosHalf);
+              score += (40 + 220 * (c.watch || 0) + 120 * edge) * (1 - 0.4 * dq / vr);
+            }
+          }
         }
-        if (dq < 3.4) score += (3.4 - dq) * 45;
+        if (score < bestScore) { bestScore = score; bestAng = ang; }
+      }
+      if (bestAng == null) { setKeys(g, false, false); return; }
+      p.yaw = Math.atan2(-Math.cos(bestAng), -Math.sin(bestAng));
+      p.pitch = -0.07;
+      setKeys(g, true, false);
+      B.counters.selfieRetreat = (B.counters.selfieRetreat || 0) + 1;
+      return;
+    }
+    let prev = B.selfieSpot;
+    if (prev && (prev.tgt !== tgt || hyp(prev.x, prev.z, tgt.x, tgt.z) > 0.4 || !spotOk(prev.x, prev.z) || hyp(p.x, p.z, prev.x, prev.z) < 0.3)) prev = null;
+    let bestSpot = 1e9;
+    for (let i = 0; i < 36; i++) {
+      const a = (i / 36) * Math.PI * 2;
+      const cx = tgt.x + Math.cos(a) * 3.42;
+      const cz = tgt.z + Math.sin(a) * 3.42;
+      if (!spotOk(cx, cz)) continue;
+      let sc = hyp(p.x, p.z, cx, cz);
+      if (prev) sc += hyp(prev.x, prev.z, cx, cz) * 2.0;
+      for (const c of g.crocs) {
+        if (c === tgt || c.inPool || c.state === 'flee' || c.state === 'dive' || c.state === 'swim') continue;
+        const dq = hyp(cx, cz, c.x, c.z);
+        if (aggressiveOf(c)) { if (dq < 7) sc += (7 - dq) * 30; continue; }
+        if (sleepingOf(c)) { if (dq < 2.6) sc += (2.6 - dq) * 120; continue; }
+        if (dq < 3.4) sc += (3.4 - dq) * 40;
         const vr = (c.visionRange || 6.4) + 0.8;
-        if (dq < 1.4) score += 250;
-        else if (dq < vr) {
-          const yawTo = Math.atan2(qx - c.x, qz - c.z);
+        if (dq < vr) {
+          const yawTo = Math.atan2(cx - c.x, cz - c.z);
           const facing = Math.cos(wrapA(yawTo - c.yaw));
           const cosHalf = Math.cos((c.visionHalf || 0.6) + 0.14);
           if (facing > cosHalf) {
             const edge = (facing - cosHalf) / (1 - cosHalf);
-            score += (40 + 220 * (c.watch || 0) + 120 * edge) * (1 - 0.4 * dq / vr);
+            sc += (40 + 220 * (c.watch || 0) + 120 * edge) * (1 - 0.4 * dq / vr);
           }
         }
       }
-      if (score < bestScore) { bestScore = score; bestAng = ang; }
+      if (sc < bestSpot) { bestSpot = sc; gx = cx; gz = cz; }
+    }
+    if (gx == null) {
+      gx = clamp(tgt.x + fx * 3.42, -LIM, LIM);
+      gz = clamp(tgt.z + fz * 3.42, -LIM, LIM);
+    }
+    B.selfieSpot = { tgt: tgt, x: gx, z: gz };
+    const dGoal = hyp(p.x, p.z, gx, gz);
+    if (dGoal < 0.45) {
+      setKeys(g, false, false);
+      p.yaw = Math.atan2(-(tgt.x - p.x), -(tgt.z - p.z));
+      p.pitch = -0.1;
+      return;
+    }
+    let bestAng = null, bestScore = 1e9;
+    for (let i = 0; i < 24; i++) {
+      const ang = (i / 24) * Math.PI * 2;
+      const ux = Math.cos(ang), uz = Math.sin(ang);
+      for (let si = 0; si < 3; si++) {
+        const step = si === 0 ? 1.0 : si === 1 ? 0.55 : 0.3;
+        const qx = p.x + ux * step, qz = p.z + uz * step;
+        if (Math.abs(qx) > LIM || Math.abs(qz) > LIM) continue;
+        if (Math.hypot(qx - POOL.x, qz - POOL.z) < POOL_MIN) continue;
+        if (dT > 1.9 && hyp(qx, qz, tgt.x, tgt.z) < 1.9) continue;
+        let score = hyp(qx, qz, gx, gz) + si * 0.04;
+        for (const c of g.crocs) {
+          if (c === tgt || c.inPool || c.state === 'flee' || c.state === 'dive' || c.state === 'swim') continue;
+          const dq = hyp(qx, qz, c.x, c.z);
+          if (aggressiveOf(c)) { if (dq < 7) score += (7 - dq) * 40; continue; }
+          if (sleepingOf(c)) { if (dq < 2.5) score += (2.5 - dq) * 120; continue; }
+          if (dq < 3.4) score += (3.4 - dq) * 45;
+          const vr = (c.visionRange || 6.4) + 0.8;
+          if (dq < 1.4) score += 250;
+          else if (dq < vr) {
+            const yawTo = Math.atan2(qx - c.x, qz - c.z);
+            const facing = Math.cos(wrapA(yawTo - c.yaw));
+            const cosHalf = Math.cos((c.visionHalf || 0.6) + 0.14);
+            if (facing > cosHalf) {
+              const edge = (facing - cosHalf) / (1 - cosHalf);
+              score += (40 + 220 * (c.watch || 0) + 120 * edge) * (1 - 0.4 * dq / vr);
+            }
+          }
+        }
+        if (score < bestScore) { bestScore = score; bestAng = ang; }
+      }
     }
     if (bestAng == null) { setKeys(g, false, false); return; }
     p.yaw = Math.atan2(-Math.cos(bestAng), -Math.sin(bestAng));
     p.pitch = -0.07;
     setKeys(g, true, false);
-    if (chaser) B.counters.selfieRetreat = (B.counters.selfieRetreat || 0) + 1;
   };
 
   B.decide = function (g, dt) {
@@ -568,7 +850,8 @@ export function createRunBot() {
       setKeys(g, false, false);
     }
     if (g.mode === 'playing') {
-      const key = g.shift + ':' + g.gameMode + ':land' + (g.landCount ? g.landCount() : -1) + ':egg' + (g.eggsLeft ? g.eggsLeft() : -1) + ':sc' + g.score + ':hp' + Math.round(g.player.hp) + ':c' + g.crocs.length;
+      let key = g.shift + ':' + g.gameMode + ':land' + (g.landCount ? g.landCount() : -1) + ':egg' + (g.eggsLeft ? g.eggsLeft() : -1) + ':sc' + g.score + ':hp' + Math.round(g.player.hp) + ':c' + g.crocs.length;
+      if (g.gameMode === 'selfie') { const st = g.selfieTarget; const dd = st ? Math.hypot(st.x - g.player.x, st.z - g.player.z) : -1; key += ':sf' + (g.stats && g.stats.selfies ? g.stats.selfies : 0) + ':d' + Math.round(dd * 2) + ':sp' + (g.selfiePose ? 1 : 0) + ':ts' + (st ? (st.state || '') + (st.sleepy ? 's' : 'a') : '-'); }
       if (key !== B.stallKey) { B.stallKey = key; B.stallSince = B.time; }
       else if (B.time - B.stallSince > 70) {
         anom('stall', g.gameMode + ' shift=' + g.shift + ' ' + key);

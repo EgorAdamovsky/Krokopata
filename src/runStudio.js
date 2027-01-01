@@ -816,19 +816,249 @@ const SCENARIOS = [
 
   // ---------------- Смены, босс, ночь, вступление, титул, трейлер ----------------
   {
-    id: 'boss-shift3', group: 'Смены', mode: 'normal', title: 'Босс 3-й смены: уворот и контратака',
-    desc: 'На третьей смене выходит босс. Проверяем уворот и крит по боссу.',
-    view: 'orbit', cam: { yaw: 0.8, radius: 6.2, pitch: 0.26 }, dur: 4.6, expectRecord: true,
+    id: 'boss-shift3', group: 'Смены', mode: 'normal', title: 'Босс 3-й смены: Гена, только уворот',
+    desc: 'На третьей смене выходит Гена: снаружи его не взять, лопатой и контратакой не пробить. В QTE доступен только уворот, вторая фаза не открывается.',
+    view: 'orbit', cam: { yaw: 0.8, radius: 6.2, pitch: 0.26 }, dur: 4.0, expectRecord: true,
     setup(rs, S) {
       const g = S.game;
       restartShift(g, 3);
       setupLunge(rs, S, g.crocs[0], { dist: 3.0, attYaw: 0, facing: 'toward', qte: true });
     },
+    ended(rs, S) { return rs.qte.dodged === 'dodged' && !S.game.qte && rs.t > 1.2; },
+    checks(rs, S) {
+      const out = dodgeOnlyChecks(rs, S);
+      const c = rs.mainCroc || (S.game.crocs && S.game.crocs[0]);
+      out.unshift(chk('Это босс Гена (только песок в пасть)', !!(c && c.isBoss && c.sandMouthOnly && c.bossId === 'gena'), 'name=' + (c ? c.name : '—') + ', sandMouthOnly=' + (c ? !!c.sandMouthOnly : false)));
+      out.push(chk('Герой не укушен', (rs.player.hpMin ?? 99) >= (rs.player.hpStart ?? 0), 'HP ' + rs.player.hpStart + ' → ' + rs.player.hpLast));
+      return out;
+    },
+  },
+  {
+    id: 'boss-boris-counter', group: 'Смены', mode: 'normal', title: 'Босс 9-й смены: Борис, броня пробивается только контратакой',
+    desc: 'На девятой смене выходит Борис в броне: лопата и песок его не берут. После уворота в QTE контратака пробивает броню на 2 HP.',
+    view: 'orbit', cam: { yaw: 0.8, radius: 6.4, pitch: 0.26 }, dur: 4.9, expectRecord: true,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 9);
+      const c = g.crocs.find((x) => x && x.isBoss) || g.crocs[0];
+      setupLunge(rs, S, c, { dist: 3.1, attYaw: 0, facing: 'toward', qte: true });
+    },
     ended(rs, S) { return rs.qte.counterHit && !S.game.qte && rs.t > 1.8; },
     checks(rs, S) {
       const out = lungeQteChecks(rs, S);
-      out.unshift(chk('Это босс', !!rs.croc.isBoss, `name=${rs.croc.name}, isBoss=${rs.croc.isBoss}`));
+      const c = rs.mainCroc;
+      const hpDrop = rs.croc.tracked ? rs.croc.hpStart - rs.croc.hpMin : 0;
+      out.unshift(chk('Это босс Борис в броне', !!(c && c.isBoss && c.armor && c.bossId === 'boris'), 'name=' + (c ? c.name : '—') + ', armor=' + (c ? !!c.armor : false)));
+      out.push(chk('Броня пробита контратакой на 2 HP', hpDrop === SLOWMO.counterArmorDamage, 'HP ' + rs.croc.hpStart + ' → ' + rs.croc.hpMin + ' (снято ' + hpDrop + ')'));
       return out;
+    },
+  },
+  {
+    id: 'boss-klavdia-brood', group: 'Смены', mode: 'normal', title: 'Босс 6-й смены: Клавдия и трое детишек',
+    desc: 'Пока живы детишки, Клавдия не берётся ни лопатой, ни контратакой: удар по ней отскакивает без урона. Детишек бьём как обычных — когда последний убегает, мать сама бросается наутёк.',
+    view: 'orbit', cam: { yaw: 0.8, radius: 6.4, pitch: 0.26 }, dur: 11,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 6);
+      const mother = g.crocs.find((c) => c && c.broodGuard) || g.crocs[0];
+      const kids = g.crocs.filter((c) => c && c.isKid && c.parentBoss === mother);
+      spreadOthers(g, mother);
+      resetCombat(g);
+      if (g.poops) for (const pl of g.poops) pl.alive = false;
+      const p = g.player;
+      p.x = 0; p.z = 11.5; p.yaw = 0; p.pitch = -0.07;
+      setupCrocAt(g, mother, 0, 8.1, Math.PI, { state: 'idle', attackCooldown: 999, noFlee: false, sleepy: false, mouthOpen: 0.02 });
+      const spots = [[-4.0, 9.5], [4.0, 9.5], [-3.5, 5.2]];
+      kids.forEach((k, i) => {
+        const sp = spots[i % spots.length];
+        setupCrocAt(g, k, sp[0], sp[1], Math.PI, { state: 'idle', attackCooldown: 999, noFlee: false, sleepy: false, mouthOpen: 0.02 });
+      });
+      rs.mainCroc = mother;
+      rs.data.kids = kids;
+      rs.data.hp0 = mother.hp;
+      rs.data.stage = 0;
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const d = rs.data;
+      const p = g.player;
+      const mother = rs.mainCroc;
+      const kids = d.kids || [];
+      if (!mother) return;
+      if (g.poops) for (const pl of g.poops) pl.alive = false;
+      g.keys.w = false; g.keys.a = false; g.keys.s = false; g.keys.d = false;
+      // Фаза 0: удар по матери при живых детишках — блок без урона
+      if (d.stage === 0) {
+        if (d.swung) {
+          if (g.swingT >= 0) return;
+          d.stage = 1;
+          d.blockHp = mother.hp;
+          d.blockBonks = g.stats.bonks;
+          d.blockChat = (g.chatLines ? g.chatLines.length : 0) - (d.chatBefore || 0);
+          return;
+        }
+        if (g.swingT >= 0) return;
+        aimCore(g, mother);
+        if (g.getAimedCroc('shovel') === mother && !g.pendingThrow) {
+          d.chatBefore = g.chatLines ? g.chatLines.length : 0;
+          const r = g.pressAction();
+          d.blockPress = r;
+          if (r === 'swing') d.swung = true;
+        }
+        return;
+      }
+      // Фаза 1: бьём детишек по очереди, пока все не убегут
+      if (d.stage === 1) {
+        const target = kids.find((k) => k && k.state !== 'flee' && k.state !== 'dive' && k.state !== 'swim' && !k.inPool);
+        if (!target) { d.stage = 2; d.surviveAt = rs.t; return; }
+        // Встаём снаружи от цели (дальше от центра арены) на 2.6 м
+        const kr = Math.hypot(target.x, target.z) || 1;
+        const tx = target.x + (target.x / kr) * 2.6;
+        const tz = target.z + (target.z / kr) * 2.6;
+        const dx = tx - p.x;
+        const dz = tz - p.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 0.35 && g.swingT < 0) {
+          p.yaw = Math.atan2(-dx, -dz);
+          p.pitch = -0.07;
+          g.keys.w = true;
+          return;
+        }
+        if (g.swingT >= 0) return;
+        aimCore(g, target);
+        if (g.getAimedCroc('shovel') === target && !g.pendingThrow) {
+          const r = g.pressAction();
+          if (r === 'swing') d.kidSwings = (d.kidSwings || 0) + 1;
+        }
+        return;
+      }
+      // Фаза 2: ждём, пока мать начнёт убегать
+      if (mother.state === 'flee' || mother.inPool || mother.defeated) {
+        if (d.fleeAt == null) d.fleeAt = rs.t;
+      }
+    },
+    ended(rs, S) {
+      const d = rs.data;
+      return d.stage === 2 && d.fleeAt != null && rs.t - d.fleeAt >= 0.4;
+    },
+    checks(rs, S) {
+      const d = rs.data;
+      const mother = rs.mainCroc;
+      const kids = d.kids || [];
+      const out = [];
+      out.push(chk('Клавдия с детишками на поле', !!(mother && mother.broodGuard && kids.length === 3), 'детишек ' + kids.length + ', broodGuard=' + (mother ? !!mother.broodGuard : false)));
+      out.push(chk('Удар по матери при живых детишках — блок', d.blockPress === 'swing' && d.blockChat > 0, 'действие=' + d.blockPress + ', строк чата +' + (d.blockChat || 0)));
+      out.push(chk('HP матери не изменилось от удара', d.blockHp === d.hp0, 'HP ' + d.hp0 + ' → ' + d.blockHp));
+      out.push(chk('Заблокированный удар не засчитан как бонк', d.blockBonks === 0, 'bonks=' + d.blockBonks));
+      const fledAll = kids.length > 0 && kids.every((k) => k.state === 'flee' || k.state === 'dive' || k.state === 'swim' || k.inPool || k.defeated);
+      out.push(chk('Детишки разбежались от ударов', fledAll && (d.kidSwings || 0) >= 6, 'ударов ' + (d.kidSwings || 0) + ', состояния: ' + kids.map((k) => k.state).join(', ')));
+      out.push(chk('Мать бросилась наутёк без детишек', !!(mother && (mother.state === 'flee' || mother.defeated)), 'state=' + (mother ? mother.state : '—') + ', defeated=' + (mother ? mother.defeated : false)));
+      return out;
+    },
+  },
+  {
+    id: 'boss-zina-sleep', group: 'Смены', mode: 'normal', title: 'Босс 12-й смены: Зина засыпает без героя',
+    desc: 'Ночная смена: Зина гонится за героем, но если он далеко дольше пары секунд — останавливается и засыпает. Герой обходит её сзади по дуге и бьёт спящую: тихий крит на 2 HP.',
+    view: 'orbit', cam: { yaw: 0.8, radius: 6.4, pitch: 0.26 }, dur: 18,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 12);
+      const zina = g.crocs.find((c) => c && c.isBoss && c.dozesOff) || g.crocs[0];
+      spreadOthers(g, zina);
+      resetCombat(g);
+      // Зина должна слышать шаги и просыпаться, а спрятанных соседей усыпляем насовсем
+      g.crocGrace = 0;
+      for (const c of g.crocs) {
+        if (c === zina) continue;
+        c.sleepy = true;
+        c.photoPacified = true;
+      }
+      if (g.poops) for (const pl of g.poops) pl.alive = false;
+      const p = g.player;
+      p.x = 10; p.z = 12;
+      p.yaw = Math.atan2(-(zina.x - p.x), -(zina.z - p.z));
+      p.pitch = -0.07;
+      g.clampPlayer();
+      setupCrocAt(g, zina, -11, 4, Math.atan2(10 - (-11), 12 - 4), { state: 'chase', attackCooldown: 999, noFlee: true, sleepy: false, mouthOpen: 0.02 });
+      zina.awayT = 0;
+      rs.mainCroc = zina;
+      rs.data.zina = zina;
+      rs.data.stage = 0;
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const d = rs.data;
+      const p = g.player;
+      const z = d.zina;
+      if (!z) return;
+      if (g.poops) for (const pl of g.poops) pl.alive = false;
+      g.keys.w = false; g.keys.a = false; g.keys.s = false; g.keys.d = false;
+      // Фаза 0: стоим далеко и ждём, пока Зина заснёт
+      if (d.stage === 0) {
+        p.pitch = -0.07;
+        if (!z.isSleeping()) return;
+        d.sleepAt = rs.t;
+        // Точка сзади (против взгляда Зины) и дуга обхода вокруг спящей
+        const fx = Math.sin(z.yaw), fz = Math.cos(z.yaw);
+        const rx = -fz, rz = fx;
+        const pt = (fd, rd) => [z.x + fx * fd + rx * rd, z.z + fz * fd + rz * rd];
+        d.path = [pt(2, 9), pt(-3, 8.5), pt(-8, 2), pt(-4.5, 0)];
+        d.wp = 0;
+        d.stage = 1;
+        return;
+      }
+      // Фаза 1: обходим спящую по дуге и выходим ей за спину
+      if (d.stage === 1) {
+        if (d.woke) return;
+        if (z.state !== 'idle' || !z.sleepy) { d.woke = true; return; }
+        const wp = d.path && d.path[d.wp];
+        if (!wp) { d.stage = 2; return; }
+        const dx = wp[0] - p.x;
+        const dz = wp[1] - p.z;
+        if (Math.hypot(dx, dz) <= 0.3) {
+          d.wp++;
+          if (d.wp >= d.path.length) d.stage = 2;
+          return;
+        }
+        if (g.swingT >= 0) return;
+        p.yaw = Math.atan2(-dx, -dz);
+        p.pitch = -0.07;
+        g.keys.w = true;
+        return;
+      }
+      // Фаза 2: удар лопатой по спящей сзади
+      if (d.hitAt != null) return;
+      if (g.stats.bonks > 0) {
+        d.hitAt = rs.t;
+        d.critsAtHit = g.stats.crits;
+        d.distAtHit = Math.hypot(z.x - p.x, z.z - p.z);
+        return;
+      }
+      if (g.swingT >= 0) return;
+      aimCore(g, z);
+      if (g.getAimedCroc('shovel') === z && !g.pendingThrow) {
+        d.hitDist = Math.hypot(z.x - p.x, z.z - p.z);
+        d.press = g.pressAction();
+      }
+    },
+    ended(rs, S) {
+      const d = rs.data;
+      return d.hitAt != null && rs.t - d.hitAt >= 0.6;
+    },
+    checks(rs, S) {
+      const d = rs.data;
+      const c = rs.croc;
+      const z = rs.mainCroc;
+      const hpDrop = c.tracked ? c.hpStart - c.hpLast : 0;
+      return [
+        chk('Зина — ночной босс, засыпает без героя', !!(z && z.isBoss && z.dozesOff && z.bossId === 'zina'), 'name=' + (z ? z.name : '—') + ', dozesOff=' + (z ? !!z.dozesOff : false)),
+        chk('Зина заснула, пока герой стоял далеко', d.sleepAt != null && !d.woke, 'сон на t=' + (d.sleepAt != null ? d.sleepAt.toFixed(2) : '—') + ' с, разбудили=' + !!d.woke),
+        chk('Подход сзади не разбудил', d.hitAt != null && d.distAtHit >= 3.6, 'дистанция удара ' + (d.distAtHit != null ? d.distAtHit.toFixed(2) : '—') + ' м'),
+        chk('Тихий крит по спящей засчитан', (d.critsAtHit || 0) > 0 && rs.stats.bonks > 0, 'bonks=' + rs.stats.bonks + ', crits=' + (d.critsAtHit || 0)),
+        chk('Спящая получила 2 урона', hpDrop === 2, 'HP ' + c.hpStart + ' → ' + c.hpLast),
+        chk('Зина жива, а не убежала', !!(z && z.hp > 0 && z.state !== 'flee' && !z.defeated), 'state=' + (z ? z.state : '—') + ', HP ' + (z ? z.hp : '—')),
+        chk('Герой не ранен и без QTE', (rs.player.hpMin ?? 99) >= (rs.player.hpStart ?? 0) && !rs.qte.seen && !rs.qte.miss, 'HP ' + rs.player.hpStart + ' → ' + rs.player.hpLast + ', QTE=' + rs.qte.seen),
+      ];
     },
   },
   {
@@ -1524,7 +1754,7 @@ function fullShift(id, mode, shift, title, desc, opts = {}) {
       out.push(chk('Герой не получил укусов', (c.bites || 0) === 0 && (st.hitsTaken || 0) === 0 && (c.deaths || 0) === 0, 'укусов ' + (c.bites || 0) + ', hitsTaken ' + (st.hitsTaken || 0) + ', смертей ' + (c.deaths || 0) + ', HP ' + rs.player.hpStart + ' → ' + rs.player.hpLast));
       out.push(chk('Промахов QTE нет', (c.qteMiss || 0) === 0, 'QTE ' + (c.qteSeen || 0) + ', уворотов ' + (c.dodgeOk || 0) + ', контратак ' + (c.counterOk || 0) + ', промахов ' + (c.qteMiss || 0)));
       out.push(chk('Начатые QTE учтены ботом', (c.qteSeen || 0) === (c.qteStart || 0), 'QTE начато ' + (c.qteStart || 0) + ', увидено ' + (c.qteSeen || 0) + ', уворотов ' + (c.dodgeOk || 0) + ', контратак ' + (c.counterOk || 0)));
-      if (mode === 'normal') out.push(chk('Бонки по крокодилам были', (st.bonks || 0) > 0, 'bonks ' + (st.bonks || 0) + ', критов ' + (st.crits || 0)));
+      if (mode === 'normal') out.push(chk('Бой с крокодилами был (бонки или броски)', (st.bonks || 0) + (st.sandHits || 0) > 0, 'bonks ' + (st.bonks || 0) + ', критов ' + (st.crits || 0) + ', попаданий броском ' + (st.sandHits || 0)));
       if (mode === 'eggs') out.push(chk('Яйца собраны и брошены, ни одно не разбито', (c.eggBreak || 0) === 0 && (c.eggPick || 0) > 0 && (c.eggThrow || 0) > 0, 'собрано ' + (c.eggPick || 0) + ', брошено ' + (c.eggThrow || 0) + ', разбито ' + (c.eggBreak || 0) + ', осталось ' + (g.eggsLeft ? g.eggsLeft() : '—')));
       if (mode === 'selfie') out.push(chk('Селфи-кадр снят, героя не съели', (c.selfieOk || 0) >= 1 && (c.selfieEaten || 0) === 0, 'кадров ' + (c.selfieOk || 0) + ', съеден ' + (c.selfieEaten || 0)));
       if (mode === 'sand') out.push(chk('Песок попадал в пасть', (c.sandHit || 0) >= 1, 'попаданий ' + (c.sandHit || 0) + ', промахов ' + (c.sandMiss || 0)));

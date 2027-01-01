@@ -14,6 +14,7 @@ import {
   NIGHT,
   POOP,
   SLOWMO,
+  BOSS_RULES,
   CROC_NAMES,
   SPAWN_POINTS,
   CROC_PALETTE,
@@ -2100,6 +2101,14 @@ export class Game {
         this.trauma = Math.min(1, this.trauma + 0.45);
         this.clipPulse(0.7, '#ff5d47', 'crit');
       },
+      // Правила боссов: у Клавдии, пока жив хоть один детишка, не работает никакой урон
+      kidsAlive: (parent) => {
+        for (const c of this.crocs) {
+          if (c === parent || !c.isKid || c.parentBoss !== parent) continue;
+          if (!c.inPool && !c.defeated && c.state !== 'flee' && c.state !== 'dive' && c.state !== 'swim') return true;
+        }
+        return false;
+      },
     };
 
     for (let i = 0; i < count; i++) {
@@ -2151,6 +2160,13 @@ export class Game {
         isGuard,
         noFlee: gm === 'eggs',
         armor: !!(def && def.armor),
+        bossId: def ? def.id : '',
+        // Правила боссов (how_zahuyar)
+        sandMouthOnly: !!(def && def.id === 'gena'),
+        broodGuard: !!(def && def.id === 'klavdia'),
+        dozesOff: !!(def && def.id === 'zina'),
+        awayDist: BOSS_RULES.zina.awayDist,
+        awayTime: BOSS_RULES.zina.awayTime,
         sleepy: isGuard ? true : isPatrol ? false : isTarget ? true : undefined,
         patrol: isPatrol,
         patrolPts: isPatrol ? this.buildPatrolRoute(targetPt, i) : null,
@@ -2164,6 +2180,66 @@ export class Game {
       if (isTarget) {
         const nm = croc.labelEl && croc.labelEl.querySelector('.croc-label__name');
         if (nm) nm.textContent = `★ ${croc.name}`;
+      }
+    }
+    // Клавдия выходит не одна: вокруг неё трое крокодилят. Пока они живы, мать не пробить
+    const brood = this.crocs.find((c) => c.broodGuard);
+    if (brood && bossDef && bossDef.id === 'klavdia') {
+      const K = BOSS_RULES.klavdia;
+      for (let k = 0; k < K.kids; k++) {
+        const a = (k / K.kids) * Math.PI * 2 + rand(-0.25, 0.25);
+        let kx = brood.x + Math.sin(a) * 2.5;
+        let kz = brood.z + Math.cos(a) * 2.5;
+        // Не в бассейн, не за забор и не на старт героя
+        const pdx = kx - ARENA.pool.x;
+        const pdz = kz - ARENA.pool.z;
+        const pd = Math.hypot(pdx, pdz) || 0.001;
+        const pmin = ARENA.pool.r + 1.4;
+        if (pd < pmin) {
+          kx = ARENA.pool.x + (pdx / pd) * pmin;
+          kz = ARENA.pool.z + (pdz / pd) * pmin;
+        }
+        const cr = Math.hypot(kx, kz) || 0.001;
+        const cmax = ARENA.crocBound - 1.2;
+        if (cr > cmax) {
+          kx *= cmax / cr;
+          kz *= cmax / cr;
+        }
+        const sdx = kx - ARENA.playerStart.x;
+        const sdz = kz - ARENA.playerStart.z;
+        const sd = Math.hypot(sdx, sdz) || 0.001;
+        if (sd < 3.0) {
+          kx = ARENA.playerStart.x + (sdx / sd) * 3.0;
+          kz = ARENA.playerStart.z + (sdz / sd) * 3.0;
+        }
+        const kid = new Crocodile(this.scene, {
+          id: count + k,
+          name: TEXTS.popups.kidName + ' ' + (k + 1),
+          isKid: true,
+          parentBoss: brood,
+          hp: K.kidHp,
+          x: kx,
+          z: kz,
+          yaw: Math.atan2(ARENA.playerStart.x - kx, ARENA.playerStart.z - kz) + rand(-0.3, 0.3),
+          color: CROC_PALETTE[(count + k) % CROC_PALETTE.length],
+          sizeScale: K.kidSize,
+          hasHorns: false,
+          scuteRows: 1,
+          hueShift: rand(-0.05, 0.05),
+          chaseSpeed: (2.0 + lvl * 0.08) * 0.92,
+          fleeSpeed: Math.min(4.3, 3.85 + lvl * 0.05),
+          turnSpeed: 1.2 + lvl * 0.03,
+          windupTime: Math.max(0.56, 1.08 - (lvl - 1) * 0.035),
+          recoverTime: Math.max(0.62, 1.08 - (lvl - 1) * 0.03),
+          lungeDur: 0.28,
+          lungeSpeed: 12.6 + lvl * 0.16,
+          biteDamage: Math.min(62, (30 + (lvl - 1) * 1.6) * (bossDef.bite || 1) * K.kidBite),
+          aggroRadius: K.kidAggro,
+          night: this.night,
+          hooks,
+        });
+        this.crocs.push(kid);
+        this.createCrocLabel(kid);
       }
     }
     if (selfieMode && this.crocs[targetIdx]) {
@@ -4839,6 +4915,33 @@ export class Game {
     }
   }
 
+  /** Единый отклик на заблокированный удар или бросок: правила боссов (how_zahuyar). */
+  bossBlockFeedback(impact, reason, opts = {}) {
+    const isPoop = !!opts.isPoop;
+    const PB = TEXTS.popups;
+    const info =
+      reason === 'gena'
+        ? { word: PB.genaBlock, sub: PB.genaBlockSub, toast: PB.genaBlockToast, ring: 0xffd166, pulse: '#ffd166' }
+        : reason === 'brood'
+          ? { word: PB.broodBlock, sub: PB.broodBlockSub, toast: PB.broodBlockToast, ring: 0x9be7ff, pulse: '#9be7ff' }
+          : { word: PB.armorBlock, sub: PB.armorBlockSub, toast: PB.armorBlockToast, ring: 0xbfd4ff, pulse: '#bfd4ff' };
+    if (isPoop) {
+      this.fx.poopBurst(impact, this.camera.position);
+      this.fx.stinkPuff(impact, 8);
+    } else if (opts.sand) {
+      this.fx.sandBurst(impact, { count: 14, power: 3.2 });
+    } else {
+      this.fx.bonkBurst(impact, this.camera.position);
+    }
+    this.fx.ring(impact, info.ring, 1.5, 0.3);
+    if (opts.curtain) this.fx.throwCurtain(impact, isPoop);
+    this.popup(impact, info.word, opts.kind || 'bonk', info.sub);
+    this.clipPulse(0.35, info.pulse, opts.pulseKind || 'bonk');
+    this.sound.play(opts.sound || 'bonk', { vol: 0.75, rate: opts.rate || 1.25, minGap: 0, pos: impact });
+    this.trauma = Math.min(1, this.trauma + (opts.trauma ?? 0.3));
+    this.pushChat(info.toast, false);
+  }
+
   resolveBonk() {
     if (this.mode !== 'playing') return;
     if (this.carriedEgg) return;
@@ -4886,16 +4989,9 @@ export class Game {
     const impact = target.getImpactWorld(new THREE.Vector3());
 
     if (result.blocked) {
-      // Броня босса: обычный бонк отскочил, нужен крит или говно
-      const PB = TEXTS.popups;
-      this.fx.bonkBurst(impact, this.camera.position);
-      this.fx.ring(impact, 0xbfd4ff, 1.5, 0.3);
-      this.popup(impact, PB.armorBlock, 'bonk', PB.armorBlockSub);
-      this.clipPulse(0.35, '#bfd4ff', 'bonk');
+      // Правила боссов: удар отскочил (Гена, живые детишки Клавдии, броня Бориса)
+      this.bossBlockFeedback(impact, result.blockReason || 'armor', { trauma: 0.35 });
       this.viewmodel.onHit(false);
-      this.sound.play('bonk', { vol: 0.75, rate: 1.25, minGap: 0, pos: impact });
-      this.trauma = Math.min(1, this.trauma + 0.35);
-      this.pushChat(PB.armorBlockToast, false);
       return;
     }
 
@@ -5150,6 +5246,20 @@ export class Game {
     const mouth = c.getMouthWorld(new THREE.Vector3());
     // Босса один бросок в пасть не нейтрализует: только злит и ненадолго сбивает с толку
     const res = c.sandInMouth(isPoop, { stun: isPoop ? POOP.stun * 0.45 : 0.42 });
+    if (res.blocked) {
+      // Правила боссов: бросок в пасть не берёт (Борис в броне, у Клавдии живы детишки)
+      this.bossBlockFeedback(mouth, res.blockReason || 'armor', {
+        isPoop,
+        sand: !isPoop,
+        curtain: true,
+        kind: isPoop ? 'poop' : 'sand',
+        pulseKind: isPoop ? 'poop' : 'sand',
+        sound: 'sandHit',
+        rate: isPoop ? 0.7 : 1,
+        trauma: 0.22,
+      });
+      return;
+    }
     this.hideTutorial();
 
     const mult = this.registerCombo();
@@ -5217,6 +5327,19 @@ export class Game {
     if (isPoop) {
       // Говно и мимо пасти работает: бьёт по морде, надолго вырубает и оставляет пасть приоткрытой
       const res = c.sandFace(dirX, dirZ, { dmg: POOP.missDamage, stun: POOP.missStun, stink: true });
+      if (res.blocked) {
+        // Правила боссов: говно по морде мимо пасти не берёт Гену, Бориса и Клавдию с детишками
+        this.bossBlockFeedback(face, res.blockReason || 'armor', {
+          isPoop: true,
+          curtain: true,
+          kind: 'poop',
+          pulseKind: 'poop',
+          sound: 'sandHit',
+          rate: 0.78,
+          trauma: 0.2,
+        });
+        return;
+      }
       const mult = this.registerCombo();
       const pts = (POOP.missScore + (res.fled ? 220 : 0)) * mult;
       this.score += pts;
@@ -5256,6 +5379,19 @@ export class Game {
     }
 
     const stunned = c.sandFace(dirX, dirZ);
+    if (stunned.blocked) {
+      // Правила боссов: песок мимо пасти бесполезен
+      this.bossBlockFeedback(face, stunned.blockReason || 'gena', {
+        sand: true,
+        curtain: true,
+        kind: 'miss',
+        pulseKind: 'sand',
+        sound: 'sandHit',
+        rate: 1.1,
+        trauma: 0.12,
+      });
+      return;
+    }
     this.fx.sandBurst(face, { count: 10, power: 3.1 });
     this.fx.ring(face, 0xffffff, 0.75, 0.18);
     this.fx.throwCurtain(face, false);
@@ -5401,11 +5537,13 @@ export class Game {
   }
 
   /** Можно ли сейчас контратаковать лопатой во второй фазе QTE. */
-  canCounterAttack() {
+  canCounterAttack(croc = this.qte && this.qte.croc) {
     // Селфи: лопаты нет вовсе. Песок и говно: бить лопатой запрещено правилами.
     // Яйца: пока яйцо на штыке, им не ударить - только уйти от пасти.
     if (this.gameMode === 'selfie' || this.gameMode === 'sand' || this.gameMode === 'poop') return false;
     if (this.gameMode === 'eggs' && this.carriedEgg) return false;
+    // Правила боссов: Гену и Клавдию с живыми детишками контратакой не взять
+    if (croc && typeof croc.counterImmune === 'function' && croc.counterImmune()) return false;
     return true;
   }
 
@@ -5414,7 +5552,7 @@ export class Game {
     const q = this.qte;
     const d = this.dom;
     if (!q || !d.qteOverlay) return;
-    if (q.phase === 2 && !this.canCounterAttack()) {
+    if (q.phase === 2 && !this.canCounterAttack(q.croc)) {
       this.clearQte();
       return;
     }
@@ -5728,7 +5866,7 @@ export class Game {
     this.slowmoT = Math.max(this.slowmoT, 1.45);
     // Контратаки нет: в селфи лопаты нет, в песке и говне бить нельзя, а с яйцом
     // на штыке удар его уронит. Уворот уже прошёл - закрываем QTE без второй фазы.
-    if (!this.canCounterAttack()) {
+    if (!this.canCounterAttack(croc)) {
       q.stage = 'dodged';
       // В яйцах с яйцом на лопате контратаки нет: крокодил после промаха дольше
       // приходит в себя, чтобы герой успел убежать, а не ловил QTE подряд
@@ -5756,7 +5894,7 @@ export class Game {
   qteSuccess() {
     const q = this.qte;
     if (!q || q.stage !== 'bar' || q.failed) return false;
-    if (!this.canCounterAttack()) {
+    if (!this.canCounterAttack(q.croc)) {
       this.clearQte();
       return false;
     }
@@ -5820,7 +5958,7 @@ export class Game {
   applyCounterImpact(q) {
     const croc = q && q.croc;
     const p = this.player;
-    if (!croc || !this.canCounterAttack()) return;
+    if (!croc || !this.canCounterAttack(croc)) return;
     const impact = croc.getImpactWorld(new THREE.Vector3());
     let dirX = croc.x - p.x;
     let dirZ = croc.z - p.z;
@@ -5829,10 +5967,16 @@ export class Game {
     dirZ /= dl;
     const result = croc.takeShovelHit(dirX, dirZ, {
       crit: true,
-      dmg: SLOWMO.counterDamage,
+      // Флаг контратаки: только она пробивает броню Бориса
+      counter: true,
+      dmg: croc.armor ? SLOWMO.counterArmorDamage : SLOWMO.counterDamage,
       stunTime: SLOWMO.counterStun,
       knock: SLOWMO.counterKnock,
     });
+    if (result.blocked) {
+      this.bossBlockFeedback(impact, result.blockReason || 'armor', { trauma: 0.3 });
+      return;
+    }
 
     const mult = this.registerCombo();
     const pts = SLOWMO.qteBonus * mult;
@@ -6199,6 +6343,15 @@ export class Game {
       },
     };
     for (const c of this.crocs) c.update(dt, ctx);
+    if (this.mode === 'playing') {
+      for (const c of this.crocs) {
+        if (!c.broodGuard || c.inPool) continue;
+        if (c.state === 'flee' || c.state === 'dive' || c.state === 'swim') continue;
+        if (c.broodAlive()) continue;
+        // Детишки повержены: Клавдия признаёт поражение и уходит в бассейн
+        c.startFlee();
+      }
+    }
   }
 
   separatePlayerFromCrocs() {

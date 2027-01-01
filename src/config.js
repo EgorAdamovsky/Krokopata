@@ -166,6 +166,8 @@ export const SLOWMO = {
   dodgeInvuln: 1.6,
   qteBonus: 520,
   counterDamage: 1,
+  // Контратака по бронированному Борису бьёт сильнее: только она его и пробивает
+  counterArmorDamage: 2,
   counterStun: 1.6,
   // Сила отлёта крокодила от контратаки (обычный крит — 6.4) и стоп-кадр в момент удара
   counterKnock: 11.5,
@@ -185,6 +187,16 @@ export const SCOOP_WORDS = POPUP_WORDS.scoop;
 export const POOP_WORDS = POPUP_WORDS.poop;
 export const COUNTER_WORDS = POPUP_WORDS.counter;
 export const FLEE_WORDS = POPUP_WORDS.flee;
+
+// Словесные правила боссов (TEXTS.bosses how_zahuyar): цифры, которые к ним прилагаются
+export const BOSS_RULES = {
+  // Гена: работает только песок или говно в открытую пасть
+  gena: { sandMouthDamage: 2, poopMouthDamage: 3 },
+  // Клавдия: пока живы детишки, её не взять
+  klavdia: { kids: 3, kidHp: 2, kidSize: 0.5, kidBite: 0.55, kidAggro: 6.5 },
+  // Зина: отбежал подальше — засыпает
+  zina: { awayDist: 10.5, awayTime: 2.2 },
+};
 
 export const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
 export const lerp = (a, b, t) => a + (b - a) * t;
