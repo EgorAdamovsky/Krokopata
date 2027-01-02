@@ -118,6 +118,10 @@ export class Crocodile {
     this.visionHalf = opts.visionHalf ?? 0.6;
     this.watch = 0;
     this.visionCone = null;
+    // Спокойный крокодил в свободное время переползает с места на место: цель и таймер отдыха
+    this.roamX = null;
+    this.roamZ = null;
+    this.roamT = rand(1.5, 5.0);
 
     this.x = opts.x;
     this.z = opts.z;
@@ -1325,6 +1329,47 @@ export class Crocodile {
           this.baskTimer = this.baskOpen ? rand(1.4, 2.6) : rand(0.9, 1.9);
         }
         this.mouthTarget = this.baskOpen ? 0.56 : 0.02;
+
+        // Свои дела: пока герой далеко или его нет, крокодил неторопливо переползает
+        // на новое место в вольере, потом отдыхает, осматривается и щёлкает пастью
+        if (!playerActive || dist > 13) {
+          if (this.roamX == null) {
+            this.roamT -= dt;
+            if (this.roamT <= 0) {
+              const ra = Math.random() * Math.PI * 2;
+              const rd0 = rand(1.6, 3.4);
+              this.roamX = this.x + Math.sin(ra) * rd0;
+              this.roamZ = this.z + Math.cos(ra) * rd0;
+            }
+          } else {
+            const rdx = this.roamX - this.x;
+            const rdz = this.roamZ - this.z;
+            const rd = Math.hypot(rdx, rdz);
+            if (rd < 0.3) {
+              this.roamX = null;
+              this.roamZ = null;
+              this.roamT = rand(2.0, 6.0);
+            } else {
+              const wantYaw = Math.atan2(rdx, rdz);
+              this.yaw = turnToward(this.yaw, wantYaw, 0.85 * dt);
+              if (Math.cos(wrapAngle(wantYaw - this.yaw)) > 0.25) {
+                let dirX = rdx / rd;
+                let dirZ = rdz / rd;
+                [dirX, dirZ] = this.avoidPool(dirX, dirZ);
+                this.x += dirX * 0.55 * dt;
+                this.z += dirZ * 0.55 * dt;
+                this.clampLand(false);
+                this.walkPhase += dt * 3.2;
+                this.moving = true;
+              }
+            }
+          }
+        } else if (this.roamX != null) {
+          // Герой подошёл: крокодил бросает прогулку и занимается им
+          this.roamX = null;
+          this.roamZ = null;
+          this.roamT = rand(1.5, 4.0);
+        }
 
         // Осматривается: раз в пару секунд голова медленно поворачивается в новую сторону,
         // иногда крокодил лениво хлопает хвостом по песку

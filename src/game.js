@@ -712,9 +712,10 @@ export class Game {
     this.updateClipCamBtn();
   }
 
-  /** Доступен ли вариант камеры ролика в текущем режиме: в селфи ролик не пишется с налобной камеры. */
+  /** Доступен ли вариант камеры ролика в текущем режиме: в режиме «Фото» запись не ведётся,
+   *  поэтому выбор того, кто держит съёмку, недоступен целиком. */
   isClipCamAvailable(id) {
-    if (this.gameMode === 'selfie' && id === 'head') return false;
+    if (this.gameMode === 'selfie') return false;
     return true;
   }
 
@@ -2105,9 +2106,10 @@ export class Game {
     this.bossDef = bossDef;
     // Режим яиц: крокодилов заметно меньше, иначе гнездо не обокрасть —
     // стражи окружают и заваливают QTE один за другим
+    // В вольере всегда много крокодилов: от 9 на первой смене до 16 на поздних
     const count = !demo && gm === 'eggs'
-      ? Math.min(3 + Math.floor((n - 1) / 2) + Math.floor(streak / 2), 7)
-      : Math.min(4 + n + Math.floor(streak / 2), 11);
+      ? Math.min(5 + Math.floor((n - 1) / 2) + Math.floor(streak / 2), 9)
+      : Math.min(8 + n + Math.floor(streak / 2), 16);
     // Режим яиц: первые два крокодила — охрана гнезда, они дремлют у кладки
     const guardNest = !demo && gm === 'eggs' ? this.eggNestPos || (this.eggNestPos = this.pickEggNest()) : null;
     let points;

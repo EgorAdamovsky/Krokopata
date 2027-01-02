@@ -1470,6 +1470,32 @@ function createSky(sunDir) {
         }
         return v;
       }
+      // Шум, замкнутый по горизонтали: ячейки по x идут по кругу с целой длиной периода,
+      // поэтому облака на небе сходятся без шва на стыке азимута
+      float vnoiseP(vec2 p, float period) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float x0 = mod(i.x, period);
+        float x1 = mod(i.x + 1.0, period);
+        float a = hash12(vec2(x0, i.y));
+        float b = hash12(vec2(x1, i.y));
+        float c = hash12(vec2(x0, i.y + 1.0));
+        float d = hash12(vec2(x1, i.y + 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+      float fbm4P(vec2 p, float period) {
+        float v = 0.0;
+        float a = 0.5;
+        float per = period;
+        for (int i = 0; i < 4; i++) {
+          v += a * vnoiseP(p, per);
+          p = p * 2.0 + vec2(14.0, 7.0);
+          per *= 2.0;
+          a *= 0.5;
+        }
+        return v;
+      }
       void main() {
         vec3 d = normalize(vDir);
         float h = d.y;
@@ -1528,9 +1554,11 @@ function createSky(sunDir) {
         if (h > 0.004) {
           float phi = atan(d.x, d.z);
           float t = uTime * 0.004;
-          vec2 cp = vec2(phi * 1.7 + t, h * 4.6 + t * 0.35);
-          float n = fbm4(cp);
-          float n2 = fbm4(cp * 2.1 + 5.0);
+          // 10 ячеек на полный оборот по азимуту — целое число, чтобы слой облаков замыкался без шва
+          float CELLS = 10.0;
+          vec2 cp = vec2(phi * (CELLS / 6.28318530718) + t, h * 4.6 + t * 0.35);
+          float n = fbm4P(cp, CELLS);
+          float n2 = fbm4P(cp * 2.0 + vec2(5.0, 5.0), CELLS * 2.0);
           float cover = smoothstep(mix(0.56, 0.3, uOver), mix(0.86, 0.7, uOver), n + n2 * 0.12);
           float fade = smoothstep(0.004, 0.1, h) * (1.0 - smoothstep(0.32, 0.78, h) * 0.92);
           float cmask = cover * fade;
