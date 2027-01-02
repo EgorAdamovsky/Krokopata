@@ -124,6 +124,14 @@ export class Crocodile {
     this.roamZ = null;
     this.roamT = rand(1.5, 5.0);
     this.roamStuck = 0;
+    // Сторона обхода соседа держится, пока сосед рядом: иначе знак менялся
+    // при пересечении линии движения и крокодил метался из стороны в сторону
+    this.steerSide = 0;
+    // Контроль реального продвижения к цели прогулки: если крокодил «шагает»,
+    // а его отпихивает сосед или кромка, он не топчется, а бросает цель и отдыхает
+    this.roamStillT = 0;
+    this.roamEndX = null;
+    this.roamEndZ = null;
 
     this.x = opts.x;
     this.z = opts.z;
@@ -1077,9 +1085,12 @@ export class Crocodile {
   //  ДВИЖЕНИЕ
   // ============================================================
 
-  avoidPool(dx, dz) {
-    const lookX = this.x + dx * 1.7;
-    const lookZ = this.z + dz * 1.7;
+  // look — насколько далеко вперёд смотрим. У цели рядом с прудом смотрим не дальше
+  // самой цели: иначе взгляд «перелетал» через неё в воду, крокодил начинал обходить
+  // пруд по касательной и метался у самой цели, не доходя до неё.
+  avoidPool(dx, dz, look = 1.7) {
+    const lookX = this.x + dx * look;
+    const lookZ = this.z + dz * look;
     const adx = lookX - POOL.x;
     const adz = lookZ - POOL.z;
     if (Math.hypot(adx, adz) >= POOL.r + 1.3) return [dx, dz];
@@ -1102,11 +1113,61 @@ export class Crocodile {
   }
 
   /**
+   * Подрулить в сторону от других крокодилов: если сосед впереди по курсу,
+   * крокодил плавно обходит его боком, а не лезет напролом и не начинает
+   * дёргаться от последующего расталкивания. Направление обхода
+   * детерминированное (зависит от номера крокодила), поэтому нет дрожи кадр от кадра.
+   */
+  steerAroundCrocs(dirX, dirZ, crocs, range = 1.1) {
+    if (!crocs || !crocs.length) return [dirX, dirZ];
+    let ax = dirX;
+    let az = dirZ;
+    let any = false;
+    for (const o of crocs) {
+      if (o === this || o.inPool || o.state === 'dive' || o.state === 'swim') continue;
+      if (o.root && o.root.visible === false) continue;
+      const ox = o.x - this.x;
+      const oz = o.z - this.z;
+      const od = Math.hypot(ox, oz);
+      const clear = ((this.worldScale + (o.worldScale || 0.8)) / 2) * 2.35 + 0.3;
+      if (od > clear + range || od < 0.001) continue;
+      const along = ox * dirX + oz * dirZ;
+      if (along < -clear * 0.15) continue;
+      any = true;
+      const sideX = -dirZ;
+      const sideZ = dirX;
+      const lat = ox * sideX + oz * sideZ;
+      // Сторону обхода выбираем один раз и держим, пока сосед рядом: смена знака
+      // по lat при пересечении линии движения заставляла крокодила метаться.
+      // Если сосед ещё не сбоку, сторону задаёт номер крокодила (детерминированно).
+      if (this.steerSide === 0) {
+        this.steerSide = Math.abs(lat) > 0.35 ? (lat > 0 ? -1 : 1) : ((this.id || 0) % 2 === 0 ? 1 : -1);
+      }
+      const sign = this.steerSide;
+      const near = clamp(1 - (od - clear * 0.55) / (clear * 0.45 + range), 0, 1);
+      const ahead = clamp(1 - along / (clear + range), 0, 1);
+      const push = (0.35 + 0.9 * near) * (0.4 + 0.6 * ahead);
+      ax += sideX * sign * push;
+      az += sideZ * sign * push;
+      // Совсем близко: мягко отходим и от самого соседа
+      if (od < clear * 0.85) {
+        const rep = ((clear * 0.85 - od) / (clear * 0.85)) * 0.9;
+        ax -= (ox / od) * rep;
+        az -= (oz / od) * rep;
+      }
+    }
+    if (!any) this.steerSide = 0;
+    const l = Math.hypot(ax, az) || 1;
+    return [ax / l, az / l];
+  }
+
+  /**
    * Выбрать достижимую точку для неторопливой прогулки: не в пруду, не за
-   * границей вольера, не рядом с героем и с прямой дорогой без пруда.
+   * границей вольера, не рядом с героем, не на месте другого крокодила и с
+   * прямой дорогой без пруда.
    * Возвращает null, если вокруг всё занято (тогда крокодил просто отдыхает).
    */
-  pickRoamTarget(avoidX = null, avoidZ = null, avoidR = 0) {
+  pickRoamTarget(avoidX = null, avoidZ = null, avoidR = 0, crocs = null) {
     const minPool = POOL.r + 1.5;
     const maxR = ARENA.crocBound - 0.8;
     for (let k = 0; k < 18; k++) {
@@ -1120,6 +1181,18 @@ export class Crocodile {
       if (Math.hypot(tx, tz) > maxR) continue;
       // Не идём в сторону героя
       if (avoidX != null && Math.hypot(tx - avoidX, tz - avoidZ) < avoidR) continue;
+      // Не выбираем цель вплотную к другому крокодилу: иначе двое сходятся
+      // в одной точке и начинают толкаться
+      if (crocs) {
+        let busy = false;
+        for (const o of crocs) {
+          if (o === this || o.inPool || o.state === 'dive' || o.state === 'swim') continue;
+          if (o.root && o.root.visible === false) continue;
+          const clr = ((this.worldScale + (o.worldScale || 0.8)) / 2) * 2.35 + 0.7;
+          if (Math.hypot(tx - o.x, tz - o.z) < clr) { busy = true; break; }
+        }
+        if (busy) continue;
+      }
       // Прямой путь до цели не должен проходить через пруд
       let blocked = false;
       for (let s = 1; s <= 4; s++) {
@@ -1319,7 +1392,8 @@ export class Crocodile {
         if (Math.cos(wrapAngle(wantYaw - this.yaw)) > 0.15) {
           const nx = wdx / wd;
           const nz = wdz / wd;
-          let [dirX, dirZ] = this.avoidPool(nx, nz);
+          let [dirX, dirZ] = this.avoidPool(nx, nz, Math.min(1.7, wd));
+          [dirX, dirZ] = this.steerAroundCrocs(dirX, dirZ, ctx.crocs, 0.9);
           const beforeX = this.x;
           const beforeZ = this.z;
           this.x += dirX * this.patrolSpeed * dt;
@@ -1395,11 +1469,14 @@ export class Crocodile {
               // забор и «шагал на месте», пытаясь дойти туда, куда пройти нельзя
               const onLandPlayer = playerActive ? px : null;
               const onLandPlayerZ = playerActive ? pz : null;
-              const tgt = this.pickRoamTarget(onLandPlayer, onLandPlayerZ, 3.2);
+              const tgt = this.pickRoamTarget(onLandPlayer, onLandPlayerZ, 3.2, ctx.crocs);
               if (tgt) {
                 this.roamX = tgt.x;
                 this.roamZ = tgt.z;
                 this.roamStuck = 0;
+                this.roamStillT = 0;
+                this.roamEndX = null;
+                this.roamEndZ = null;
               } else {
                 // Пройти некуда — отдыхает на месте, без шагов на месте
                 this.roamT = rand(1.0, 2.2);
@@ -1414,40 +1491,72 @@ export class Crocodile {
               this.roamX = null;
               this.roamZ = null;
               this.roamT = rand(2.0, 6.0);
+              this.roamStillT = 0;
+              this.roamEndX = null;
+              this.roamEndZ = null;
             } else {
               const wantYaw = Math.atan2(rdx, rdz);
               this.yaw = turnToward(this.yaw, wantYaw, 0.85 * dt);
               if (Math.cos(wrapAngle(wantYaw - this.yaw)) > 0.25) {
+                const prevEndX = this.roamEndX;
+                const prevEndZ = this.roamEndZ;
                 const nx = rdx / rd;
                 const nz = rdz / rd;
-                let [dirX, dirZ] = this.avoidPool(nx, nz);
+                let [dirX, dirZ] = this.avoidPool(nx, nz, Math.min(1.7, rd));
+                [dirX, dirZ] = this.steerAroundCrocs(dirX, dirZ, ctx.crocs, 0.9);
                 const beforeX = this.x;
                 const beforeZ = this.z;
                 this.x += dirX * 0.55 * dt;
                 this.z += dirZ * 0.55 * dt;
                 this.clampLand(false);
+                // Реальное продвижение с прошлого кадра ходьбы: если крокодил «шагает»,
+                // а его сносит назад расталкиванием или соседом, это шаг на месте —
+                // бросаем цель, а не топчемся до бесконечности
+                if (prevEndX != null) {
+                  const net = Math.hypot(this.x - prevEndX, this.z - prevEndZ);
+                  if (net < 0.002) this.roamStillT += dt; else this.roamStillT = 0;
+                }
+                this.roamEndX = this.x;
+                this.roamEndZ = this.z;
                 // Насколько реально продвинулся к цели (обход пруда и забор могут всё съесть)
                 const stepX = this.x - beforeX;
                 const stepZ = this.z - beforeZ;
                 const along = stepX * nx + stepZ * nz;
                 const stepLen = 0.55 * dt;
-                if (along > stepLen * 0.25) {
-                  this.walkPhase += dt * 3.2;
-                  this.moving = true;
-                  this.roamStuck = 0;
-                } else {
-                  // Шаги съедены границей или прудом — не дёргаем лапами понапрасну
-                  this.roamStuck += dt;
-                }
-                // Застрял: цель недостижима, бросаем её и спокойно отдыхаем
-                if (this.roamStuck > 0.8) {
+                if (this.roamStillT > 0.4) {
+                  // Топчется на месте: отдыхаем и позже выберем новую цель
                   this.roamX = null;
                   this.roamZ = null;
-                  this.roamT = rand(1.5, 3.5);
+                  this.roamT = rand(1.0, 2.5);
+                  this.roamStillT = 0;
+                  this.roamEndX = null;
+                  this.roamEndZ = null;
                   this.roamStuck = 0;
+                } else {
+                  if (along > stepLen * 0.25) {
+                    this.walkPhase += dt * 3.2;
+                    this.moving = true;
+                    this.roamStuck = 0;
+                  } else {
+                    // Шаги съедены границей или прудом — не дёргаем лапами понапрасну
+                    this.roamStuck += dt;
+                  }
+                  // Застрял: цель недостижима, бросаем её и спокойно отдыхаем
+                  if (this.roamStuck > 0.8) {
+                    this.roamX = null;
+                    this.roamZ = null;
+                    this.roamT = rand(1.5, 3.5);
+                    this.roamStuck = 0;
+                    this.roamStillT = 0;
+                    this.roamEndX = null;
+                    this.roamEndZ = null;
+                  }
                 }
               } else {
                 // Разворачивается на месте — это ещё не ходьба
+                this.roamEndX = null;
+                this.roamEndZ = null;
+                this.roamStillT = 0;
                 this.roamStuck = Math.max(0, this.roamStuck - dt * 0.5);
               }
             }
@@ -1533,6 +1642,7 @@ export class Crocodile {
               let dirX = dx / dist;
               let dirZ = dz / dist;
               [dirX, dirZ] = this.avoidPool(dirX, dirZ);
+              [dirX, dirZ] = this.steerAroundCrocs(dirX, dirZ, ctx.crocs, 0.7);
               this.x += dirX * this.chaseSpeed * dt;
               this.z += dirZ * this.chaseSpeed * dt;
               this.walkPhase += dt * 5.6;

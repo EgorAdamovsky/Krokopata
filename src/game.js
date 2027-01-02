@@ -3696,7 +3696,7 @@ export class Game {
           this._deathTarget.x = f.x;
           this._deathTarget.z = f.z;
         }
-        c.update(dt, { playerPos: this._deathTarget, playerActive: chasing });
+        c.update(dt, { playerPos: this._deathTarget, playerActive: chasing, crocs: this.crocs });
         c.clampLand(false);
       } else if (c._deathFeed && feedOn) {
         // Бежит за телом (даже пока герой скачет), встаёт мордой и с выпадом вцепляется.
@@ -3704,15 +3704,16 @@ export class Game {
         this._deathFeedTarget.x = p.x;
         this._deathFeedTarget.z = p.z;
         if (c.attackCooldown > FEED_COOLDOWN) c.attackCooldown = FEED_COOLDOWN;
-        c.update(dt, { playerPos: this._deathFeedTarget, playerActive: true });
+        c.update(dt, { playerPos: this._deathFeedTarget, playerActive: true, crocs: this.crocs });
         c.clampLand(false);
         const bitNow = c.state === 'lunge' && c.biteResolved;
         if (bitNow && !c._deathBit && p.hitT < 0 && this.deathT > KNOCK_AIR + 0.04) this.tearDeathPart(c);
         c._deathBit = bitNow;
       } else {
-        c.update(dt, { playerPos: p, playerActive: false });
+        c.update(dt, { playerPos: p, playerActive: false, crocs: this.crocs });
       }
     }
+    this.separateCrocs();
     // Части в пасти: держатся в челюстях, затем проглатываются (eat 0 -> 1)
     if (this.deathParts.length) {
       if (!this._deathMouth) this._deathMouth = new THREE.Vector3();
@@ -6540,6 +6541,9 @@ export class Game {
         c.startFlee();
       }
     }
+    // Расталкиваем крокодилов во всех режимах (титул, ролик, перелаз, игра),
+    // а не только в игре: иначе на фоне меню и в катсценах они налезают друг на друга
+    this.separateCrocs();
   }
 
   separatePlayerFromCrocs() {
@@ -6577,21 +6581,30 @@ export class Game {
   }
 
   separateCrocs() {
-    for (let i = 0; i < this.crocs.length; i++) {
-      const a = this.crocs[i];
-      if (a.inPool || a.state === 'swim' || a.state === 'dive') continue;
-      for (let j = i + 1; j < this.crocs.length; j++) {
-        const b = this.crocs[j];
-        if (b.inPool || b.state === 'swim' || b.state === 'dive') continue;
-        let dx = b.x - a.x;
-        let dz = b.z - a.z;
-        let d = Math.hypot(dx, dz);
-        const minD = 2.35 * ((a.worldScale + b.worldScale) / (2 * 0.8));
-        if (d < minD) {
+    // Несколько проходов: за один проход пары сдвигаются навстречу друг другу
+    // и могут снова сблизиться с третьим, поэтому доводим до полного разноса.
+    // Направление при полном совпадении центров детерминированное (от номеров пары),
+    // а не случайное каждый кадр — иначе крокодилы дрожали бы на месте.
+    const alive = (c) => !c.inPool && c.state !== 'swim' && c.state !== 'dive' && !(c.root && c.root.visible === false);
+    const passes = 4;
+    for (let pass = 0; pass < passes; pass++) {
+      let moved = false;
+      for (let i = 0; i < this.crocs.length; i++) {
+        const a = this.crocs[i];
+        if (!alive(a)) continue;
+        for (let j = i + 1; j < this.crocs.length; j++) {
+          const b = this.crocs[j];
+          if (!alive(b)) continue;
+          let dx = b.x - a.x;
+          let dz = b.z - a.z;
+          let d = Math.hypot(dx, dz);
+          const minD = 2.35 * ((a.worldScale + b.worldScale) / (2 * 0.8));
+          if (d >= minD - 1e-4) continue;
           if (d < 0.001) {
-            dx = rand(-1, 1);
-            dz = rand(-1, 1);
-            d = Math.hypot(dx, dz) || 1;
+            const ang = ((i + 1) * 2.399963 + (j + 1) * 1.618034) % (Math.PI * 2);
+            dx = Math.cos(ang);
+            dz = Math.sin(ang);
+            d = 1;
           }
           const push = (minD - d) * 0.5;
           dx /= d;
@@ -6600,12 +6613,14 @@ export class Game {
           a.z -= dz * push;
           b.x += dx * push;
           b.z += dz * push;
+          moved = true;
         }
       }
-    }
-    for (const c of this.crocs) {
-      if (c.inPool || c.state === 'swim' || c.state === 'dive') continue;
-      c.clampLand(c.state === 'flee');
+      for (const c of this.crocs) {
+        if (!alive(c)) continue;
+        c.clampLand(c.state === 'flee');
+      }
+      if (!moved) break;
     }
   }
 
@@ -7087,11 +7102,9 @@ export class Game {
   }
 
   updateTitle(dt) {
-    const far = { x: 0, z: 90 };
-    for (const c of this.crocs) {
-      if (c.root && c.root.visible === false) continue;
-      c.update(dt, { playerPos: far, playerActive: false });
-    }
+    // Те же правила жизни стаи, что и в игре, но без агро: крокодилы бродят,
+    // обходят друг друга и не налезают один на другого
+    this.updateCrocs(dt, false);
     // Пасхалка: цепочка взрывов крокодилов. После неё на песке остаются кратеры,
     // крокодилы не возвращаются, а музыка не играет до выхода с титула
     const b = this.titleBoom;

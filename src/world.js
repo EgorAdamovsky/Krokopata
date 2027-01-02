@@ -2820,8 +2820,8 @@ export function buildWorld(scene, renderer) {
     scene.add(g);
   }
 
-  // Мостик к пруду: простой дощатый настил на сваях прямо по оси пруда —
-  // от берега в воду, только доски, сваи и ступеньки, без перил и верёвок
+  // Мостик к пруду: неаккуратный, давно не чиненный дощатый настил на сваях прямо
+  // по оси пруда — от берега в воду. Только доски, сваи и ступеньки, без перил и верёвок.
   {
     // Ось мостика строго радиальная (0 — от вольера к центру пруда), в створе прохода
     // между камнями: раньше мостик стоял под углом 0.36 рад и выглядел косым
@@ -2833,86 +2833,142 @@ export function buildWorld(scene, renderer) {
     g.position.set(POOL.x + start.x, 0.34, POOL.z + start.z);
     // Локальная ось +z смотрит от берега к центру пруда
     g.rotation.y = jettyA + Math.PI;
-    const addBox = (w, h, d, x, y, z, mat) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-      m.position.set(x, y, z);
-      m.castShadow = true;
-      g.add(m);
-      return m;
-    };
-    const deckLen = 4.3;
-    const deckW = 1.52;
-    // Сваи с поперечными балками: все на одной высоте, по центру под настилом
-    const pileZ = [0.35, 1.75, 3.15, 4.15];
-    for (const z of pileZ) {
-      addBox(1.46, 0.09, 0.12, 0, -0.075, z, pWoodDark);
-      for (const sx of [-0.6, 0.6]) {
-        const pile = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.1, 1.9, 7), pWoodDark);
-        pile.position.set(sx, -1.05, z);
-        pile.castShadow = true;
-        g.add(pile);
-      }
-    }
-    // Два продольных лежня под настилом: заподлицо с передним и задним краем досок
-    for (const sx of [-0.56, 0.56]) {
-      addBox(0.11, 0.15, deckLen, sx, -0.15, deckLen / 2, pWoodDark);
-    }
-    // Настил: 14 досок поперёк без щелей и перепада по высоте, порода чередуется.
-    // Мостик чуть потрёпанный: доски еле заметно перекошены (поворот в плоскости и лёгкий
-    // перекос по ширине), местами выцвели и потёрты, но все лежат на одном уровне.
-    const planks = 14;
-    const plankD = 0.295;
-    const firstZ = plankD / 2 + 0.01;
-    const pitch = (deckLen - 0.02 - plankD) / (planks - 1);
     // Детерминированный «шум» по номеру доски: мостик выглядит одинаково при каждом запуске
     const wearHash = (i, k) => {
       const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453;
       return x - Math.floor(x);
     };
+    // Каждая деталь помечена pierPart: по этой метке автотесты TRUTH разбирают мостик,
+    // не завися от того, насколько неровными стали размеры досок и ступенек
+    const addBox = (w, h, d, x, y, z, mat, opts = {}) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.position.set(x, y, z);
+      if (opts.rx) m.rotation.x = opts.rx;
+      if (opts.ry) m.rotation.y = opts.ry;
+      if (opts.rz) m.rotation.z = opts.rz;
+      m.castShadow = true;
+      if (opts.part) m.userData.pierPart = opts.part;
+      if (opts.plankIndex != null) m.userData.plankIndex = opts.plankIndex;
+      if (opts.plankWidth != null) m.userData.plankWidth = opts.plankWidth;
+      g.add(m);
+      return m;
+    };
+    const deckLen = 4.3;
+    const deckW = 1.52;
+    // Сваи с поперечными балками: под настилом, местами чуть перекошены и разъехались,
+    // но все ниже досок и не выше настила
+    const pileZ = [0.35, 1.75, 3.15, 4.15];
+    for (let pi = 0; pi < pileZ.length; pi++) {
+      const z = pileZ[pi] + (wearHash(pi, 7) - 0.5) * 0.05;
+      addBox(1.46, 0.09, 0.12, (wearHash(pi, 8) - 0.5) * 0.04, -0.075, z, pWoodDark, {
+        part: 'beam', rz: (wearHash(pi, 9) - 0.5) * 0.035,
+      });
+      for (let si = 0; si < 2; si++) {
+        const sx = si ? 0.6 : -0.6;
+        const pile = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.1, 1.9, 7), pWoodDark);
+        pile.position.set(sx + (wearHash(pi, 10 + si) - 0.5) * 0.05, -1.05, z + (wearHash(pi, 12 + si) - 0.5) * 0.03);
+        // Одна из свай заметно подгнила и накренилась
+        pile.rotation.z = (pi === 2 && si === 1) ? 0.08 : (wearHash(pi, 14 + si) - 0.5) * 0.03;
+        pile.rotation.x = (wearHash(pi, 16 + si) - 0.5) * 0.02;
+        pile.castShadow = true;
+        pile.userData.pierPart = 'pile';
+        g.add(pile);
+      }
+    }
+    // Два продольных лежня под настилом: чуть разной высоты и с небольшим перекосом
+    for (let bi = 0; bi < 2; bi++) {
+      const sx = bi ? 0.56 : -0.56;
+      addBox(0.11, 0.15, deckLen, sx, -0.152 + (wearHash(bi, 21) - 0.5) * 0.012, deckLen / 2, pWoodDark, {
+        part: 'beam', ry: (wearHash(bi, 22) - 0.5) * 0.012,
+      });
+    }
+    // Настил: 14 досок поперёк. Мостик раздолбанный: доски разной длины, оттенка и высоты,
+    // сбиты со своих мест, заметно перекошены, между ними гуляют щели; пара досок короче
+    // и съехала в сторону — край настила рваный. При этом щели не шире ладони, а настил
+    // остаётся непрерывным по оси прохода (без провалов и дыр на пути).
+    const planks = 14;
+    const plankD = 0.295;
+    const firstZ = plankD / 2 + 0.01;
+    const pitch = (deckLen - 0.02 - plankD) / (planks - 1);
     const plankSlots = [];
+    // Особые доски: короче и сдвинуты в сторону (край рваный), плюс пара сбитых
+    const shortBoards = { 3: { w: 1.36, x: 0.09 }, 5: { w: 1.28, x: -0.12 }, 8: { w: 1.44, x: 0.05 }, 11: { w: 1.38, x: -0.08 } };
     for (let i = 0; i < planks; i++) {
       const w = wearHash(i, 4);
-      const mat = w < 0.22 ? pWoodWorn : w < 0.4 ? pWoodGrey : i % 2 ? pWood : pWoodDark;
-      // Лёгкая выработка по краю доски: зазор чуть больше, но не щель
-      const cut = 0.006 * wearHash(i, 1);
-      const z = firstZ + i * pitch;
-      const m = addBox(deckW, 0.06, plankD - cut, 0, 0, z, mat);
-      // Чуть перекошенные доски: поворот вокруг вертикали и маленький крен по ширине
-      m.rotation.y = (wearHash(i, 2) - 0.5) * 0.012;
-      m.rotation.z = (wearHash(i, 3) - 0.5) * 0.014;
-      plankSlots.push({ z, mat, rotY: m.rotation.y });
+      const mat = w < 0.28 ? pWoodWorn : w < 0.52 ? pWoodGrey : i % 2 ? pWood : pWoodDark;
+      // Выработка/щель: от узкой до широкой, но настил проходим
+      const cut = 0.008 + 0.054 * Math.pow(wearHash(i, 1), 1.25);
+      const z = firstZ + i * pitch + (wearHash(i, 5) - 0.5) * 0.012;
+      const sb = shortBoards[i];
+      const pw = sb ? sb.w : deckW;
+      const px = sb ? sb.x : (wearHash(i, 6) - 0.5) * 0.05;
+      const py = (wearHash(i, 7) - 0.5) * 0.012;
+      const ry = (wearHash(i, 2) - 0.5) * 0.11;
+      const rz = (wearHash(i, 3) - 0.5) * 0.085;
+      const m = addBox(pw, 0.06, plankD - cut, px, py, z, mat, {
+        part: 'plank', plankIndex: i, plankWidth: pw, ry, rz,
+      });
+      plankSlots.push({ x: px, y: py, z, w: pw, rotY: ry, rotZ: rz, halfW: pw / 2, mat, index: i });
     }
-    // Потёртости: тонкие выцветшие полосы на поверхности досок, не выше настила
+    // Точка на поверхности доски по локальным (вдоль доски, вдоль настила) координатам.
+    // Учитываем перекос доски вокруг z: накладки ложатся вровень с наклонной поверхностью,
+    // а не висят в воздухе над приподнятым краем и не тонут в опущенном.
+    const onPlank = (s, lx, lz, yOff) => {
+      const cos = Math.cos(s.rotY), sin = Math.sin(s.rotY);
+      return {
+        x: s.x + lx * cos + lz * sin,
+        y: s.y + 0.03 * Math.cos(s.rotZ) + lx * Math.sin(s.rotZ) + yOff,
+        z: s.z - lx * sin + lz * cos,
+      };
+    };
+    // Потёртости, трещины, сколы и заплаты: тонкие накладки вровень с настилом, не выше досок
+    // (тонкие выцветшие полосы — потёртости)
     const wearPatches = [
-      [2, -0.32, 0.44, 0.065, pWoodWorn],
-      [4, 0.26, 0.52, 0.055, pWoodGrey],
-      [7, -0.42, 0.34, 0.06, pWoodGrey],
-      [9, 0.36, 0.48, 0.075, pWoodWorn],
-      [11, -0.2, 0.4, 0.05, pWoodGrey],
-      [12, 0.44, 0.3, 0.06, pWoodWorn],
+      [2, -0.32, 0.44, 0.075, pWoodWorn],
+      [4, 0.26, 0.52, 0.065, pWoodGrey],
+      [6, -0.16, 0.5, 0.07, pWoodWorn],
+      [7, -0.42, 0.34, 0.07, pWoodGrey],
+      [9, 0.34, 0.48, 0.08, pWoodWorn],
+      [10, -0.05, 0.36, 0.06, pWoodGrey],
+      [12, 0.4, 0.3, 0.07, pWoodWorn],
     ];
-    for (const [slot, px, pw, pd, pm] of wearPatches) {
+    for (const [slot, lx, lw, ld, pm] of wearPatches) {
       const s = plankSlots[slot];
-      const m = addBox(pw, 0.004, pd, px, 0.028, s.z - pd * 0.35, pm);
-      m.rotation.y = s.rotY;
+      const pos = onPlank(s, lx, (wearHash(slot, 30) - 0.5) * 0.08, 0.001);
+      addBox(lw, 0.004, ld, pos.x, pos.y, pos.z, pm, { part: 'wear', ry: s.rotY });
     }
-    // Сколы на краях двух досок: тёмные выщерблины вровень с настилом
-    for (const [slot, side] of [[3, -1], [10, 1], [6, 1]]) {
+    // Трещины вдоль досок: узкие тёмные полосы
+    const cracks = [
+      [1, 0.18, 0.022, 0.34], [4, -0.34, 0.028, 0.28], [8, 0.1, 0.024, 0.36], [12, -0.22, 0.03, 0.3],
+    ];
+    for (const [slot, lx, lw, ld] of cracks) {
       const s = plankSlots[slot];
-      const m = addBox(0.13, 0.004, 0.075, side * (deckW / 2 - 0.085), 0.028, s.z + 0.06 * side, pWoodDark);
-      m.rotation.y = s.rotY;
+      const pos = onPlank(s, lx, 0, 0.001);
+      addBox(lw, 0.004, ld, pos.x, pos.y, pos.z, pWoodDark, { part: 'wear', ry: s.rotY });
     }
-    // Две ступеньки с песка на настил: вплотную друг к другу и к передней доске,
-    // по высоте делят подъём на три равных шага; верхняя тоже слегка выцвела
-    addBox(1.34, 0.06, 0.3, 0, -0.143, -0.16, pWoodWorn);
-    addBox(1.34, 0.06, 0.3, 0, -0.257, -0.47, pWoodDark);
+    // Сколы на краях досок: тёмные выщерблины, местами сдвинуты от края
+    for (const [slot, side, lx] of [[3, 1, 0.56], [6, -1, -0.66], [10, 1, 0.66], [13, -1, -0.58]]) {
+      const s = plankSlots[slot];
+      const pos = onPlank(s, side * lx, 0.05 * side, 0.001);
+      addBox(0.14, 0.004, 0.08, pos.x, pos.y, pos.z, pWoodDark, { part: 'wear', ry: s.rotY });
+    }
+    // Две грубые заплаты поверх старых досок: широкие дощечки другого оттенка
+    for (const [slot, lx, lz, lw, ld, pm] of [[5, 0.22, 0.03, 0.24, 0.19, pWoodWorn], [11, -0.3, -0.02, 0.3, 0.17, pWoodDark]]) {
+      const s = plankSlots[slot];
+      const pos = onPlank(s, lx, lz, 0.0015);
+      addBox(lw, 0.004, ld, pos.x, pos.y, pos.z, pm, { part: 'wear', ry: s.rotY });
+    }
+    // Две ступеньки с песка на настил: слегка разъехались и покосились, по высоте делят
+    // подъём на три почти равных шага; верхняя выцвела, нижняя потемнела
+    addBox(1.3, 0.06, 0.3, 0.025, -0.143, -0.16, pWoodWorn, { part: 'step', ry: 0.028, rz: -0.014 });
+    addBox(1.36, 0.06, 0.3, -0.02, -0.257, -0.47, pWoodDark, { part: 'step', ry: -0.022, rz: 0.012 });
     // Опорные бруски под ступеньками, чтобы они не висели в воздухе
     for (const sx of [-0.52, 0.52]) {
-      addBox(0.09, 0.3, 0.09, sx, -0.34, -0.16, pWoodDark);
-      addBox(0.09, 0.19, 0.09, sx, -0.4, -0.47, pWoodDark);
+      addBox(0.09, 0.3, 0.09, sx, -0.34, -0.16, pWoodDark, { part: 'brace' });
+      addBox(0.09, 0.19, 0.09, sx, -0.4, -0.47, pWoodDark, { part: 'brace' });
     }
-    // Торцевая планка по краю настила у воды: закрывает торцы досок и держит ровную линию
-    addBox(deckW, 0.05, 0.07, 0, -0.01, deckLen + 0.02, pWoodDark);
+    // Торцевая планка у воды: сбита и перекошена, торцы досок выступают из-под неё
+    addBox(deckW - 0.1, 0.05, 0.07, 0.03, -0.012, deckLen + 0.03, pWoodDark, { part: 'end', ry: 0.04, rz: -0.025 });
     scene.add(g);
     world.pier = g;
   }

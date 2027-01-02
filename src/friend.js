@@ -260,15 +260,26 @@ function makeArm(side, sleeve, cuff, hand, gloveCuff) {
   wrist.name = tag + 'Wrist';
   wrist.position.set(0, -0.24, 0);
   wrist.add(taper(0.105, 0.095, 0.09, 0.085, 0.105, hand, 0, -0.05, 0));
-  // Четыре пальца и большой палец отдельными блоками: кисть читается как сжатая ладонь
+  // Четыре пальца и большой палец — на отдельных шарнирах у основания кисти:
+  // кисть может сжиматься в кулак, раскрываться и шевелиться (селфи, перелаз, хват черенка)
+  const fingers = [];
   for (let i = 0; i < 4; i++) {
     const x = -0.033 + i * 0.022;
-    wrist.add(box(0.019, 0.07, 0.09, hand, x, -0.132, -0.004));
+    const fg = new THREE.Group();
+    fg.name = tag + 'Finger' + i;
+    fg.position.set(x, -0.098, -0.004);
+    fg.add(box(0.019, 0.07, 0.09, hand, 0, -0.034, 0));
+    wrist.add(fg);
+    fingers.push(fg);
   }
-  wrist.add(box(0.034, 0.062, 0.05, hand, -side * 0.062, -0.06, -0.025));
+  const thumb = new THREE.Group();
+  thumb.name = tag + 'Thumb';
+  thumb.position.set(-side * 0.045, -0.04, -0.022);
+  thumb.add(box(0.034, 0.062, 0.05, hand, -side * 0.017, -0.022, -0.003));
+  wrist.add(thumb);
   elbow.add(wrist);
   shoulder.add(elbow);
-  return { shoulder, elbow, wrist, hand: wrist, L1, L2 };
+  return { shoulder, elbow, wrist, hand: wrist, L1, L2, fingers, thumb };
 }
 
 // Двухзвенная IK: ставит ладонь в target (координаты корпуса), локоть отводит в сторону полюса.

@@ -893,6 +893,27 @@ export function createHeroAnimator(rig) {
     armR.wrist.quaternion.slerp(_ragIdQ, armK);
   };
 
+  // Живые пальцы: сгибаются на curl, разводятся на spread и всё время слегка
+  // перебирают фалангами, чтобы кисть не выглядела отлитым куском.
+  const poseFingers = (arm, curl, spread, t, sign) => {
+    const fs = arm.fingers;
+    if (!fs || !fs.length) return;
+    for (let i = 0; i < fs.length; i++) {
+      const f = fs[i];
+      const wave = Math.sin(t * 3.4 + i * 0.85 + sign * 1.2);
+      const wave2 = Math.sin(t * 5.1 + i * 1.7 - sign * 0.6);
+      f.rotation.x = curl + 0.12 * wave * (0.4 + 0.6 * Math.abs(curl));
+      f.rotation.z = spread * ((i - 1.5) * 0.11) + 0.04 * wave2;
+      f.rotation.y = 0.06 * wave2 * (0.3 + spread);
+    }
+    if (arm.thumb) {
+      const th = arm.thumb;
+      const tw = Math.sin(t * 2.9 + sign * 0.9);
+      th.rotation.x = 0.45 * curl + 0.22 * tw;
+      th.rotation.z = sign * (0.35 + 0.5 * spread) + 0.12 * Math.sin(t * 4.1 + sign);
+    }
+  };
+
   const anim = {
     reset() {
       restoreChunks();
@@ -1803,6 +1824,39 @@ export function createHeroAnimator(rig) {
         armL.elbow.quaternion.slerp(_avIkE, 1 - railW);
         armL.wrist.quaternion.slerp(_avIkW, 1 - railW);
       }
+      // Перелаз в «Фото»: лопаты в руках нет, поэтому правая рука не держит пустоту,
+      // а тоже хватается за жердь правее левой и подтягивает тело, а затем уходит
+      // в сторону для баланса. Обычно правая рука в это время держит черенок лопаты.
+      if (climbing && st.selfieMode) {
+        if (railW > 0.002) {
+          _avIkS.copy(armR.shoulder.quaternion);
+          _avIkE.copy(armR.elbow.quaternion);
+          _avIkW.copy(armR.wrist.quaternion);
+          railPoint(st.x + 0.2, _ikRail);
+          _avRootPos.set(st.x, pyClimb, st.z);
+          _avRootQ.setFromEuler(_avEuler.set(0, st.yaw + rootYawClimb, rootRollClimb, 'YXZ'));
+          _avRailAxis.set(-_ikRail.z, 0, _ikRail.x).normalize();
+          _avRailAxis.applyQuaternion(_ikTmpQ.copy(_avRootQ).invert());
+          _avRailAxis.applyQuaternion(_ikTmpQ.copy(upper.quaternion).invert());
+          worldToUpper(_ikRail.x, _ikRail.y, _ikRail.z, _avRootPos, _avRootQ, 0.82, upper.quaternion, _ikRail);
+          solveArm(armR, _ikRail, 1.0, -0.6, 0.35, _avRailAxis);
+          armR.shoulder.quaternion.slerp(_avIkS, 1 - railW);
+          armR.elbow.quaternion.slerp(_avIkE, 1 - railW);
+          armR.wrist.quaternion.slerp(_avIkW, 1 - railW);
+        }
+        if (balW > 0.002) {
+          _avIkS.copy(armR.shoulder.quaternion);
+          _avIkE.copy(armR.elbow.quaternion);
+          _avIkW.copy(armR.wrist.quaternion);
+          _avEuler.set(-0.28 + 0.12 * cTuck, 0, 0.6 + 0.42 * cOver - 0.16 * cLand);
+          _avProcS.setFromEuler(_avEuler);
+          _avEuler.set(0.58 + 0.3 * cOver, 0, 0);
+          _avProcE.setFromEuler(_avEuler);
+          armR.shoulder.quaternion.slerp(_avProcS, balW);
+          armR.elbow.quaternion.slerp(_avProcE, balW);
+          armR.wrist.quaternion.slerp(_avIdQ, balW);
+        }
+      }
       if (climbing && balW > 0.002) {
         // Свободная рука отведена в сторону-назад и чуть согнута в локте, как у бегуна на вираже
         _avEuler.set(-0.3 + 0.12 * cTuck, 0, -0.62 - 0.42 * cOver + 0.16 * cLand);
@@ -1888,7 +1942,9 @@ export function createHeroAnimator(rig) {
       // со стороны это читалось как бег с лопатой. Даём рукам свободный беговой мах,
       // в противофазе ногам, с лёгким сгибом локтей; вес плавный (selfieFreeCur), а поза
       // селфи ниже (sk²) сама перекроет руки, когда герой встанет в кадр.
-      const selfieFreeTgt = st.selfieMode ? clamp(1 - (st.selfieK || 0), 0, 1) : 0;
+      // На перелазе в «Фото» свободный беговой мах не должен перебивать хват за жердь
+      // и баланс: руки работают по-новому, поэтому вес маха там гасится до нуля
+      const selfieFreeTgt = st.selfieMode && !climbing ? clamp(1 - (st.selfieK || 0), 0, 1) : 0;
       selfieFreeCur += (selfieFreeTgt - selfieFreeCur) * (1 - Math.exp(-stepDt * 9));
       if (Math.abs(selfieFreeCur - selfieFreeTgt) < 0.002) selfieFreeCur = selfieFreeTgt;
       if (selfieFreeCur > 0.002) {
@@ -2005,9 +2061,9 @@ export function createHeroAnimator(rig) {
           if (!target) return;
           // Живые руки: кисть не застывает в позе, а чуть дышит и покачивается,
           // цель руки тоже едва заметно гуляет - силуэт не выглядит манекеном
-          const gx = 0.02 * Math.sin(sfTime * 2.3 + sign * 1.3) + 0.008 * Math.sin(sfTime * 5.7 + sign);
-          const gy = 0.016 * Math.sin(sfTime * 1.9 + sign * 0.6);
-          const gz = 0.014 * Math.sin(sfTime * 2.7 + sign * 0.9);
+          const gx = 0.038 * Math.sin(sfTime * 2.3 + sign * 1.3) + 0.014 * Math.sin(sfTime * 5.7 + sign);
+          const gy = 0.032 * Math.sin(sfTime * 1.9 + sign * 0.6) + 0.009 * Math.sin(sfTime * 3.7 + sign * 1.1);
+          const gz = 0.028 * Math.sin(sfTime * 2.7 + sign * 0.9) + 0.009 * Math.sin(sfTime * 4.3 + sign);
           _sfTarget.set(target[0] + gx, target[1] - 0.82 + gy, target[2] + gz).applyQuaternion(_sfInv);
           const p = pole || defPole;
           solveArm(arm, _sfTarget, p[0], p[1], p[2]);
@@ -2020,9 +2076,9 @@ export function createHeroAnimator(rig) {
           arm.elbow.quaternion.slerp(_avIkE, skA);
           // Кисть живая: лёгкое покачивание и поворот ладони в такт позе, а не жёсткий кол
           _avEuler.set(
-            0.16 * Math.sin(sfTime * 2.4 + sign * 0.8) + 0.05 * Math.sin(sfTime * 4.8 + sign * 1.9),
-            0.22 * Math.sin(sfTime * 1.8 + sign * 0.5),
-            sign * (0.12 + 0.14 * Math.sin(sfTime * 2.9 + sign * 0.3)),
+            0.3 * Math.sin(sfTime * 2.4 + sign * 0.8) + 0.1 * Math.sin(sfTime * 4.8 + sign * 1.9),
+            0.34 * Math.sin(sfTime * 1.8 + sign * 0.5),
+            sign * (0.16 + 0.22 * Math.sin(sfTime * 2.9 + sign * 0.3)),
             'XYZ'
           );
           _avProcW.setFromEuler(_avEuler);
@@ -2072,6 +2128,41 @@ export function createHeroAnimator(rig) {
       } else {
         bloodPool.visible = false;
       }
+      // Пальцы: в хвате сжаты (с лёгкой пульсацией), на балансе и в селфи-позе
+      // раскрываются и шевелятся — кисти перестают выглядеть застывшими.
+      let curlL, curlR, spreadL, spreadR;
+      if (st.dead || ragBlend > 0.5) {
+        curlL = curlR = 0.35;
+        spreadL = spreadR = 0.45;
+      } else if (climbing) {
+        const openL = Math.max(0, 1 - railW - balW);
+        curlL = 1.05 * railW + 0.12 * balW + 0.55 * openL;
+        spreadL = 0.85 * balW + 0.25 * openL;
+        if (st.selfieMode) {
+          const openR = Math.max(0, 1 - railW - balW);
+          curlR = 1.05 * railW + 0.12 * balW + 0.55 * openR;
+          spreadR = 0.85 * balW + 0.25 * openR;
+        } else {
+          curlR = 1.0;
+          spreadR = 0;
+        }
+      } else if (st.selfieMode) {
+        const gestureL = 0.42 + 0.34 * Math.sin(time * 2.6 + 0.3);
+        const gestureR = 0.42 + 0.34 * Math.sin(time * 3.0 + 1.7);
+        curlL = 0.3 * (1 - sk) + gestureL * sk;
+        curlR = 0.3 * (1 - sk) + gestureR * sk;
+        spreadL = 0.35 + 0.5 * sk * (0.5 + 0.5 * Math.sin(time * 2.2));
+        spreadR = 0.35 + 0.5 * sk * (0.5 + 0.5 * Math.sin(time * 2.5 + 1.1));
+      } else {
+        const squeeze = 0.06 * Math.sin(time * 6.2);
+        curlL = 1.0 + squeeze;
+        curlR = 1.0 - squeeze * 0.6;
+        spreadL = 0;
+        spreadR = 0;
+      }
+      poseFingers(armL, curlL, spreadL, time, 1);
+      poseFingers(armR, curlR, spreadR, time, -1);
+
       // Рэгдолл рисуется поверх процедурной позы: в полёте и на песке он главный,
       // после несмертельного укуса плавно уступает место стойке за RAG.getUp секунд.
       if (ragBlend > 0) {

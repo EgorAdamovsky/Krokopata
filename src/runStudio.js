@@ -358,6 +358,8 @@ function measureSkySeam(g) {
 }
 
 // Разбор геометрии мостика: доски настила, ступеньки, сваи, высоты и материалы.
+// Детали находятся по метке pierPart, поэтому раздолбанные размеры и перекосы
+// не мешают проверке; для старых сборок без метки остаётся разбор по габаритам.
 function measurePier(g) {
   const pier = g.world && g.world.pier;
   if (!pier) return { error: 'world.pier не задан' };
@@ -376,11 +378,17 @@ function measurePier(g) {
   const planks = [];
   const steps = [];
   const plankColors = new Set();
+  const plankWidths = [];
   let plankTilted = 0;
   let plankWearMax = 0;
+  let plankShort = 0;
+  let plankXMax = 0;
   let wearPatches = 0;
+  let endCrooked = false;
   let piles = 0;
   let pilesBelow = true;
+  let beams = 0;
+  let braces = 0;
   let maxTop = -99;
   let otherTypes = 0;
   let badMaterials = 0;
@@ -393,30 +401,50 @@ function measurePier(g) {
     const type = geo.type || '';
     const p = ch.position;
     const mat = ch.material || {};
+    const part = (ch.userData && ch.userData.pierPart) || '';
     if (mat.map) hasMap = true;
     const col = mat.color ? mat.color.getHex() : -1;
     if (!wood.has(col)) badMaterials++;
     let top = p.y;
     if (type === 'BoxGeometry') {
-      top = p.y + (prm.height || 0) / 2;
       const w = prm.width || 0, h = prm.height || 0, d = prm.depth || 0;
-      if (Math.abs(h - 0.06) < 0.004 && Math.abs(w - 1.52) < 0.004) {
-        planks.push({ x: p.x, y: p.y, z: p.z, d });
+      top = p.y + h / 2;
+      const isPlank = part === 'plank' || (!part && Math.abs(h - 0.06) < 0.004 && Math.abs(w - 1.52) < 0.004);
+      const isStep = part === 'step' || (!part && Math.abs(h - 0.06) < 0.004 && w > 1.25 && w < 1.42);
+      const isWear = part === 'wear' || (!part && Math.abs(h - 0.004) < 0.0012);
+      if (isPlank) {
+        const pw = ch.userData && ch.userData.plankWidth != null ? ch.userData.plankWidth : w;
+        planks.push({
+          x: p.x, y: p.y, z: p.z, d, w: pw,
+          idx: ch.userData && ch.userData.plankIndex != null ? ch.userData.plankIndex : planks.length,
+        });
         plankColors.add(col);
+        plankWidths.push(pw);
+        if (pw < 1.48) plankShort++;
+        if (Math.abs(p.x) > plankXMax) plankXMax = Math.abs(p.x);
         const tilt = Math.hypot(ch.rotation.y || 0, ch.rotation.z || 0);
-        if (tilt > 0.001) plankTilted++;
+        if (tilt > 0.004) plankTilted++;
         if (tilt > plankWearMax) plankWearMax = tilt;
-      } else if (Math.abs(h - 0.06) < 0.004 && Math.abs(w - 1.34) < 0.004) {
-        steps.push({ x: p.x, y: p.y, z: p.z, d });
-      } else if (Math.abs(h - 0.004) < 0.0012 && p.y > 0.02 && p.y + h / 2 <= 0.036) {
-        // Потёртости и сколы на поверхности настила: тонкие деревянные накладки вровень с досками
+        if (deckTop == null || top > deckTop) deckTop = top;
+      } else if (isStep) {
+        steps.push({ x: p.x, y: p.y, z: p.z, d, w, tilt: Math.hypot(ch.rotation.y || 0, ch.rotation.z || 0) });
+      } else if (isWear) {
+        // Потёртости, трещины, сколы и заплаты: тонкие деревянные накладки на досках
+        // (вровень с наклонной поверхностью; за общим верхом следит maxTop)
         wearPatches++;
+      } else if (part === 'beam') {
+        beams++;
+      } else if (part === 'brace') {
+        braces++;
+      } else if (part === 'end') {
+        endCrooked = Math.hypot(ch.rotation.y || 0, ch.rotation.z || 0) > 0.02;
+      } else {
+        otherTypes++;
       }
-      if (Math.abs(h - 0.06) < 0.004 && Math.abs(w - 1.52) < 0.004) deckTop = p.y + h / 2;
     } else if (type === 'CylinderGeometry') {
       const h = prm.height || 0;
       top = p.y + h / 2;
-      if (Math.abs(h - 1.9) < 0.02) {
+      if (part === 'pile' || (!part && Math.abs(h - 1.9) < 0.02)) {
         piles++;
         if (p.y + h / 2 > 0) pilesBelow = false;
       } else {
@@ -429,18 +457,25 @@ function measurePier(g) {
   }
   planks.sort((a, b) => a.z - b.z);
   let plankGapsMax = 0;
+  let plankGapsMin = 99;
   let plankOverlap = false;
   for (let i = 1; i < planks.length; i++) {
     const gap = (planks[i].z - planks[i].d / 2) - (planks[i - 1].z + planks[i - 1].d / 2);
     if (gap > plankGapsMax) plankGapsMax = gap;
+    if (gap < plankGapsMin) plankGapsMin = gap;
     if (gap < -0.002) plankOverlap = true;
   }
   const deckLen = planks.length ? (planks[planks.length - 1].z + planks[planks.length - 1].d / 2) - (planks[0].z - planks[0].d / 2) : 0;
-  const plankLevel = planks.length > 0 && planks.every((pl) => Math.abs(pl.y + 0.03 - (planks[0].y + 0.03)) < 0.001 && Math.abs(pl.x) < 0.001);
+  const plankYs = planks.map((pl) => pl.y);
+  const plankYRange = plankYs.length ? Math.max(...plankYs) - Math.min(...plankYs) : 0;
+  const deckPlankCount = new Set(planks.map((pl) => pl.idx)).size;
+  const plankWidthMin = plankWidths.length ? Math.min(...plankWidths) : 0;
+  const plankWidthMax = plankWidths.length ? Math.max(...plankWidths) : 0;
   steps.sort((a, b) => a.y - b.y);
   let stepGapsMax = 0;
   let stepEven = false;
   let stepRises = [];
+  let stepTiltMax = 0;
   if (steps.length === 2 && planks.length) {
     const firstPlankZ0 = planks[0].z - planks[0].d / 2;
     const gDeck = firstPlankZ0 - (steps[1].z + steps[1].d / 2);
@@ -452,14 +487,140 @@ function measurePier(g) {
     const ground = -pos.y;
     stepRises = [t0 - ground, t1 - t0, tD - t1];
     stepEven = stepRises.every((r) => r > 0.05) && Math.max(...stepRises) - Math.min(...stepRises) <= 0.04;
+    stepTiltMax = Math.max(...steps.map((s) => s.tilt || 0));
   }
   return {
     originOk, axisDot, axisOk,
-    planks: planks.length, plankGapsMax, plankLevel, plankOverlap, deckLen,
+    planks: deckPlankCount, plankParts: planks.length, plankGapsMax, plankGapsMin, plankOverlap, deckLen,
+    plankYRange, plankWidthMin, plankWidthMax, plankShort, plankXMax,
     plankTilted, plankWearMax, plankColors: plankColors.size, wearPatches,
-    steps: steps.length, stepGapsMax, stepEven, stepRises,
-    piles, pilesBelow, maxTop, otherTypes, badMaterials, hasMap,
+    steps: steps.length, stepGapsMax, stepEven, stepRises, stepTiltMax,
+    endCrooked, piles, pilesBelow, beams, braces, maxTop, otherTypes, badMaterials, hasMap,
   };
+}
+
+
+// Замер жизни стаи: смещения, «шаг на месте», налезания друг на друга и дёрганье.
+// Общий для титула и игры, чтобы крокодилы вели себя живо и не толкались в обоих местах.
+function crocTrackStart(g) {
+  const track = (g.crocs || []).map((c) => ({
+    c, x0: c.x, z0: c.z, px: c.x, pz: c.z, lyaw: c.yaw, pdyaw: 0, psl: 0, psx: 0, psz: 0,
+    movingFrames: 0, fakeFrames: 0, path: 0, goalT: 0, maxGoalStill: 0, invalidGoalFrames: 0, reach: 0,
+    hadGoal: false, gx: null, gz: null, arrived: false, yawFlips: 0, reversals: 0,
+  }));
+  return {
+    track,
+    sep: { pairs: 0, badFrames: 0, worstRatio: 1, worstD: Infinity },
+    jit: { frames: 0, yawFlips: 0, reversals: 0 },
+    statesSeen: [],
+  };
+}
+
+function crocTrackTick(st, dt) {
+  const pool = ARENA.pool;
+  const bound = ARENA.crocBound != null ? ARENA.crocBound : 18.2;
+  const alive = (c) => c && !c.inPool && c.state !== 'swim' && c.state !== 'dive' && !(c.root && c.root.visible === false);
+  const tr = st.track || [];
+  for (const t of tr) {
+    const c = t.c;
+    const stepX = c.x - t.px;
+    const stepZ = c.z - t.pz;
+    const step = Math.hypot(stepX, stepZ);
+    t.px = c.x;
+    t.pz = c.z;
+    if (c.state && !st.statesSeen.includes(c.state)) st.statesSeen.push(c.state);
+    // Путь за прогулку: крокодил мог уйти и вернуться на прежнее место —
+    // это тоже «занят своим делом», поэтому считаем пройденный путь, а не только сдвиг
+    t.path += step;
+    if (c.moving) {
+      t.movingFrames++;
+      if (step < 0.0006) t.fakeFrames++;
+    }
+    // Дёрганье: метания направления движения и смены стороны поворота кадр от кадра
+    const dyaw = wrapAngle(c.yaw - t.lyaw);
+    const sig = Math.abs(dyaw) > 0.015;
+    if (alive(c)) {
+      if (sig && Math.abs(t.pdyaw) > 0.015 && Math.sign(dyaw) !== Math.sign(t.pdyaw)) {
+        t.yawFlips++;
+        st.jit.yawFlips++;
+      }
+      // Метание считаем только между соседними кадрами хода: пауза на отдыхе
+      // и следующий маршрут в обратную сторону — это не дрожание
+      if (step > 0.003) {
+        if (t.psl > 0.003) {
+          const dot = (stepX * t.psx + stepZ * t.psz) / (step * t.psl);
+          if (dot < -0.35) {
+            t.reversals++;
+            st.jit.reversals++;
+          }
+        }
+        t.psl = step;
+        t.psx = stepX;
+        t.psz = stepZ;
+      } else {
+        t.psl = 0;
+      }
+      st.jit.frames++;
+    }
+    t.pdyaw = sig ? dyaw : 0;
+    t.lyaw = c.yaw;
+    const hasGoal = c.roamX != null && c.roamZ != null;
+    if (hasGoal) {
+      t.hadGoal = true;
+      if (c.roamX !== t.gx || c.roamZ !== t.gz) {
+        t.gx = c.roamX;
+        t.gz = c.roamZ;
+        t.arrived = false;
+        t.goalT = 0;
+      }
+      const inPool = Math.hypot(c.roamX - pool.x, c.roamZ - pool.z) < pool.r + 0.5;
+      const outBound = Math.hypot(c.roamX, c.roamZ) > bound + 0.01;
+      if (inPool || outBound) t.invalidGoalFrames++;
+      // Залипание считаем только когда крокодил уже смотрит на цель:
+      // разворот на месте — это не «топчется», а подготовка к ходу
+      const want = Math.atan2(c.roamX - c.x, c.roamZ - c.z);
+      const aligned = Math.cos(want - c.yaw) > 0.25;
+      if (!c.moving && aligned) t.goalT += dt; else t.goalT = 0;
+      if (t.goalT > t.maxGoalStill) t.maxGoalStill = t.goalT;
+      // Дошёл до цели: игра бросает её при расстоянии меньше 0.3 м
+      if (!t.arrived && Math.hypot(c.roamX - c.x, c.roamZ - c.z) < 0.36) {
+        t.reach++;
+        t.arrived = true;
+      }
+    } else {
+      t.goalT = 0;
+      t.gx = null;
+      t.gz = null;
+      t.arrived = false;
+    }
+  }
+  // Налезания: попарные расстояния против минимальной дистанции расталкивания
+  const act = tr.map((t) => t.c).filter(alive);
+  for (let i = 0; i < act.length; i++) {
+    for (let j = i + 1; j < act.length; j++) {
+      const a = act[i];
+      const b = act[j];
+      const d = Math.hypot(b.x - a.x, b.z - a.z);
+      const minD = 2.35 * ((a.worldScale + b.worldScale) / (2 * 0.8));
+      const ratio = d / minD;
+      st.sep.pairs++;
+      if (d < st.sep.worstD) st.sep.worstD = d;
+      if (ratio < st.sep.worstRatio) st.sep.worstRatio = ratio;
+      if (ratio < 0.9) st.sep.badFrames++;
+    }
+  }
+}
+
+function crocSepChecks(cr) {
+  const sep = (cr && cr.sep) || { pairs: 0, badFrames: 0, worstRatio: 1, worstD: Infinity };
+  const jit = (cr && cr.jit) || { frames: 0, yawFlips: 0, reversals: 0 };
+  const badShare = sep.pairs ? sep.badFrames / sep.pairs : 0;
+  const sepOk = sep.pairs > 0 && sep.worstRatio >= 0.95 && badShare <= 0.001;
+  const jitOk = jit.frames > 0 && jit.yawFlips <= 2 && jit.reversals <= 2;
+  return [
+    chk('Крокодилы не налезают друг на друга', sepOk, `проверок пар ${sep.pairs}, кадров сближения ${sep.badFrames} (${(badShare * 100).toFixed(2)}%), худшее расстояние ${Number.isFinite(sep.worstD) ? sep.worstD.toFixed(2) + ' м' : '—'} (${Number(sep.worstRatio).toFixed(2)} от нужного)`),
+    chk('Крокодилы не дёргаются: без метаний и дрожи из стороны в сторону', jitOk, `метаний ${jit.reversals}, смен стороны поворота ${jit.yawFlips} на ${jit.frames} кадро-крокодилов`),
+  ];
 }
 
 const SCENARIOS = [
@@ -2310,69 +2471,33 @@ const SCENARIOS = [
   },
   {
     id: 'truth-crocs-roam', group: 'TRUTH', mode: 'normal', ui: 'title',
-    title: 'TRUTH п.5: крокодилы заняты делом и не топчутся на месте',
-    desc: 'На титуле в вольере много крокодилов. За 12 секунд каждый реально переползает на новое место к достижимой цели (не в пруд и не за забор), нет кадров «шага на месте» и залипания дольше 0.8 с, цели иногда достигаются.',
-    view: 'game', dur: 12,
+    title: 'TRUTH п.5: крокодилы заняты делом, не топчутся и не налезают друг на друга',
+    desc: 'На титуле в вольере много крокодилов. За 14 секунд каждый реально переползает на новое место к достижимой цели (не в пруд и не за забор), нет кадров «шага на месте» и залипания дольше 0.8 с, цели иногда достигаются. Попарные расстояния не меньше дистанции расталкивания: крокодилы не влезают друг в друга и не дёргаются кадр от кадра.',
+    view: 'game', dur: 14,
     setup(rs, S) {
       const g = S.game;
       g.toMenu();
-      rs.data.track = (g.crocs || []).map((c) => ({ c, x0: c.x, z0: c.z, px: c.x, pz: c.z, movingFrames: 0, fakeFrames: 0, goalT: 0, maxGoalStill: 0, invalidGoalFrames: 0, reach: 0, hadGoal: false, gx: null, gz: null, arrived: false }));
+      rs.data.cr = crocTrackStart(g);
     },
     tick(rs, dt, S) {
-      const st = rs.data;
-      if (!st.track) return;
-      const pool = ARENA.pool;
-      const bound = ARENA.crocBound != null ? ARENA.crocBound : 18.2;
-      for (const t of st.track) {
-        const c = t.c;
-        const step = Math.hypot(c.x - t.px, c.z - t.pz);
-        t.px = c.x;
-        t.pz = c.z;
-        if (c.moving) {
-          t.movingFrames++;
-          if (step < 0.0006) t.fakeFrames++;
-        }
-        const hasGoal = c.roamX != null && c.roamZ != null;
-        if (hasGoal) {
-          t.hadGoal = true;
-          if (c.roamX !== t.gx || c.roamZ !== t.gz) {
-            t.gx = c.roamX;
-            t.gz = c.roamZ;
-            t.arrived = false;
-            t.goalT = 0;
-          }
-          const inPool = Math.hypot(c.roamX - pool.x, c.roamZ - pool.z) < pool.r + 0.5;
-          const outBound = Math.hypot(c.roamX, c.roamZ) > bound + 0.01;
-          if (inPool || outBound) t.invalidGoalFrames++;
-          // Залипание считаем только когда крокодил уже смотрит на цель:
-          // разворот на месте — это не «топчется», а подготовка к ходу
-          const want = Math.atan2(c.roamX - c.x, c.roamZ - c.z);
-          const aligned = Math.cos(want - c.yaw) > 0.25;
-          if (!c.moving && aligned) t.goalT += dt; else t.goalT = 0;
-          if (t.goalT > t.maxGoalStill) t.maxGoalStill = t.goalT;
-          // Дошёл до цели: игра бросает её при расстоянии меньше 0.3 м
-          if (!t.arrived && Math.hypot(c.roamX - c.x, c.roamZ - c.z) < 0.36) {
-            t.reach++;
-            t.arrived = true;
-          }
-        } else {
-          t.goalT = 0;
-          t.gx = null;
-          t.gz = null;
-          t.arrived = false;
-        }
-      }
+      const cr = rs.data.cr;
+      if (!cr || !cr.track) return;
+      crocTrackTick(cr, dt);
     },
     ended(rs, S) {
-      return rs.t >= 12 || !S.game.crocs || S.game.crocs.length === 0;
+      return rs.t >= 14 || !S.game.crocs || S.game.crocs.length === 0;
     },
     checks(rs) {
-      const tr = rs.data.track || [];
+      const cr = rs.data.cr || {};
+      const tr = cr.track || [];
       const n = tr.length;
       const moved = tr.map((t) => Math.hypot(t.c.x - t.x0, t.c.z - t.z0));
       const minMoved = moved.length ? Math.min(...moved) : 0;
       const maxMoved = moved.length ? Math.max(...moved) : 0;
       const moved08 = moved.filter((m) => m > 0.8).length;
+      const paths = tr.map((t) => t.path || 0);
+      const minPath = paths.length ? Math.min(...paths) : 0;
+      const maxPath = paths.length ? Math.max(...paths) : 0;
       const fake = tr.reduce((s, t) => s + t.fakeFrames, 0);
       const movingSum = tr.reduce((s, t) => s + t.movingFrames, 0);
       const maxStill = tr.length ? Math.max(...tr.map((t) => t.maxGoalStill)) : 0;
@@ -2381,18 +2506,78 @@ const SCENARIOS = [
       const goals = tr.filter((t) => t.hadGoal).length;
       return [
         chk('В вольере много крокодилов', n >= 9, `крокодилов ${n}`),
-        chk('Каждый крокодил реально переполз на новое место', n > 0 && minMoved > 0.4 && moved08 >= Math.min(n, 8), `смещения ${minMoved.toFixed(2)}…${maxMoved.toFixed(2)} м, больше 0.8 м у ${moved08} из ${n}`),
+        chk('Каждый крокодил реально переполз на новое место', n > 0 && minPath > 0.6 && moved08 >= Math.min(n, 8), `пройдено ${minPath.toFixed(2)}…${maxPath.toFixed(2)} м, сдвиг ${minMoved.toFixed(2)}…${maxMoved.toFixed(2)} м, больше 0.8 м у ${moved08} из ${n}`),
         chk('Нет кадров «шага на месте»', movingSum > 0 && fake === 0, `кадров движения ${movingSum}, шагов без продвижения ${fake}`),
         chk('Крокодил не упирается в препятствие дольше 0.8 с', goals > 0 && maxStill <= 0.85, `цели были у ${goals} из ${n}, макс. упор ${maxStill.toFixed(2)} с`),
         chk('Все цели прогулок достижимы (не в пруду и не за забором)', invalid === 0, `недостижимых целей ${invalid}`),
         chk('Цели прогулок реально достигаются', reaches >= 1, `достигнуто целей: ${reaches}`),
+        ...crocSepChecks(cr),
+      ];
+    },
+  },
+  {
+    id: 'truth-crocs-game', group: 'TRUTH', mode: 'normal',
+    title: 'TRUTH п.5: в игре крокодилы тоже заняты своими делами и не мешают друг другу',
+    desc: 'Обычная дневная смена: герой стоит в дальнем углу вольера, агро выключено. Крокодилы живут своей жизнью — бродят, отдыхают, осматриваются; каждый находит достижимую цель, нет «шага на месте», налезаний и дёрганья, а состояния и прогулки реально сменяются.',
+    view: 'orbit', cam: { yaw: 0.4, radius: 17, pitch: 0.95 }, dur: 10,
+    setup(rs, S) {
+      const g = S.game;
+      g.gameMode = 'normal';
+      // Смена с большим числом крокодилов, чтобы стая точно разбрелась по вольеру
+      restartShift(g, 12);
+      resetCombat(g);
+      // Погода смены случайная: для проверки прогулок фиксируем день, иначе
+      // в ночной смене крокодилы честно спят и проверка «жизни» была бы случайной
+      setWeather(g, 'day');
+      for (const c of g.crocs || []) c.sleepy = false;
+      // Герой стоит в дальнем углу вольера: крокодилы вдалеке от него живут своей жизнью
+      const p = g.player;
+      let best = { x: 0, z: 10.5, far: -1 };
+      for (let i = 0; i < 36; i++) {
+        const a = (i / 36) * Math.PI * 2;
+        const x = Math.sin(a) * 16.5;
+        const z = Math.cos(a) * 16.5;
+        if (Math.hypot(x - ARENA.pool.x, z - ARENA.pool.z) < ARENA.pool.r + 1.5) continue;
+        let far = 0;
+        for (const c of g.crocs || []) if (Math.hypot(c.x - x, c.z - z) > 13.5) far++;
+        if (far > best.far) best = { x, z, far };
+      }
+      p.x = best.x;
+      p.z = best.z;
+      rs.data.cr = crocTrackStart(g);
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      g.crocGrace = 999;
+      if (rs.data.cr) crocTrackTick(rs.data.cr, dt);
+    },
+    ended(rs, S) { return rs.t >= 10 || !S.game.crocs || S.game.crocs.length === 0; },
+    checks(rs, S) {
+      const g = S.game;
+      const cr = rs.data.cr || {};
+      const tr = cr.track || [];
+      const n = tr.length;
+      const moved = tr.map((t) => Math.hypot(t.c.x - t.x0, t.c.z - t.z0));
+      const maxMoved = moved.length ? Math.max(...moved) : 0;
+      const moved05 = moved.filter((m) => m > 0.5).length;
+      const fake = tr.reduce((s, t) => s + t.fakeFrames, 0);
+      const movingSum = tr.reduce((s, t) => s + t.movingFrames, 0);
+      const invalid = tr.reduce((s, t) => s + t.invalidGoalFrames, 0);
+      const reaches = tr.reduce((s, t) => s + t.reach, 0);
+      const states = cr.statesSeen || [];
+      return [
+        chk('В игре крокодилы есть и игра идёт', g.mode === 'playing' && n >= 6, `режим ${g.mode}, крокодилов ${n}`),
+        chk('Крокодилы в игре переползают и живут своей жизнью', moved05 >= 2 && movingSum > 0, `сместились больше 0.5 м: ${moved05} из ${n} (макс. ${maxMoved.toFixed(2)} м), кадров движения ${movingSum}`),
+        chk('Нет «шага на месте» и недостижимых целей', fake === 0 && invalid === 0, `шагов без продвижения ${fake}, недостижимых целей ${invalid}`),
+        chk('Состояния крокодилов сменяются, в том числе прогулка', states.includes('idle') && (reaches >= 1 || movingSum > 0), `состояния: ${states.join(', ') || '—'}, достигнуто целей ${reaches}`),
+        ...crocSepChecks(cr),
       ];
     },
   },
   {
     id: 'truth-pier', group: 'TRUTH', mode: 'normal', ui: 'title',
-    title: 'TRUTH п.6: мостик ровный, по оси, без перил и верёвок',
-    desc: 'Проверяем геометрию мостика у пруда: настил из ровных досок без щелей и перепадов, по радиальной оси пруда, ступеньки без разрывов, сваи только под настилом, ни одного объекта выше настила (перил, стоек, верёвок) и только деревянные материалы окружения.',
+    title: 'TRUTH п.6: мостик раздолбанный, но проходимый, по оси, без перил и верёвок',
+    desc: 'Проверяем мостик у пруда: по радиальной оси пруда, 14 досок разной длины, оттенка и высоты, заметные щели, перекосы, трещины, сколы и заплаты, пара досок короче и сбита в сторону; при этом щели не шире 9 см, доски не налезают друг на друга, две ступеньки на месте, сваи только под настилом, ничего не торчит выше настила (нет перил, стоек, верёвок), только дерево окружения.',
     view: 'game', dur: 0.6,
     setup(rs, S) {
       const g = S.game;
@@ -2406,10 +2591,13 @@ const SCENARIOS = [
       const ok = (b) => (b ? 'да' : 'НЕТ');
       return [
         chk('Мостик на месте и по оси пруда', p.axisOk === true && p.originOk === true, `ось радиальная=${ok(p.axisOk)} (косинус ${p.axisDot == null ? '—' : p.axisDot.toFixed(4)}), позиция=${ok(p.originOk)}`),
-        chk('Настил из 14 ровных досок без щелей и перепада', p.planks === 14 && p.plankGapsMax <= 0.025 && p.plankLevel === true && p.plankOverlap === false, `досок ${p.planks}, макс. щель ${p.plankGapsMax == null ? '—' : p.plankGapsMax.toFixed(3)} м, один уровень=${ok(p.plankLevel)}`),
-        chk('Ступеньки вплотную к настилу, подъём разбит на три почти равных шага', p.steps === 2 && p.stepGapsMax <= 0.03 && p.stepEven === true, `ступенек ${p.steps}, макс. разрыв ${p.stepGapsMax == null ? '—' : p.stepGapsMax.toFixed(3)} м, подъёмы ${(p.stepRises || []).map((r) => r.toFixed(3)).join(' / ')} м`),
+        chk('Настил из 14 досок со щелями, но без налезания и провалов', p.planks === 14 && p.plankParts === 14 && p.plankGapsMax >= 0.02 && p.plankGapsMax <= 0.09 && p.plankOverlap === false, `досок ${p.planks}, макс. щель ${Number(p.plankGapsMax || 0).toFixed(3)} м, мин. щель ${Number(p.plankGapsMin || 0).toFixed(3)} м, налезание=${ok(p.plankOverlap)}`),
+        chk('Доски разной длины и высоты, сбиты со своих мест', (p.plankShort || 0) >= 2 && p.plankWidthMin <= 1.32 && p.plankWidthMax >= 1.5 && p.plankYRange >= 0.004 && p.plankXMax >= 0.05, `коротких ${p.plankShort || 0}, ширина ${Number(p.plankWidthMin || 0).toFixed(2)}..${Number(p.plankWidthMax || 0).toFixed(2)} м, перепад высот ${Number(p.plankYRange || 0).toFixed(4)} м, сдвиг ${Number(p.plankXMax || 0).toFixed(3)} м`),
+        chk('Доски заметно перекошены и потёрты', (p.plankTilted || 0) >= 12 && (p.plankWearMax || 0) >= 0.04 && (p.plankWearMax || 0) <= 0.1, `перекошено ${p.plankTilted || 0} из ${p.planks}, макс. наклон ${Number(p.plankWearMax || 0).toFixed(4)} рад`),
+        chk('Оттенки дерева разные, есть потёртости, трещины, сколы и заплаты', (p.plankColors || 0) >= 3 && (p.wearPatches || 0) >= 12 && p.hasMap === false, `оттенков ${p.plankColors || 0}, накладок износа ${p.wearPatches || 0}`),
+        chk('Ступеньки на месте, чуть покосились, подъём разбит на три почти равных шага', p.steps === 2 && p.stepGapsMax <= 0.07 && p.stepEven === true && p.stepTiltMax >= 0.02, `ступенек ${p.steps}, макс. разрыв ${Number(p.stepGapsMax || 0).toFixed(3)} м, подъёмы ${(p.stepRises || []).map((r) => r.toFixed(3)).join(' / ')} м, наклон ${Number(p.stepTiltMax || 0).toFixed(3)} рад`),
         chk('Сваи только под настилом', p.piles === 8 && p.pilesBelow === true, `свай ${p.piles}, все ниже настила=${ok(p.pilesBelow)}`),
-        chk('Ничего не торчит выше настила: нет перил, стоек и верёвок', p.maxTop <= 0.04 && p.otherTypes === 0, `макс. верх ${p.maxTop == null ? '—' : p.maxTop.toFixed(3)} м (настил 0.03), посторонних тел ${p.otherTypes}`),
+        chk('Ничего не торчит выше настила: нет перил, стоек и верёвок', p.maxTop <= 0.055 && p.otherTypes === 0, `макс. верх ${p.maxTop == null ? '—' : p.maxTop.toFixed(3)} м (доски ~0.03, перекос поднимает край до ~0.05), посторонних тел ${p.otherTypes}`),
         chk('Только дерево окружения, без лишних материалов', p.badMaterials === 0 && p.hasMap === false, `чужих материалов ${p.badMaterials}, текстур ${p.hasMap ? 'есть' : 'нет'}`),
       ];
     },
@@ -2881,7 +3069,7 @@ const SCENARIOS = [
       restartShift(g, 1);
       setupSelfie(rs, S);
       const st = rs.data;
-      st.arm = { L: null, R: null, maxL: 0, maxR: 0, samples: 0 };
+      st.arm = { L: null, R: null, maxL: 0, maxR: 0, samples: 0, ref: {}, fingersFound: 0, maxFingerL: 0, maxFingerR: 0, maxThumbL: 0, maxThumbR: 0 };
       st.exit = { active: false, done: false, dur: 0, pts: [], path: 0, maxStep: 0, avatarHidden: 0, frames: 0 };
       st.triggered = false;
       st.heldAtTrigger = 0;
@@ -2892,6 +3080,22 @@ const SCENARIOS = [
       const av = g.avatar && g.avatar.group;
       const sp = g.selfiePose;
       const qAngle = (a, b) => 2 * Math.acos(Math.min(1, Math.abs(a.dot(b))));
+      const fingerNames = ['armLFinger0', 'armLFinger1', 'armLFinger2', 'armLFinger3', 'armLThumb', 'armRFinger0', 'armRFinger1', 'armRFinger2', 'armRFinger3', 'armRThumb'];
+      const sampleFingers = (tag) => {
+        if (!av) return;
+        let found = 0;
+        for (const nm of fingerNames) {
+          const fg = av.getObjectByName(nm);
+          if (!fg) continue;
+          found++;
+          if (!tag.ref[nm]) tag.ref[nm] = fg.quaternion.clone();
+          const ang = qAngle(fg.quaternion, tag.ref[nm]);
+          const side = nm.startsWith('armL') ? 'L' : 'R';
+          if (ang > tag['maxFinger' + side]) tag['maxFinger' + side] = ang;
+          if (nm.endsWith('Thumb') && ang > tag['maxThumb' + side]) tag['maxThumb' + side] = ang;
+        }
+        if (found > tag.fingersFound) tag.fingersFound = found;
+      };
       const sampleArm = () => {
         if (!av) return;
         const wl = av.getObjectByName('armLWrist');
@@ -2903,6 +3107,7 @@ const SCENARIOS = [
         const ar = qAngle(wr.quaternion, st.arm.R);
         if (al > st.arm.maxL) st.arm.maxL = al;
         if (ar > st.arm.maxR) st.arm.maxR = ar;
+        sampleFingers(st.arm);
       };
       if (!st.triggered) {
         if (sp && !sp.done && rs.t >= 0.25 && rs.t <= 1.05) sampleArm();
@@ -2937,10 +3142,12 @@ const SCENARIOS = [
       const arm = st.arm || {};
       const ex = st.exit || {};
       const armOk = (arm.samples || 0) >= 20 && (arm.maxL || 0) > 0.02 && (arm.maxR || 0) > 0.02;
+      const fingerOk = (arm.fingersFound || 0) >= 10 && (arm.maxFingerL || 0) > 0.08 && (arm.maxFingerR || 0) > 0.08 && (arm.maxThumbL || 0) > 0.05 && (arm.maxThumbR || 0) > 0.05;
       const stepsOk = (ex.frames || 0) >= 10 && (ex.path || 0) > 0.4 && (ex.maxStep || 0) / Math.max(0.001, ex.path || 1) <= 0.25;
       return [
         chk('Поза селфи включилась', st.triggered === true, `поза=${st.triggered ? 'да' : 'нет'}, удержание ${Number(st.heldAtTrigger || 0).toFixed(2)} с`),
         chk('Кисти рук в позе живут, а не заморожены', armOk, `сэмплов ${arm.samples || 0}, поворот левой ${Number(arm.maxL || 0).toFixed(3)} рад, правой ${Number(arm.maxR || 0).toFixed(3)} рад`),
+        chk('Пальцы и большой палец шевелятся в позе, а не отлиты из камня', fingerOk, `найдено шарниров пальцев ${arm.fingersFound || 0} из 10, поворот пальцев левой ${Number(arm.maxFingerL || 0).toFixed(3)} / правой ${Number(arm.maxFingerR || 0).toFixed(3)} рад, большой палец ${Number(arm.maxThumbL || 0).toFixed(3)} / ${Number(arm.maxThumbR || 0).toFixed(3)} рад`),
         chk('Выход из позы плавный: много промежуточных кадров без рывка', stepsOk, `кадров ${ex.frames || 0}, путь ${Number(ex.path || 0).toFixed(2)} м, макс. шаг ${Number(ex.maxStep || 0).toFixed(3)} м (${(100 * (ex.maxStep || 0) / Math.max(0.001, ex.path || 1)).toFixed(0)}% пути)`),
         chk('Герой остаётся в кадре, пока камера уезжает из позы', (ex.frames || 0) > 0 && (ex.avatarHidden || 0) === 0, `кадров ${ex.frames || 0}, скрыт в ${ex.avatarHidden || 0}`),
         chk('Длительность перехода из позы — около 0.42 с', ex.dur >= 0.3 && ex.dur <= 0.7, `dur=${Number(ex.dur || 0).toFixed(2)} с`),
@@ -2948,33 +3155,81 @@ const SCENARIOS = [
     },
   },
   {
-    id: 'truth-pier-worn', group: 'TRUTH', mode: 'normal', ui: 'title',
-    title: 'TRUTH п.14: мостик чуть потрёпанный, но ровный и без перил',
-    desc: 'Настил по-прежнему ровный, без щелей и перепадов, но доски слегка перекошены, отличаются оттенком дерева, на них есть потёртости и сколы. Выше настила по-прежнему ничего нет, ступеньки и сваи на месте.',
-    view: 'game', dur: 0.6,
+    id: 'truth-selfie-climb', group: 'TRUTH', mode: 'selfie',
+    title: 'TRUTH п.13: руки и пальцы живут при перелазе в «Фото»',
+    desc: 'Смена в селфи-режиме начинается с перелаза. Лопаты в руках нет, поэтому левая рука ложится на верхнюю жердь забора, правая подтягивается и уходит в баланс. Проверяем по мировой позиции кистей и повороту шарниров: левая кисть доходит до жерди, правая рука, пальцы и большие пальцы обеих рук двигаются, а не висят безжизненно; модель героя всё время видна.',
+    view: 'orbit', cam: { yaw: 0.7, radius: 6.2, pitch: 0.3 }, dur: 4.2,
     setup(rs, S) {
       const g = S.game;
-      g.toMenu();
-      rs.data.pier = measurePier(g, THREE);
+      g.gameMode = 'selfie';
+      g.selfieTask = 0;
+      restartShift(g, 1, { climb: true });
+      rs.data.climb = {
+        sawClimb: false, climbFrames: 0, avatarHidden: 0, railFrames: 0, minRailL: Infinity,
+        maxShoulderR: 0, maxWristR: 0, maxFingerL: 0, maxFingerR: 0, maxThumbL: 0, maxThumbR: 0,
+        fingersFound: 0, ref: {}, last: {},
+      };
     },
-    ended(rs) { return rs.t >= 0.3; },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const st = rs.data.climb;
+      if (g.mode !== 'climb' || !g.climb || g.climb.climb < 0) return;
+      const av = g.avatar && g.avatar.group;
+      if (!av) return;
+      st.sawClimb = true;
+      st.climbFrames++;
+      if (av.visible === false) st.avatarHidden++;
+      av.updateMatrixWorld(true);
+      const qAngle = (a, b) => 2 * Math.acos(Math.min(1, Math.abs(a.dot(b))));
+      const cu = g.climb.climb;
+      const wl = av.getObjectByName('armLWrist');
+      const wr = av.getObjectByName('armRWrist');
+      const sl = av.getObjectByName('armL');
+      const sr = av.getObjectByName('armR');
+      if (!wl || !wr || !sl || !sr) return;
+      // Левая кисть на жерди: расстояние от мировой позиции кисти до оси верхней жерди
+      // (окружность радиуса забора на высоте 1.72). Кисть держится в ~0.115 м от оси ладонью.
+      wl.getWorldPosition(_v);
+      const R = ARENA.fenceRadius;
+      const railD = Math.hypot(Math.hypot(_v.x, _v.z) - R, _v.y - 1.72);
+      if (cu >= 0.1 && cu <= 0.24) {
+        st.railFrames++;
+        if (railD < st.minRailL) st.minRailL = railD;
+      }
+      if (!st.ref.shR) { st.ref.shR = sr.quaternion.clone(); st.ref.wR = wr.quaternion.clone(); }
+      const aS = qAngle(sr.quaternion, st.ref.shR);
+      const aW = qAngle(wr.quaternion, st.ref.wR);
+      if (aS > st.maxShoulderR) st.maxShoulderR = aS;
+      if (aW > st.maxWristR) st.maxWristR = aW;
+      const fingerNames = ['armLFinger0', 'armLFinger1', 'armLFinger2', 'armLFinger3', 'armLThumb', 'armRFinger0', 'armRFinger1', 'armRFinger2', 'armRFinger3', 'armRThumb'];
+      let found = 0;
+      for (const nm of fingerNames) {
+        const fg = av.getObjectByName(nm);
+        if (!fg) continue;
+        found++;
+        if (!st.ref[nm]) st.ref[nm] = fg.quaternion.clone();
+        const ang = qAngle(fg.quaternion, st.ref[nm]);
+        const side = nm.startsWith('armL') ? 'L' : 'R';
+        if (ang > st['maxFinger' + side]) st['maxFinger' + side] = ang;
+        if (nm.endsWith('Thumb') && ang > st['maxThumb' + side]) st['maxThumb' + side] = ang;
+      }
+      if (found > st.fingersFound) st.fingersFound = found;
+    },
+    ended(rs, S) { return S.game.mode !== 'climb' || rs.t >= 4.1; },
     checks(rs) {
-      const p = rs.data.pier || {};
-      if (p.error) return [chk('Мостик найден в мире', false, p.error)];
+      const st = rs.data.climb || {};
       const ok = (b) => (b ? 'да' : 'НЕТ');
       return [
-        chk('Мостик на месте и по оси пруда', p.axisOk === true && p.originOk === true, `ось радиальная=${ok(p.axisOk)}, позиция=${ok(p.originOk)}`),
-        chk('Настил из 14 ровных досок без щелей и перепада', p.planks === 14 && p.plankGapsMax <= 0.025 && p.plankLevel === true && p.plankOverlap === false, `досок ${p.planks}, макс. щель ${Number(p.plankGapsMax || 0).toFixed(3)} м, один уровень=${ok(p.plankLevel)}`),
-        chk('Доски слегка перекошены и потёрты: лёгкая изношенность', (p.plankTilted || 0) >= 10 && (p.plankWearMax || 0) > 0.001 && (p.plankWearMax || 0) <= 0.03, `перекошено ${p.plankTilted || 0} из ${p.planks}, макс. наклон ${Number(p.plankWearMax || 0).toFixed(4)} рад`),
-        chk('Оттенки дерева разные, на досках есть потёртости и сколы', (p.plankColors || 0) >= 3 && (p.wearPatches || 0) >= 6 && p.hasMap === false, `оттенков ${p.plankColors || 0}, потёртостей и сколов ${p.wearPatches || 0}`),
-        chk('Ничего не торчит выше настила: нет перил, стоек и верёвок', p.maxTop <= 0.04 && p.otherTypes === 0, `макс. верх ${Number(p.maxTop || 0).toFixed(3)} м, посторонних тел ${p.otherTypes || 0}`),
-        chk('Ступеньки и сваи на месте, только дерево окружения', p.steps === 2 && p.stepEven === true && p.piles === 8 && p.pilesBelow === true && p.badMaterials === 0, `ступенек ${p.steps}, свай ${p.piles}, чужих материалов ${p.badMaterials}`),
+        chk('Перелаз в «Фото» идёт, модель героя видна', st.sawClimb === true && (st.climbFrames || 0) > 30 && (st.avatarHidden || 0) === 0, `кадров перелаза ${st.climbFrames || 0}, скрыта модель в ${st.avatarHidden || 0}`),
+        chk('Левая рука ложится на верхнюю жердь забора', (st.railFrames || 0) >= 5 && (st.minRailL || 99) <= 0.35, `замеров ${st.railFrames || 0}, мин. расстояние кисти до жерди ${Number.isFinite(st.minRailL) ? st.minRailL.toFixed(3) + ' м' : '—'} (нужно ≤ 0.35)`),
+        chk('Правая рука подтягивается и уходит в баланс, а не висит', (st.maxShoulderR || 0) > 0.4 && (st.maxWristR || 0) > 0.3, `поворот плеча ${Number(st.maxShoulderR || 0).toFixed(2)} рад, кисти ${Number(st.maxWristR || 0).toFixed(2)} рад`),
+        chk('Пальцы и большие пальцы обеих рук двигаются при перелазе', (st.fingersFound || 0) >= 10 && (st.maxFingerL || 0) > 0.1 && (st.maxFingerR || 0) > 0.1 && (st.maxThumbL || 0) > 0.06 && (st.maxThumbR || 0) > 0.06, `шарниров ${st.fingersFound || 0} из 10, пальцы левой ${Number(st.maxFingerL || 0).toFixed(2)} / правой ${Number(st.maxFingerR || 0).toFixed(2)} рад, большие ${Number(st.maxThumbL || 0).toFixed(2)} / ${Number(st.maxThumbR || 0).toFixed(2)} рад`),
       ];
     },
   },
   {
     id: 'truth-qte-zone', group: 'TRUTH', mode: 'normal', ui: 'title',
-    title: 'TRUTH п.15: окно уворота и контратаки гуляет по шкале случайно',
+    title: 'TRUTH п.14: окно уворота и контратаки гуляет по шкале случайно',
     desc: 'Окно успеха раньше стояло в конце шкалы. Теперь для уворота и контратаки оно каждый раз в новом месте: ширина прежняя, но окна разбросаны по всей рабочей части шкалы, и полоса QTE получает те же значения в CSS.',
     view: 'game', dur: 0.6,
     setup(rs, S) {
