@@ -2668,7 +2668,6 @@ export function buildWorld(scene, renderer) {
   const pWoodDark = new THREE.MeshStandardMaterial({ color: 0x5c3b22, roughness: 0.95, flatShading: true });
   const pMetal = new THREE.MeshStandardMaterial({ color: 0x4c5658, roughness: 0.6, metalness: 0.35, flatShading: true });
   const pMetalDark = new THREE.MeshStandardMaterial({ color: 0x343d40, roughness: 0.7, metalness: 0.3, flatShading: true });
-  const pRope = new THREE.MeshStandardMaterial({ color: 0xc2a276, roughness: 1 });
   const pOrange = new THREE.MeshStandardMaterial({ color: 0xf07a34, roughness: 0.6 });
   const pCream = new THREE.MeshStandardMaterial({ color: 0xf4e6c8, roughness: 0.7 });
   const lowRail = new THREE.Mesh(new THREE.TorusGeometry(FENCE_R - 0.05, 0.045, 5, 128), pWoodDark);
@@ -2798,11 +2797,11 @@ export function buildWorld(scene, renderer) {
     scene.add(g);
   }
 
-  // Пирс у бассейна: ровный дощатый настил на сваях прямо по оси пруда —
-  // от берега в воду, со ступеньками вплотную к настилу и прямыми перилами
+  // Мостик к пруду: простой дощатый настил на сваях прямо по оси пруда —
+  // от берега в воду, только доски, сваи и ступеньки, без перил и верёвок
   {
-    // Ось пирса строго радиальная (0 — от вольера к центру пруда), в створе прохода
-    // между камнями: раньше пирс стоял под углом 0.36 рад и выглядел косым
+    // Ось мостика строго радиальная (0 — от вольера к центру пруда), в створе прохода
+    // между камнями: раньше мостик стоял под углом 0.36 рад и выглядел косым
     const jettyA = 0;
     const g = new THREE.Group();
     // Начало на песке у кромки берега; настил идёт к центру пруда и заходит в воду
@@ -2852,22 +2851,8 @@ export function buildWorld(scene, renderer) {
       addBox(0.09, 0.3, 0.09, sx, -0.34, -0.16, pWoodDark);
       addBox(0.09, 0.19, 0.09, sx, -0.4, -0.47, pWoodDark);
     }
-    // Стойки и поручни по бокам: поручень ровно от стойки до стойки, без выступов
-    for (const sx of [-0.64, 0.64]) {
-      for (const z of [0.35, 4.15]) addBox(0.08, 0.98, 0.08, sx, 0.49, z, pWoodDark);
-      addBox(0.075, 0.075, 3.8, sx, 0.94, 2.25, pWood);
-      // Провисающая верёвка под поручнем, от стойки до стойки через середину
-      const ropeFrom = new THREE.Vector3(sx, 0.72, 0.35);
-      const ropeMid = new THREE.Vector3(sx, 0.5, 2.25);
-      const ropeTo = new THREE.Vector3(sx, 0.72, 4.15);
-      for (const [a, b] of [[ropeFrom, ropeMid], [ropeMid, ropeTo]]) {
-        const dir = b.clone().sub(a);
-        const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, dir.length(), 5), pRope);
-        rope.position.copy(a).addScaledVector(dir, 0.5);
-        rope.quaternion.setFromUnitVectors(up, dir.clone().normalize());
-        g.add(rope);
-      }
-    }
+    // Торцевая планка по краю настила у воды: закрывает торцы досок и держит ровную линию
+    addBox(deckW, 0.05, 0.07, 0, -0.01, deckLen + 0.02, pWoodDark);
     scene.add(g);
   }
   // Спасательный круг на стойке у бассейна

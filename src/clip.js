@@ -101,13 +101,15 @@ function easeOutBack(t) {
   return 1 + c3 * u * u * u + c1 * u * u;
 }
 
-// Ролик — ТОЛЬКО MP4 (H.264 + AAC), других форматов нет (TRUTH.md, п.7).
+// Ролик — MP4 (H.264 + AAC) основным форматом; WebM остаётся запасным, если
+// MP4 в браузере недоступен (TRUTH.md, п.7).
 // Основной путь — WebCodecs: сами кодируем кадры и звук и собираем MP4 своим
 // муксером (mp4mux.js). Метки кадров и сэмплов звука берутся из собственных
 // часов записи (реальное время без пауз), поэтому подвисание игры не сдвигает
 // звук относительно картинки: кадр просто дольше висит на экране.
-// Запасной путь для браузеров без WebCodecs — MediaRecorder, но тоже только MP4,
-// и кадры в него отдаёт канвас-«насос» (_startPump) ровно 20 раз в секунду.
+// Запасной путь для браузеров без WebCodecs — MediaRecorder: сначала пробуем MP4,
+// если он недоступен — WebM (VP9/VP8 + Opus). Кадры в него отдаёт канвас-«насос»
+// (_startPump) ровно 20 раз в секунду.
 const MIME_CANDIDATES = [
   'video/mp4;codecs=avc1.4D401F,mp4a.40.2',
   'video/mp4;codecs=avc1.640028,mp4a.40.2',
@@ -115,6 +117,12 @@ const MIME_CANDIDATES = [
   'video/mp4;codecs=avc1,mp4a.40.2',
   'video/mp4;codecs=avc1',
   'video/mp4',
+  // Запасной формат, если MP4 в браузере не пишется
+  'video/webm;codecs=vp9,opus',
+  'video/webm;codecs=vp8,opus',
+  'video/webm;codecs=vp9',
+  'video/webm;codecs=vp8',
+  'video/webm',
 ];
 
 // Есть ли в браузере WebCodecs для H.264 + AAC
@@ -1138,9 +1146,16 @@ export class ClipRecorder {
     this._teardown();
     this._revoke();
     const duration = this.duration || Math.max(0, (performance.now() - this.startedAt) / 1000);
-    // Ролик — только MP4 (TRUTH.md, п.7)
-    const type = 'video/mp4';
-    const ext = 'mp4';
+    // Формат по факту: браузер мог записать MP4 (основной) или WebM (запасной)
+    let type = 'video/mp4';
+    try {
+      const raw = String((entry && entry.rec && entry.rec.mimeType) || this.mime || '').toLowerCase();
+      if (raw.includes('webm')) type = 'video/webm';
+      else if (raw.startsWith('video/')) type = raw.split(';')[0];
+    } catch {
+      /* остаётся MP4 */
+    }
+    const ext = type === 'video/webm' ? 'webm' : 'mp4';
     if (!entry || !entry.chunks.length) return null;
     let blob = null;
     try {
