@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ARENA, clamp } from './config.js';
 import { TEXTS } from './texts.js';
+import { muxMp4 } from './mp4mux.js';
 
 // Запись ролика для TikTok: друг-оператор снимает игрока со стороны,
 // кадр обрезается под вертикаль 9:16. Пишется ОДНО видео: чистый кадр
@@ -100,13 +101,13 @@ function easeOutBack(t) {
   return 1 + c3 * u * u * u + c1 * u * u;
 }
 
-// Основной формат ролика — MP4 (H.264 + AAC), если браузер его умеет; WebM оставлен
-// запасным (Firefox и старые сборки MP4 в MediaRecorder не пишут).
-// Важно: MP4-мультиплексор MediaRecorder в Chrome расставляет метки кадров
-// по моментам их прихода, и если кадры ролика приходят рывками (рендер игры
-// то 5, то 30 к/с), звук уезжает от картинки на 0.04–2 с. Поэтому в рекордер
-// кадры отдаёт канвас-«насос» (_startPump), копируя кадр ролика ровно 20 раз
-// в секунду: при ровном потоке метки верные, расхождение — в пределах кадра.
+// Ролик — ТОЛЬКО MP4 (H.264 + AAC), других форматов нет (TRUTH.md, п.7).
+// Основной путь — WebCodecs: сами кодируем кадры и звук и собираем MP4 своим
+// муксером (mp4mux.js). Метки кадров и сэмплов звука берутся из собственных
+// часов записи (реальное время без пауз), поэтому подвисание игры не сдвигает
+// звук относительно картинки: кадр просто дольше висит на экране.
+// Запасной путь для браузеров без WebCodecs — MediaRecorder, но тоже только MP4,
+// и кадры в него отдаёт канвас-«насос» (_startPump) ровно 20 раз в секунду.
 const MIME_CANDIDATES = [
   'video/mp4;codecs=avc1.4D401F,mp4a.40.2',
   'video/mp4;codecs=avc1.640028,mp4a.40.2',
@@ -114,12 +115,18 @@ const MIME_CANDIDATES = [
   'video/mp4;codecs=avc1,mp4a.40.2',
   'video/mp4;codecs=avc1',
   'video/mp4',
-  'video/webm;codecs=vp9,opus',
-  'video/webm;codecs=vp8,opus',
-  'video/webm;codecs=vp9',
-  'video/webm;codecs=vp8',
-  'video/webm',
 ];
+
+// Есть ли в браузере WebCodecs для H.264 + AAC
+function hasWebCodecs() {
+  return (
+    typeof VideoEncoder !== 'undefined' &&
+    typeof AudioEncoder !== 'undefined' &&
+    typeof VideoFrame !== 'undefined' &&
+    typeof AudioData !== 'undefined' &&
+    (typeof window === 'undefined' || window.isSecureContext !== false)
+  );
+}
 
 function pickMime() {
   if (typeof MediaRecorder === 'undefined') return '';
@@ -132,6 +139,22 @@ function pickMime() {
     }
   }
   return '';
+}
+
+/** Копия ArrayBuffer/ArrayBufferView в собственный Uint8Array (description кодеков). */
+function copyBytes(src) {
+  if (!src) return null;
+  try {
+    if (src instanceof ArrayBuffer) return new Uint8Array(src.slice(0));
+    if (ArrayBuffer.isView(src)) {
+      const out = new Uint8Array(src.byteLength);
+      out.set(new Uint8Array(src.buffer, src.byteOffset, src.byteLength));
+      return out;
+    }
+  } catch {
+    /* пусть будет null */
+  }
+  return null;
 }
 
 function roundRect(ctx, x, y, w, h, r) {
@@ -177,12 +200,18 @@ export class ClipRecorder {
     // Налобный фонарик: создаётся при первом ночном кадре в режиме 'head'
     this._headLamp = null;
 
+    // WebCodecs-путь: родной H.264/AAC и собственный муксер MP4
+    this._wcAvailable = hasWebCodecs();
+    this._wcMode = false;
+    this._wc = null;
+    this._wcTimer = 0;
     this.supported =
-      typeof MediaRecorder !== 'undefined' &&
-      typeof HTMLCanvasElement !== 'undefined' &&
-      typeof HTMLCanvasElement.prototype.captureStream === 'function';
+      this._wcAvailable ||
+      (typeof MediaRecorder !== 'undefined' &&
+        typeof HTMLCanvasElement !== 'undefined' &&
+        typeof HTMLCanvasElement.prototype.captureStream === 'function');
     this.mime = pickMime();
-    if (!this.mime) this.supported = false;
+    if (!this._wcAvailable && !this.mime) this.supported = false;
 
     this.w = 540;
     this.h = 960;
@@ -353,6 +382,455 @@ export class ClipRecorder {
     }
   }
 
+  // ============================================================
+  //  WEBCODECS + СВОЙ MP4: РОВНАЯ ЗАПИСЬ СО ЗВУКОМ В ТАКТ
+  // ============================================================
+
+  /** Запуск WebCodecs-конвейера: H.264-видео, AAC-звук, муксер MP4. */
+  _startWc() {
+    const w = this.w;
+    const h = this.h;
+    let ve = null;
+    try {
+      ve = new VideoEncoder({
+        output: (chunk, meta) => this._onWcVideo(chunk, meta),
+        error: (e) => {
+          if (this._wc) this._wc.vErr = e || 'video encoder error';
+        },
+      });
+      ve.configure({
+        codec: 'avc1.42001f',
+        width: w,
+        height: h,
+        bitrate: w <= 360 ? 1500000 : 2000000,
+        framerate: CAPTURE_FPS,
+        avc: { format: 'avc' },
+        latencyMode: 'realtime',
+      });
+    } catch {
+      try {
+        if (ve && ve.state !== 'closed') ve.close();
+      } catch {
+        /* уже закрыт */
+      }
+      return false;
+    }
+    if (ve.state !== 'configured') {
+      try {
+        ve.close();
+      } catch {
+        /* уже закрыт */
+      }
+      return false;
+    }
+    this._wc = {
+      ve,
+      ae: null,
+      wc: null,
+      video: [],
+      audio: [],
+      avcC: null,
+      asc: null,
+      vErr: null,
+      aErr: null,
+      sampleRate: 48000,
+      audioSamples: 0,
+      pcmRest: null,
+      rawBlocks: [],
+      pauseIntervals: [],
+      frames: 0,
+      lastTs: -1,
+    };
+    this._wcMode = true;
+    this.recorder = null;
+    this.recording = true;
+    this._capAcc = CAPTURE_STEP;
+    // Первый кадр — чёрный, чтобы в начале ролика не мелькала прозрачность
+    try {
+      this.ctx.fillStyle = '#000000';
+      this.ctx.fillRect(0, 0, w, h);
+    } catch {
+      /* канвас нарисует следующий кадр */
+    }
+    this._startWcPump();
+    // Звук запускаем асинхронно: модуль AudioWorklet грузится один раз на контекст
+    this._startWcAudio();
+    return true;
+  }
+
+  /** Включить PCM-ответвитель звука и AAC-энкодер под частоту аудиоконтекста. */
+  async _startWcAudio() {
+    const wc = this._wc;
+    const sound = this.sound;
+    if (!wc || !sound || typeof sound.beginPcmCapture !== 'function') return;
+    try {
+      // Время аудиоконтекста в момент старта записи: от него считается положение звука на таймлайне
+      const startCtx = sound.ctx ? sound.ctx.currentTime : 0;
+      const capture = await sound.beginPcmCapture({ cctv: this.clipCam === 'cctv' }, (block) => this._onWcPcm(block));
+      if (this._wc !== wc || !this._wcMode) {
+        // Запись уже отменили, пока грузился модуль
+        if (capture && typeof sound.endCapture === 'function') {
+          try {
+            sound.endCapture();
+          } catch {
+            /* уже отключено */
+          }
+        }
+        return;
+      }
+      if (!capture) return;
+      wc.sampleRate = capture.sampleRate || 48000;
+      wc.audioCtx0 = startCtx || (typeof capture.ctxTime0 === 'number' ? capture.ctxTime0 : 0);
+      wc.audioBaseUs = null;
+      this._wcAudioCapture = capture;
+      let ae = null;
+      try {
+        ae = new AudioEncoder({
+          output: (chunk, meta) => this._onWcAudio(chunk, meta),
+          error: (e) => {
+            if (this._wc) this._wc.aErr = e || 'audio encoder error';
+          },
+        });
+        ae.configure({
+          codec: 'mp4a.40.2',
+          sampleRate: wc.sampleRate,
+          numberOfChannels: 1,
+          bitrate: 128000,
+        });
+      } catch {
+        try {
+          if (ae && ae.state !== 'closed') ae.close();
+        } catch {
+          /* уже закрыт */
+        }
+        ae = null;
+      }
+      if (!ae || ae.state !== 'configured') {
+        // Звук не закодировать — пишем хотя бы видео
+        try {
+          sound.endCapture();
+        } catch {
+          /* уже отключено */
+        }
+        this._wcAudioCapture = null;
+        wc.rawBlocks.length = 0;
+        return;
+      }
+      wc.ae = ae;
+      // Блоки, пришедшие до готовности энкодера, досылаем сейчас
+      const pending = wc.rawBlocks.splice(0);
+      for (const b of pending) this._onWcPcm(b);
+    } catch {
+      /* без звука ролик всё равно соберётся */
+    }
+  }
+
+  /** Блок PCM из AudioWorklet: выкидываем сэмплы пауз и копим ровный поток под AAC. */
+  _onWcPcm(block) {
+    const wc = this._wc;
+    if (!wc || !this._wcMode) return;
+    const data = block && block.data;
+    if (!data || !data.length) return;
+    if (!wc.ae) {
+      // Энкодер ещё не готов: держим только последние блоки, чтобы не копить мусор
+      if (wc.rawBlocks.length < 8) wc.rawBlocks.push({ t: block.t, data: data.slice(0) });
+      return;
+    }
+    const rate = wc.sampleRate;
+    const t0 = block.t || 0;
+    const intervals = wc.pauseIntervals;
+    // Привязка звука к часам записи: если контекст стартовал позже (спал до жеста),
+    // звук начнётся в ролике там же по времени, а не с нуля
+    if (wc.audioBaseUs == null) {
+      let pausedBefore = 0;
+      for (const p of intervals) {
+        if (t0 > p.a) pausedBefore += Math.max(0, Math.min(t0, p.b) - p.a);
+      }
+      const base = (t0 - (wc.audioCtx0 || 0) - pausedBefore) * 1e6;
+      wc.audioBaseUs = Math.max(0, Math.round(base));
+    }
+    let samples = data;
+    if (intervals.length) {
+      const kept = new Float32Array(data.length);
+      let k = 0;
+      for (let i = 0; i < data.length; i += 1) {
+        const ct = t0 + i / rate;
+        let inPause = false;
+        for (const p of intervals) {
+          if (ct >= p.a && ct < p.b) {
+            inPause = true;
+            break;
+          }
+        }
+        if (!inPause) kept[k++] = data[i];
+      }
+      if (k === 0) return;
+      samples = k === data.length ? data : kept.subarray(0, k);
+    }
+    let all;
+    if (wc.pcmRest && wc.pcmRest.length) {
+      all = new Float32Array(wc.pcmRest.length + samples.length);
+      all.set(wc.pcmRest, 0);
+      all.set(samples, wc.pcmRest.length);
+    } else {
+      all = samples;
+    }
+    const FRAME = 1024;
+    let off = 0;
+    while (all.length - off >= FRAME) {
+      this._wcEncodePcm(all.subarray(off, off + FRAME));
+      off += FRAME;
+    }
+    wc.pcmRest = off < all.length ? all.slice(off) : null;
+  }
+
+  /** Отдать 1024 моно-сэмпла в AAC-энкодер; метка — по счёту сэмплов (ровный поток без пауз). */
+  _wcEncodePcm(frame) {
+    const wc = this._wc;
+    if (!wc || !wc.ae || wc.ae.state !== 'configured') return;
+    const tsUs = (wc.audioBaseUs || 0) + Math.round((wc.audioSamples / wc.sampleRate) * 1e6);
+    try {
+      const ad = new AudioData({
+        format: 'f32-planar',
+        sampleRate: wc.sampleRate,
+        numberOfFrames: frame.length,
+        numberOfChannels: 1,
+        timestamp: tsUs,
+        data: frame,
+      });
+      wc.ae.encode(ad);
+      ad.close();
+      wc.audioSamples += frame.length;
+    } catch {
+      /* пропуск одного пакета не повод ронять запись */
+    }
+  }
+
+  _onWcVideo(chunk, meta) {
+    const wc = this._wc;
+    if (!wc) return;
+    if (meta && meta.decoderConfig && meta.decoderConfig.description && !wc.avcC) {
+      wc.avcC = copyBytes(meta.decoderConfig.description);
+    }
+    const buf = new Uint8Array(chunk.byteLength);
+    try {
+      chunk.copyTo(buf);
+    } catch {
+      return;
+    }
+    wc.video.push({ data: buf, timestampUs: chunk.timestamp, key: chunk.type === 'key' });
+  }
+
+  _onWcAudio(chunk, meta) {
+    const wc = this._wc;
+    if (!wc) return;
+    if (meta && meta.decoderConfig && meta.decoderConfig.description && !wc.asc) {
+      wc.asc = copyBytes(meta.decoderConfig.description);
+    }
+    const buf = new Uint8Array(chunk.byteLength);
+    try {
+      chunk.copyTo(buf);
+    } catch {
+      return;
+    }
+    wc.audio.push({
+      data: buf,
+      timestampUs: chunk.timestamp,
+      durationUs: chunk.duration || Math.round((1024 / wc.sampleRate) * 1e6),
+    });
+  }
+
+  /**
+   * Ровная подача кадров в H.264-энкодер: каждые 50 мс берём текущий кадр ролика.
+   * Метка кадра — реальное время записи (без пауз), а не номер тика, поэтому
+   * при подвисании игры метка следующего кадра честно прыгает на длину подвисания
+   * и совпадает с метками звука: синхрон не разъезжается.
+   */
+  _startWcPump() {
+    this._stopWcPump();
+    const tick = () => {
+      const wc = this._wc;
+      if (!wc || !this._wcMode || !this.recording || this.paused) return;
+      const ve = wc.ve;
+      if (!ve || ve.state !== 'configured') return;
+      // Энкодер не успевает — пропускаем кадр, чтобы не копить очередь
+      if (typeof ve.encodeQueueSize === 'number' && ve.encodeQueueSize > 10) return;
+      let tsUs = Math.round(this._elapsed() * 1e6);
+      if (tsUs <= wc.lastTs) tsUs = wc.lastTs + 1000;
+      try {
+        const frame = new VideoFrame(this.canvas, { timestamp: tsUs, duration: Math.round(CAPTURE_STEP * 1e6) });
+        const keyFrame = wc.frames % CAPTURE_FPS === 0;
+        ve.encode(frame, { keyFrame });
+        frame.close();
+        wc.frames += 1;
+        wc.lastTs = tsUs;
+      } catch {
+        /* кадр не готов — следующий тик повторит */
+      }
+    };
+    tick();
+    this._wcTimer = setInterval(tick, Math.round(CAPTURE_STEP * 1000));
+  }
+
+  _stopWcPump() {
+    if (this._wcTimer) {
+      clearInterval(this._wcTimer);
+      this._wcTimer = 0;
+    }
+  }
+
+  /** Завершить WebCodecs-запись, дожать энкодеры и собрать MP4 своим муксером. */
+  async _stopWc() {
+    this._stopWcPump();
+    const wc = this._wc;
+    if (!wc) return null;
+    // Хвост PCM из ворклета: просим слить недобранный блок и даём ему дойти
+    const capture = this._wcAudioCapture;
+    if (capture && typeof capture.flush === 'function') {
+      try {
+        capture.flush();
+      } catch {
+        /* уже отключён */
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    if (this._wcAudioCapture && this.sound && typeof this.sound.endCapture === 'function') {
+      try {
+        this.sound.endCapture();
+      } catch {
+        /* уже отключено */
+      }
+    }
+    this._wcAudioCapture = null;
+    if (wc.ae && wc.ae.state === 'configured') {
+      try {
+        await wc.ae.flush();
+      } catch {
+        /* энкодер уже упал */
+      }
+    }
+    if (wc.ve && wc.ve.state === 'configured') {
+      try {
+        await wc.ve.flush();
+      } catch {
+        /* энкодер уже упал */
+      }
+    }
+    try {
+      if (wc.ae && wc.ae.state !== 'closed') wc.ae.close();
+    } catch {
+      /* уже закрыт */
+    }
+    try {
+      if (wc.ve && wc.ve.state !== 'closed') wc.ve.close();
+    } catch {
+      /* уже закрыт */
+    }
+    this._wcMode = false;
+    this._wc = null;
+    return this._assembleWc(wc);
+  }
+
+  /** Сборка готового ролика из WebCodecs-чанков (MP4 своим муксером). */
+  _assembleWc(wc) {
+    this._teardown();
+    this._revoke();
+    const duration = this.duration || Math.max(0, this._elapsed());
+    const useAudio = !!(wc && wc.asc && wc.audio.length && !wc.aErr);
+    if (!wc || !wc.video.length || !wc.avcC) return null;
+    let bytes = null;
+    try {
+      bytes = muxMp4({
+        video: {
+          width: this.w,
+          height: this.h,
+          avcC: wc.avcC,
+          samples: wc.video,
+        },
+        audio: useAudio
+          ? {
+              sampleRate: wc.sampleRate,
+              channels: 1,
+              asc: wc.asc,
+              samples: wc.audio,
+            }
+          : null,
+        fps: CAPTURE_FPS,
+      });
+    } catch {
+      bytes = null;
+    }
+    if (!bytes || !bytes.length) return null;
+    let blob = null;
+    try {
+      blob = new Blob([bytes], { type: 'video/mp4' });
+    } catch {
+      blob = null;
+    }
+    if (!blob || !blob.size) return null;
+    let url = '';
+    try {
+      url = URL.createObjectURL(blob);
+    } catch {
+      url = '';
+    }
+    if (!url) return null;
+    this._urls.push(url);
+    const frames = Math.max(0, this._frame || 0);
+    const fps = frames > 0 && duration > 0.5 ? Math.max(1, Math.min(CAPTURE_FPS, Math.round(frames / duration))) : CAPTURE_FPS;
+    const clip = {
+      url,
+      blob,
+      mime: 'video/mp4',
+      ext: 'mp4',
+      duration,
+      fps,
+      size: blob.size,
+      w: this.w,
+      h: this.h,
+      audio: useAudio,
+      meta: this.meta ? { ...this.meta } : {},
+    };
+    this.clip = clip;
+    return clip;
+  }
+
+  /** Отмена/сброс WebCodecs-записи без сохранения. */
+  _cancelWc() {
+    this._stopWcPump();
+    this._teardownWc();
+  }
+
+  /** Закрыть энкодеры и звуковой ответвитель WebCodecs-пути. */
+  _teardownWc() {
+    this._stopWcPump();
+    const wc = this._wc;
+    this._wc = null;
+    this._wcMode = false;
+    if (this._wcAudioCapture) {
+      if (this.sound && typeof this.sound.endCapture === 'function') {
+        try {
+          this.sound.endCapture();
+        } catch {
+          /* уже отключено */
+        }
+      }
+      this._wcAudioCapture = null;
+    }
+    if (wc) {
+      try {
+        if (wc.ae && wc.ae.state !== 'closed') wc.ae.close();
+      } catch {
+        /* уже закрыт */
+      }
+      try {
+        if (wc.ve && wc.ve.state !== 'closed') wc.ve.close();
+      } catch {
+        /* уже закрыт */
+      }
+    }
+  }
+
   /** Старт записи ролика. Возвращает true, если запись пошла. */
   start(meta = {}) {
     if (!this.supported) return false;
@@ -396,6 +874,13 @@ export class ClipRecorder {
       cam.updateProjectionMatrix();
     }
 
+    // Основной путь — WebCodecs + свой MP4-муксер
+    if (this._wcAvailable) {
+      if (this._startWc()) return true;
+      this._teardownWc();
+    }
+
+    // Запасной путь: MediaRecorder (только MP4) и канвас-«насос»
     // Первый кадр «насоса» — чёрный, чтобы в ролике не мелькала прозрачность
     try {
       this.pumpCtx.fillStyle = '#000000';
@@ -490,6 +975,22 @@ export class ClipRecorder {
     if (!this.recording || this.paused) return;
     this.paused = true;
     this._pausedAt = performance.now();
+    if (this._wcMode) {
+      // WebCodecs-путь: отмечаем паузу в часах аудиоконтекста, чтобы вырезать её сэмплы,
+      // и приглушаем тракт захвата, чтобы на границе не щёлкнуло
+      const wc = this._wc;
+      const sound = this.sound;
+      const ct = sound && sound.ctx ? sound.ctx.currentTime : 0;
+      if (wc) wc.pauseIntervals.push({ a: ct, b: Infinity });
+      if (this._wcAudioCapture && sound && typeof sound.setPcmGate === 'function') {
+        try {
+          sound.setPcmGate(false);
+        } catch {
+          /* узел уже отключён */
+        }
+      }
+      return;
+    }
     try {
       if (this.recorder && this.recorder.rec && this.recorder.rec.state === 'recording') {
         this.recorder.rec.pause();
@@ -504,6 +1005,22 @@ export class ClipRecorder {
     if (!this.paused) return;
     this._pausedTotal += performance.now() - this._pausedAt;
     this.paused = false;
+    if (this._wcMode) {
+      const wc = this._wc;
+      const sound = this.sound;
+      if (wc) {
+        const iv = wc.pauseIntervals.find((p) => p.b === Infinity);
+        if (iv) iv.b = sound && sound.ctx ? sound.ctx.currentTime : iv.a;
+      }
+      if (this._wcAudioCapture && sound && typeof sound.setPcmGate === 'function') {
+        try {
+          sound.setPcmGate(true);
+        } catch {
+          /* узел уже отключён */
+        }
+      }
+      return;
+    }
     try {
       if (this.recorder && this.recorder.rec && this.recorder.rec.state === 'paused') {
         this.recorder.rec.resume();
@@ -521,11 +1038,13 @@ export class ClipRecorder {
 
   /** Остановить запись и получить ролик: { url, blob, ext, duration, size, meta, ... }. */
   stop() {
-    if (!this.recording || !this.recorder) return Promise.resolve(null);
+    if (!this.recording || (!this.recorder && !this._wcMode)) return Promise.resolve(null);
     // Если игрок остановил запись на паузе, сначала возвращаем рекордер в рабочее состояние
     if (this.paused) this.resume();
     this.recording = false;
     this.duration = this._elapsed();
+    // WebCodecs: дожимаем энкодеры и собираем MP4 своим муксером
+    if (this._wcMode) return this._stopWc();
     const entry = this.recorder;
     return new Promise((resolve) => {
       let settled = false;
@@ -552,6 +1071,19 @@ export class ClipRecorder {
 
   /** Сбросить запись без сохранения (выход в меню, новая игра). */
   cancel() {
+    if (this._wcMode) {
+      this.recording = false;
+      this.paused = false;
+      if (this._stopTimer) {
+        clearTimeout(this._stopTimer);
+        this._stopTimer = 0;
+      }
+      const finishWc = this._stopFinish;
+      this._stopFinish = null;
+      this._cancelWc();
+      if (finishWc) finishWc(false);
+      return;
+    }
     const entry = this.recorder;
     if (entry) {
       entry.done = true;
@@ -606,8 +1138,9 @@ export class ClipRecorder {
     this._teardown();
     this._revoke();
     const duration = this.duration || Math.max(0, (performance.now() - this.startedAt) / 1000);
-    const type = this.mime.split(';')[0] || 'video/mp4';
-    const ext = type === 'video/webm' ? 'webm' : 'mp4';
+    // Ролик — только MP4 (TRUTH.md, п.7)
+    const type = 'video/mp4';
+    const ext = 'mp4';
     if (!entry || !entry.chunks.length) return null;
     let blob = null;
     try {
@@ -645,6 +1178,7 @@ export class ClipRecorder {
   }
 
   _teardown() {
+    if (this._wcMode || this._wc) this._teardownWc();
     this._stopPump();
     if (this.stream) {
       try {

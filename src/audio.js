@@ -5,6 +5,53 @@ const BASE = `${import.meta.env.BASE_URL}audio/`;
 // Настройки звука переживают перезагрузку страницы
 const SOUND_PREFS_KEY = 'krokopata.sound.v1';
 
+// Процессор-ответвитель для записи ролика: отдаёт сырые сэмплы моно в главный поток
+// блоками по 2048 кадров вместе с временем аудиоконтекста начала блока. По этим
+// временам ClipRecorder склеивает AAC ровно в такт с картинкой.
+const PCM_TAP_CODE = `
+class KrokPcmTap extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.size = 2048;
+    this.buf = new Float32Array(this.size);
+    this.n = 0;
+    this.tStart = 0;
+    this.port.onmessage = (e) => {
+      if (e.data && e.data.flush) this._flush();
+    };
+  }
+  _flush() {
+    if (this.n > 0) {
+      const d = this.buf.slice(0, this.n);
+      this.port.postMessage({ t: this.tStart, data: d }, [d.buffer]);
+    }
+    this.buf = new Float32Array(this.size);
+    this.n = 0;
+  }
+  process(inputs) {
+    const inp = inputs[0];
+    const nCh = inp && inp.length ? inp.length : 0;
+    if (this.n === 0) this.tStart = currentTime;
+    for (let i = 0; i < 128; i++) {
+      let s = 0;
+      if (nCh) {
+        for (let c = 0; c < nCh; c++) s += inp[c][i];
+        if (nCh > 1) s /= nCh;
+      }
+      this.buf[this.n++] = s;
+      if (this.n === this.size) {
+        const d = this.buf;
+        this.port.postMessage({ t: this.tStart, data: d }, [d.buffer]);
+        this.buf = new Float32Array(this.size);
+        this.n = 0;
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('krok-pcm-tap', KrokPcmTap);
+`;
+
 const SFX_DEFS = {
   // Свист лопаты: две настоящие записи палки/предмета в воздухе (CC0, freesound)
   swing: [
@@ -216,6 +263,8 @@ export class AudioManager {
     const ctx = this._makeCtx();
     if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
     if (this.unlocked) return;
+    // Заранее готовим PCM-ответвитель, чтобы первая же запись ролика началась без задержки
+    if (ctx && ctx.audioWorklet) this.preparePcmTap().catch(() => {});
     this.unlocked = true;
     for (const loop of Object.values(this.loops)) {
       if (this.buffers[loop.file]) this._startLoop(loop);
@@ -623,6 +672,183 @@ export class AudioManager {
     }
   }
 
+  /**
+   * Захват сырого PCM для WebCodecs-записи MP4 (AAC). Тот же тракт, что и в
+   * beginCapture (эффекты и голос, тихий «глухой» тракт для камеры наблюдения),
+   * но вместо MediaStreamDestination — AudioWorklet-ответвитель, который отдаёт
+   * блоки сэмплов с временем аудиоконтекста. Возвращает capture с onBlock/flush.
+   */
+  beginPcmCapture(opts = {}, onBlock = null) {
+    const ctx = this._makeCtx();
+    if (!ctx || !this.sfxBus || !ctx.audioWorklet) return null;
+    if (this.capture) this.endCapture();
+    const token = (this._captureToken || 0) + 1;
+    this._captureToken = token;
+    try {
+      // Граф захвата строим сразу, синхронно: тракт наблюдения и его гул готовы
+      // с первой миллисекунды, а ворклет-ответвитель подключается чуть позже
+      // (модуль AudioWorklet уже предзагружен в unlock, так что это почти мгновенно)
+      const gain = ctx.createGain();
+      gain.gain.value = 1;
+      this.sfxBus.connect(gain);
+      if (this.voiceBus) this.voiceBus.connect(gain);
+      // Тракт наблюдения: полоса «телефонной линии» и тихий гул, как в beginCapture
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 2300;
+      lp.Q.value = 0.6;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 190;
+      hp.Q.value = 0.5;
+      const cctvIn = ctx.createGain();
+      cctvIn.gain.value = 0.5;
+      const cctvOut = ctx.createGain();
+      cctvOut.gain.value = 0;
+      this.sfxBus.connect(lp);
+      if (this.voiceBus) this.voiceBus.connect(lp);
+      lp.connect(hp);
+      hp.connect(cctvIn);
+      cctvIn.connect(cctvOut);
+      let hiss = null;
+      const hissBuf = this._cctvHissBuf(ctx);
+      if (hissBuf) {
+        hiss = ctx.createBufferSource();
+        hiss.buffer = hissBuf;
+        hiss.loop = true;
+        const hpf = ctx.createBiquadFilter();
+        hpf.type = 'lowpass';
+        hpf.frequency.value = 420;
+        hpf.Q.value = 0.7;
+        const hgain = ctx.createGain();
+        hgain.gain.value = 0.004;
+        hiss.connect(hpf);
+        hpf.connect(hgain);
+        hgain.connect(cctvOut);
+        try {
+          hiss.start();
+        } catch {
+          hiss = null;
+        }
+      }
+      const gate = ctx.createGain();
+      gate.gain.value = 1;
+      gain.connect(gate);
+      cctvOut.connect(gate);
+      const capture = {
+        dest: null,
+        gain,
+        track: null,
+        sampleRate: ctx.sampleRate,
+        ctxTime0: ctx.currentTime,
+        lp,
+        hp,
+        cctvIn,
+        cctvOut,
+        hiss,
+        gate,
+        tap: null,
+        silent: null,
+        cctv: false,
+        onBlock,
+        flush: () => {
+          try {
+            if (capture.tap) capture.tap.port.postMessage({ flush: true });
+          } catch {
+            /* узел уже отключён */
+          }
+        },
+      };
+      this.capture = capture;
+      if (opts && opts.cctv) this.setCaptureCctv(true);
+      // Модуль ворклета: если ещё не загружен, догружаем и подключаем ответвитель
+      this.preparePcmTap()
+        .then((loaded) => {
+          if (!loaded || this.capture !== capture || this._captureToken !== token) return;
+          // Не ждём resume(): если контекст ещё спит, ворклет начнёт слать сэмплы,
+          // как только контекст разбудят (первый звук или жест игрока)
+          if (ctx.state === 'suspended' && ctx.resume) {
+            try {
+              const p = ctx.resume();
+              if (p && p.catch) p.catch(() => {});
+            } catch {
+              /* контекст разбудит первый звук */
+            }
+          }
+          try {
+            const tap = new AudioWorkletNode(ctx, 'krok-pcm-tap', {
+              numberOfInputs: 1,
+              numberOfOutputs: 1,
+              outputChannelCount: [1],
+              channelCount: 2,
+              channelCountMode: 'explicit',
+              channelInterpretation: 'speakers',
+            });
+            // Тянуть граф должен выход к destination; он беззвучный, в колонки этот тракт не идёт
+            const silent = ctx.createGain();
+            silent.gain.value = 0;
+            capture.gate.connect(tap);
+            tap.connect(silent);
+            silent.connect(ctx.destination);
+            capture.tap = tap;
+            capture.silent = silent;
+            tap.port.onmessage = (e) => {
+              if (this.capture !== capture) return;
+              const d = e.data;
+              if (d && d.data && capture.onBlock) capture.onBlock(d);
+            };
+          } catch {
+            /* без ответвителя запишется только видео */
+          }
+        })
+        .catch(() => {});
+      return capture;
+    } catch {
+      this.capture = null;
+      return null;
+    }
+  }
+
+  /** Загрузить модуль AudioWorklet для записи PCM (один раз на аудиоконтекст). */
+  async preparePcmTap() {
+    const ctx = this.ctx || this._makeCtx();
+    if (!ctx || !ctx.audioWorklet) return false;
+    if (ctx.__krokPcmTap) return true;
+    if (!ctx.__krokPcmTapLoad) {
+      const url = URL.createObjectURL(new Blob([PCM_TAP_CODE], { type: 'application/javascript' }));
+      ctx.__krokPcmTapLoad = ctx.audioWorklet
+        .addModule(url)
+        .then(() => {
+          ctx.__krokPcmTap = true;
+          return true;
+        })
+        .catch(() => false)
+        .finally(() => {
+          URL.revokeObjectURL(url);
+        });
+    }
+    try {
+      return await ctx.__krokPcmTapLoad;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Пауза записи: приглушить тракт захвата, чтобы на границе паузы не было щелчка. */
+  setPcmGate(on) {
+    const c = this.capture;
+    if (!c || !c.gate) return;
+    try {
+      const now = this.ctx ? this.ctx.currentTime : 0;
+      const g = c.gate.gain;
+      g.cancelScheduledValues(now);
+      g.setValueAtTime(g.value, now);
+      g.linearRampToValueAtTime(on ? 1 : 0, now + 0.015);
+    } catch {
+      /* узел уже отключён */
+    }
+  }
+
   /** Переключить звук записи между прямым трактом и «глухим» трактом камеры наблюдения. */
   setCaptureCctv(on) {
     const c = this.capture;
@@ -679,9 +905,24 @@ export class AudioManager {
       }
       cut(c.hiss);
     }
+    // Ответвитель PCM (WebCodecs-запись)
+    if (c.tap) {
+      try {
+        c.tap.port.onmessage = null;
+      } catch {
+        /* порт уже закрыт */
+      }
+      cut(c.gate, c.tap);
+      cut(c.tap, c.silent);
+      cut(c.tap);
+    }
+    if (c.silent) cut(c.silent);
+    cut(c.gate);
   }
 
   endCapture() {
+    // Сбрасываем токен: незавершённый beginPcmCapture после await уже не подключится
+    this._captureToken = (this._captureToken || 0) + 1;
     const c = this.capture;
     if (!c) return;
     this.capture = null;
