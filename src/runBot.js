@@ -49,6 +49,11 @@ export function createRunBot() {
             slowmoCd: +(g.slowmoCd || 0).toFixed(2), slowmoT: +(g.slowmoT || 0).toFixed(2),
             croc: cr ? (cr.name + ':' + cr.state + ':t' + cr.stateTime.toFixed(2) + ':bi' + (cr.biteImmune ? 1 : 0)) : '?',
           };
+        } else if (tag === 'shiftWin') {
+          // Победа смены намеренно снимает активное QTE чужой пасти: если бот его
+          // ещё не видел, это не потеря QTE, а снятие на финале
+          const q = g.qte;
+          pre = { qteUnseen: !!(q && q.stage === 'bar' && !q.failed && B.lastQte !== q) };
         }
         const r = orig.apply(this, a);
         try { B.onCall(tag, a, r, g, pre); } catch (e) { B.errors.push('onCall ' + tag + ': ' + e.message); }
@@ -116,7 +121,10 @@ export function createRunBot() {
         c.sandMiss = (c.sandMiss || 0) + 1;
         if (a[1]) c.poopMiss = (c.poopMiss || 0) + 1;
         break;
-      case 'shiftWin': c.shiftWin = (c.shiftWin || 0) + 1; break;
+      case 'shiftWin':
+        c.shiftWin = (c.shiftWin || 0) + 1;
+        if (pre && pre.qteUnseen) c.qteWinCleared = (c.qteWinCleared || 0) + 1;
+        break;
       case 'deaths':
         c.deaths = (c.deaths || 0) + 1;
         anom('death', 'gm=' + g.gameMode + ' shift=' + g.shift + ' hp=' + g.player.hp);

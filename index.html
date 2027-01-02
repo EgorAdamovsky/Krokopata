@@ -266,13 +266,16 @@
           </div>
           <div id="resBadge" class="badge hidden" data-text="death.result.badge"></div>
 
+          <!-- Главное для выбранного режима: время/просмотры/бонус всегда, плюс 1-2 главных счётчика режима -->
           <div class="stats-grid">
             <div class="stat-tile"><span class="stat-tile__label" data-text="death.result.stats.time"></span><span id="resTime" class="stat-tile__value">00:00</span></div>
             <div class="stat-tile stat-tile--gold"><span class="stat-tile__label" data-text="death.result.stats.views"></span><span id="resScore" class="stat-tile__value">0</span></div>
-            <div class="stat-tile"><span class="stat-tile__label"><span class="shovel-ico" aria-hidden="true"></span> <span data-text="death.result.stats.bonks"></span></span><span id="resBonks" class="stat-tile__value">0</span></div>
-            <div class="stat-tile"><span class="stat-tile__label" data-text="death.result.stats.sand"></span><span id="resSand" class="stat-tile__value">0</span></div>
-            <div class="stat-tile"><span class="stat-tile__label" data-text="death.result.stats.combo"></span><span id="resCombo" class="stat-tile__value">×1</span></div>
             <div class="stat-tile"><span class="stat-tile__label" data-text="death.result.stats.bonus"></span><span id="resBonus" class="stat-tile__value">+0</span></div>
+            <div class="stat-tile" data-stat="bonks"><span class="stat-tile__label"><span class="shovel-ico" aria-hidden="true"></span> <span data-text="death.result.stats.bonks"></span></span><span id="resBonks" class="stat-tile__value">0</span></div>
+            <div class="stat-tile" data-stat="eggs"><span class="stat-tile__label" data-text="death.result.stats.eggs"></span><span id="resEggs" class="stat-tile__value">0</span></div>
+            <div class="stat-tile" data-stat="selfies"><span class="stat-tile__label" data-text="death.result.stats.selfies"></span><span id="resSelfies" class="stat-tile__value">0</span></div>
+            <div class="stat-tile" data-stat="poops"><span class="stat-tile__label" data-text="death.result.stats.poops"></span><span id="resPoops" class="stat-tile__value">0</span></div>
+            <div class="stat-tile" data-stat="sand"><span class="stat-tile__label" data-text="death.result.stats.sand"></span><span id="resSand" class="stat-tile__value">0</span></div>
           </div>
 
           <div class="result-total">
@@ -319,13 +322,15 @@
           <h2 class="modal__title modal__title--danger" data-text="gameover.title"></h2>
           <p id="goSub" class="modal__lead"></p>
 
-          <div class="stats-grid stats-grid--five">
+          <!-- Главное за забег по режиму: смена и просмотры всегда, остальное — по режиму -->
+          <div class="stats-grid">
             <div class="stat-tile"><span class="stat-tile__label" data-text="death.result.stats.shift"></span><span id="goShift" class="stat-tile__value">1</span></div>
             <div class="stat-tile stat-tile--gold"><span class="stat-tile__label" data-text="death.result.stats.views"></span><span id="goScore" class="stat-tile__value">0</span></div>
-            <div class="stat-tile"><span class="stat-tile__label"><span class="shovel-ico" aria-hidden="true"></span> <span data-text="death.result.stats.bonks"></span></span><span id="goBonks" class="stat-tile__value">0</span></div>
-            <div class="stat-tile"><span class="stat-tile__label" data-text="death.result.stats.sand"></span><span id="goSand" class="stat-tile__value">0</span></div>
-            <div class="stat-tile"><span class="stat-tile__label" data-text="death.result.stats.sent"></span><span id="goSent" class="stat-tile__value">0</span></div>
-            <div class="stat-tile"><span class="stat-tile__label" data-text="death.result.stats.combo"></span><span id="goCombo" class="stat-tile__value">×1</span></div>
+            <div class="stat-tile" data-stat="bonks"><span class="stat-tile__label"><span class="shovel-ico" aria-hidden="true"></span> <span data-text="death.result.stats.bonks"></span></span><span id="goBonks" class="stat-tile__value">0</span></div>
+            <div class="stat-tile" data-stat="eggs"><span class="stat-tile__label" data-text="death.result.stats.eggs"></span><span id="goEggs" class="stat-tile__value">0</span></div>
+            <div class="stat-tile" data-stat="selfies"><span class="stat-tile__label" data-text="death.result.stats.selfies"></span><span id="goSelfies" class="stat-tile__value">0</span></div>
+            <div class="stat-tile" data-stat="poops"><span class="stat-tile__label" data-text="death.result.stats.poops"></span><span id="goPoops" class="stat-tile__value">0</span></div>
+            <div class="stat-tile" data-stat="sand"><span class="stat-tile__label" data-text="death.result.stats.sand"></span><span id="goSand" class="stat-tile__value">0</span></div>
           </div>
 
           <button id="btnWatchGo" class="btn btn--video hidden" type="button" data-text="gameover.watch"></button>

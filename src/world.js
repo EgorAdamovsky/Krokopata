@@ -1083,7 +1083,7 @@ function ridgeRandom(seed) {
 function createRidge({
   radius, minH, maxH, color, night = color,
   seed = 0, baseY = -3, segs = 260, levels = 8,
-  peaks = 9, pull = 0.34, snow = 0, snowLine = 0,
+  peaks = 9, pull = 0.34, snow = 0, snowLine = 0, minorH = true,
 }) {
   const rng = ridgeRandom(seed + 1.7);
   // Вершины: у каждой свой угол, высота, ширина и крутизна вогнутых склонов
@@ -1096,9 +1096,20 @@ function createRidge({
       p: 1.25 + rng() * 0.55,
     });
   }
+  // Дополнительные мелкие вершины между основными: гряда выглядит изрезанной, а не гребёнкой
+  for (let i = 0; i < peaks * 2; i++) {
+    tops.push({
+      a: ((i + 0.15 + rng() * 0.7) / (peaks * 2)) * TAU,
+      h: minorH ? 0.24 + rng() * 0.36 : 0,
+      w: (TAU / peaks) * (0.2 + rng() * 0.34),
+      p: 1.1 + rng() * 0.5,
+      minor: true,
+    });
+  }
   const prof = (a) => {
     let t = 0;
     for (const pk of tops) {
+      if (pk.minor && pk.h <= 0) continue;
       let d = Math.abs(a - pk.a);
       if (d > Math.PI) d = TAU - d;
       if (d < pk.w) {
@@ -1962,6 +1973,7 @@ export function buildWorld(scene, renderer) {
     night: false,
     cloudMats: [],
     mountainMats: [],
+    ridges: [],
   };
 
   const sunDir = new THREE.Vector3(-0.48, 0.27, -0.83).normalize();
@@ -2481,12 +2493,15 @@ export function buildWorld(scene, renderer) {
     world.trees.push(tree);
   }
 
-  // Слоистые горные гряды: ближние зелёные холмы, средние и дальние — с пиками и снегом
+  // Слоистые горные гряды: ближние зелёные холмы, средние и дальние — с пиками и снегом.
+  // Высота соразмерна расстоянию (не выше ~0.25 радиуса), чтобы горы не нависали до неба:
+  // ближняя гряда — пологие холмы, дальние — изрезанные пики со снежными шапками.
   world.ridgeMats = [];
+  world.ridges = [];
   const ridges = [
-    { radius: 60, minH: 3.5, maxH: 13, color: 0x2a5348, night: 0x0a1424, seed: 1.3, peaks: 11, pull: 0.3, snow: 0 },
-    { radius: 82, minH: 6, maxH: 28, color: 0x5f4a72, night: 0x101c36, seed: 4.1, peaks: 9, pull: 0.36, snow: 0.85, snowLine: 18.5 },
-    { radius: 108, minH: 9, maxH: 46, color: 0x946a84, night: 0x17264a, seed: 7.7, peaks: 8, pull: 0.34, snow: 1, snowLine: 31 },
+    { radius: 58, minH: 2.2, maxH: 8.2, color: 0x2a5348, night: 0x0a1424, seed: 1.3, peaks: 13, pull: 0.34, snow: 0 },
+    { radius: 80, minH: 3.4, maxH: 16.5, color: 0x5f4a72, night: 0x101c36, seed: 4.1, peaks: 12, pull: 0.38, snow: 0.9, snowLine: 10.4 },
+    { radius: 106, minH: 4.8, maxH: 26.5, color: 0x946a84, night: 0x17264a, seed: 7.7, peaks: 11, pull: 0.36, snow: 1, snowLine: 18.2 },
   ];
   for (const r of ridges) {
     const { mesh, mat } = createRidge({
@@ -2495,6 +2510,11 @@ export function buildWorld(scene, renderer) {
     });
     world.ridgeMats.push(mat);
     scene.add(mesh);
+    // Фактическая высота меша пригодится тестам: гряда не должна быть абсурдно высокой
+    const pos = mesh.geometry.getAttribute('position');
+    let topY = -Infinity;
+    for (let i = 1; i < pos.array.length; i += 3) topY = Math.max(topY, pos.array[i]);
+    world.ridges.push({ radius: r.radius, minH: r.minH, maxH: r.maxH, topY, snow: r.snow, mesh, mat });
   }
 
   // Облака: пухлые кучевые из округлых клубов, по одному мешу на облако.
@@ -2666,6 +2686,9 @@ export function buildWorld(scene, renderer) {
   // Опоры забора: нижняя жердь и диагональные подкосы у каждого 4-го столба
   const pWood = new THREE.MeshStandardMaterial({ color: 0x8a5a34, roughness: 0.92, flatShading: true });
   const pWoodDark = new THREE.MeshStandardMaterial({ color: 0x5c3b22, roughness: 0.95, flatShading: true });
+  // Оттенки выцветшего/потёртого дерева для слегка изношенного мостика (та же древесина, другой тон)
+  const pWoodWorn = new THREE.MeshStandardMaterial({ color: 0x9b6b40, roughness: 0.88, flatShading: true });
+  const pWoodGrey = new THREE.MeshStandardMaterial({ color: 0x6f5038, roughness: 0.96, flatShading: true });
   const pMetal = new THREE.MeshStandardMaterial({ color: 0x4c5658, roughness: 0.6, metalness: 0.35, flatShading: true });
   const pMetalDark = new THREE.MeshStandardMaterial({ color: 0x343d40, roughness: 0.7, metalness: 0.3, flatShading: true });
   const pOrange = new THREE.MeshStandardMaterial({ color: 0xf07a34, roughness: 0.6 });
@@ -2834,17 +2857,54 @@ export function buildWorld(scene, renderer) {
     for (const sx of [-0.56, 0.56]) {
       addBox(0.11, 0.15, deckLen, sx, -0.15, deckLen / 2, pWoodDark);
     }
-    // Настил: 14 ровных досок поперёк без щелей, порода чередуется
+    // Настил: 14 досок поперёк без щелей и перепада по высоте, порода чередуется.
+    // Мостик чуть потрёпанный: доски еле заметно перекошены (поворот в плоскости и лёгкий
+    // перекос по ширине), местами выцвели и потёрты, но все лежат на одном уровне.
     const planks = 14;
     const plankD = 0.295;
     const firstZ = plankD / 2 + 0.01;
     const pitch = (deckLen - 0.02 - plankD) / (planks - 1);
+    // Детерминированный «шум» по номеру доски: мостик выглядит одинаково при каждом запуске
+    const wearHash = (i, k) => {
+      const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453;
+      return x - Math.floor(x);
+    };
+    const plankSlots = [];
     for (let i = 0; i < planks; i++) {
-      addBox(deckW, 0.06, plankD, 0, 0, firstZ + i * pitch, i % 2 ? pWood : pWoodDark);
+      const w = wearHash(i, 4);
+      const mat = w < 0.22 ? pWoodWorn : w < 0.4 ? pWoodGrey : i % 2 ? pWood : pWoodDark;
+      // Лёгкая выработка по краю доски: зазор чуть больше, но не щель
+      const cut = 0.006 * wearHash(i, 1);
+      const z = firstZ + i * pitch;
+      const m = addBox(deckW, 0.06, plankD - cut, 0, 0, z, mat);
+      // Чуть перекошенные доски: поворот вокруг вертикали и маленький крен по ширине
+      m.rotation.y = (wearHash(i, 2) - 0.5) * 0.012;
+      m.rotation.z = (wearHash(i, 3) - 0.5) * 0.014;
+      plankSlots.push({ z, mat, rotY: m.rotation.y });
+    }
+    // Потёртости: тонкие выцветшие полосы на поверхности досок, не выше настила
+    const wearPatches = [
+      [2, -0.32, 0.44, 0.065, pWoodWorn],
+      [4, 0.26, 0.52, 0.055, pWoodGrey],
+      [7, -0.42, 0.34, 0.06, pWoodGrey],
+      [9, 0.36, 0.48, 0.075, pWoodWorn],
+      [11, -0.2, 0.4, 0.05, pWoodGrey],
+      [12, 0.44, 0.3, 0.06, pWoodWorn],
+    ];
+    for (const [slot, px, pw, pd, pm] of wearPatches) {
+      const s = plankSlots[slot];
+      const m = addBox(pw, 0.004, pd, px, 0.028, s.z - pd * 0.35, pm);
+      m.rotation.y = s.rotY;
+    }
+    // Сколы на краях двух досок: тёмные выщерблины вровень с настилом
+    for (const [slot, side] of [[3, -1], [10, 1], [6, 1]]) {
+      const s = plankSlots[slot];
+      const m = addBox(0.13, 0.004, 0.075, side * (deckW / 2 - 0.085), 0.028, s.z + 0.06 * side, pWoodDark);
+      m.rotation.y = s.rotY;
     }
     // Две ступеньки с песка на настил: вплотную друг к другу и к передней доске,
-    // по высоте делят подъём на три равных шага
-    addBox(1.34, 0.06, 0.3, 0, -0.143, -0.16, pWood);
+    // по высоте делят подъём на три равных шага; верхняя тоже слегка выцвела
+    addBox(1.34, 0.06, 0.3, 0, -0.143, -0.16, pWoodWorn);
     addBox(1.34, 0.06, 0.3, 0, -0.257, -0.47, pWoodDark);
     // Опорные бруски под ступеньками, чтобы они не висели в воздухе
     for (const sx of [-0.52, 0.52]) {

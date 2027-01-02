@@ -372,9 +372,13 @@ function measurePier(g) {
   const toLen = Math.hypot(toX, toZ) || 1;
   const axisDot = axX * (toX / toLen) + axZ * (toZ / toLen);
   const axisOk = axisDot > 0.9999;
-  const wood = new Set([0x8a5a34, 0x5c3b22]);
+  const wood = new Set([0x8a5a34, 0x5c3b22, 0x9b6b40, 0x6f5038]);
   const planks = [];
   const steps = [];
+  const plankColors = new Set();
+  let plankTilted = 0;
+  let plankWearMax = 0;
+  let wearPatches = 0;
   let piles = 0;
   let pilesBelow = true;
   let maxTop = -99;
@@ -398,8 +402,15 @@ function measurePier(g) {
       const w = prm.width || 0, h = prm.height || 0, d = prm.depth || 0;
       if (Math.abs(h - 0.06) < 0.004 && Math.abs(w - 1.52) < 0.004) {
         planks.push({ x: p.x, y: p.y, z: p.z, d });
+        plankColors.add(col);
+        const tilt = Math.hypot(ch.rotation.y || 0, ch.rotation.z || 0);
+        if (tilt > 0.001) plankTilted++;
+        if (tilt > plankWearMax) plankWearMax = tilt;
       } else if (Math.abs(h - 0.06) < 0.004 && Math.abs(w - 1.34) < 0.004) {
         steps.push({ x: p.x, y: p.y, z: p.z, d });
+      } else if (Math.abs(h - 0.004) < 0.0012 && p.y > 0.02 && p.y + h / 2 <= 0.036) {
+        // Потёртости и сколы на поверхности настила: тонкие деревянные накладки вровень с досками
+        wearPatches++;
       }
       if (Math.abs(h - 0.06) < 0.004 && Math.abs(w - 1.52) < 0.004) deckTop = p.y + h / 2;
     } else if (type === 'CylinderGeometry') {
@@ -445,6 +456,7 @@ function measurePier(g) {
   return {
     originOk, axisDot, axisOk,
     planks: planks.length, plankGapsMax, plankLevel, plankOverlap, deckLen,
+    plankTilted, plankWearMax, plankColors: plankColors.size, wearPatches,
     steps: steps.length, stepGapsMax, stepEven, stepRises,
     piles, pilesBelow, maxTop, otherTypes, badMaterials, hasMap,
   };
@@ -2452,7 +2464,589 @@ const SCENARIOS = [
       ];
     },
   },
-
+  {
+    id: 'truth-mountains', group: 'TRUTH', mode: 'normal', ui: 'title',
+    title: 'TRUTH п.8: горы реалистичных пропорций и с изрезанными пиками',
+    desc: 'Проверяем три горные гряды на фоне: высота каждой соразмерна расстоянию (не выше 0.27 радиуса), дальняя выше средней, средняя выше ближней, у средних и дальних есть снежные шапки, а пики сделаны из множества промежуточных вершин, а не из ровных конусов.',
+    view: 'game', dur: 0.6,
+    setup(rs, S) {
+      const g = S.game;
+      g.toMenu();
+      const ridges = (g.world && g.world.ridges) || [];
+      rs.data.ridges = ridges.map((r) => {
+        const geo = r.mesh && r.mesh.geometry;
+        const pos = geo ? geo.getAttribute('position') : null;
+        const uni = r.mat && r.mat.uniforms ? r.mat.uniforms : null;
+        return {
+          radius: r.radius,
+          minH: r.minH,
+          maxH: r.maxH,
+          topY: r.topY,
+          snow: uni && uni.uSnow ? uni.uSnow.value : r.snow,
+          snowLine: uni && uni.uSnowLine ? uni.uSnowLine.value : 0,
+          verts: pos ? pos.count : 0,
+        };
+      });
+    },
+    ended(rs) { return rs.t >= 0.3; },
+    checks(rs) {
+      const list = rs.data.ridges || [];
+      const low = list.filter((r) => r.topY / r.radius > 0.27);
+      const tooHigh = list.filter((r) => r.topY > r.maxH + 0.2 || r.topY < r.minH);
+      const snowOk = list.length === 3 && list[0].snow === 0 && list[1].snow > 0 && list[1].snowLine > 0 && list[2].snow > 0 && list[2].snowLine > 0;
+      const shapeOk = list.length === 3 && list.every((r) => r.verts > 2000);
+      const rising = list.length === 3 && list[0].topY < list[1].topY && list[1].topY < list[2].topY;
+      return [
+        chk('Три горные гряды на месте', list.length === 3, list.map((r) => `${r.radius} м: верх ${r.topY.toFixed(1)} м`).join('; ')),
+        chk('Горы не нависают над ареной: высота не больше 0.27 радиуса', list.length === 3 && low.length === 0, list.map((r) => `${r.radius} м → ${(r.topY / r.radius).toFixed(2)}`).join('; ')),
+        chk('Фактическая высота в пределах заданной', list.length === 3 && tooHigh.length === 0, list.map((r) => `верх ${r.topY.toFixed(2)} при макс. ${r.maxH}`).join('; ')),
+        chk('Дальняя гряда выше средней, средняя выше ближней', rising, list.map((r) => r.topY.toFixed(1)).join(' < ')),
+        chk('Пики изрезанные: много промежуточных вершин', shapeOk, list.map((r) => `${r.verts} верт.`).join('; ')),
+        chk('Снег только на средней и дальней грядах', snowOk, list.map((r) => `снег ${r.snow}, линия ${r.snowLine}`).join('; ')),
+      ];
+    },
+  },
+  {
+    id: 'truth-crocs-count', group: 'TRUTH', mode: 'normal', ui: 'title',
+    title: 'TRUTH п.9 и 13: много крокодилов только в меню; в игре умеренно и равномерно',
+    desc: 'На титуле 16 крокодилов. В игре их меньше и число зависит от режима и смены: обычный 5→11, яйца 3→7, селфи 8→12. На титуле и в селфи крокодилы расставлены равномерно по вольеру, а не толпой у одной точки.',
+    view: 'game', dur: 0.6,
+    setup(rs, S) {
+      const g = S.game;
+      const saved = { gm: g.gameMode, streak: g.streak || 0, nest: g.eggNestPos || null };
+      g.toMenu();
+      const spread = (pts) => {
+        const n = pts.length;
+        let minPair = Infinity;
+        let sumNear = 0;
+        const quad = [0, 0, 0, 0];
+        const pool = ARENA.pool;
+        let minPool = Infinity;
+        let maxRad = 0;
+        for (let i = 0; i < n; i++) {
+          const a = pts[i];
+          let near = Infinity;
+          for (let j = 0; j < n; j++) {
+            if (i === j) continue;
+            const d = Math.hypot(a.x - pts[j].x, a.z - pts[j].z);
+            if (d < near) near = d;
+            if (j > i && d < minPair) minPair = d;
+          }
+          sumNear += near;
+          quad[(a.x >= 0 ? 1 : 0) + (a.z >= 0 ? 2 : 0)]++;
+          minPool = Math.min(minPool, Math.hypot(a.x - pool.x, a.z - pool.z) - pool.r);
+          maxRad = Math.max(maxRad, Math.hypot(a.x, a.z));
+        }
+        return { n, minPair, meanNear: n ? sumNear / n : 0, maxQuad: n ? Math.max(...quad) / n : 1, minPool, maxRad };
+      };
+      const snap = () => {
+        const all = g.crocs || [];
+        const pts = all.filter((c) => !c.isKid).map((c) => ({ x: c.x, z: c.z }));
+        return { count: pts.length, total: all.length, pts, sp: spread(pts) };
+      };
+      const data = rs.data;
+      data.demo = snap();
+      data.modes = {};
+      for (const gm of ['normal', 'eggs', 'selfie']) {
+        g.gameMode = gm;
+        g.streak = 0;
+        data.modes[gm] = {};
+        for (const n of [1, 12]) {
+          g.eggNestPos = null;
+          g.populateShift(n, false);
+          data.modes[gm][n] = snap();
+        }
+      }
+      g.streak = saved.streak;
+      g.eggNestPos = saved.nest;
+      g.gameMode = saved.gm;
+      g.toMenu();
+      delete data.demo.pts;
+      for (const gm of Object.keys(data.modes)) for (const n of Object.keys(data.modes[gm])) delete data.modes[gm][n].pts;
+    },
+    ended(rs) { return rs.t >= 0.3; },
+    checks(rs) {
+      const d = rs.data;
+      const m = d.modes || {};
+      const c = (gm, n) => (m[gm] && m[gm][n] ? m[gm][n].count : -1);
+      const demo = d.demo ? d.demo.count : 0;
+      const capsOk = c('normal', 1) === 5 && c('normal', 12) === 11 && c('eggs', 1) === 3 && c('eggs', 12) === 7 && c('selfie', 1) === 8 && c('selfie', 12) === 12;
+      const lessThanDemo = [c('normal', 1), c('normal', 12), c('eggs', 1), c('eggs', 12), c('selfie', 1), c('selfie', 12)].every((v) => v > 0 && v < demo);
+      const bound = (ARENA.crocBound != null ? ARENA.crocBound : 18.5) + 0.05;
+      const spOk = (s) => !!s && s.minPair >= 1.8 && s.meanNear >= 2.3 && s.maxQuad <= 0.55 && s.minPool >= 0.8 && s.maxRad <= bound;
+      const sDemo = d.demo && d.demo.sp;
+      const sS1 = m.selfie && m.selfie[1] && m.selfie[1].sp;
+      const sS12 = m.selfie && m.selfie[12] && m.selfie[12].sp;
+      const fmt = (s) => (s ? `n=${s.n}, ближайшая пара ${s.minPair.toFixed(2)} м, среднее до соседа ${s.meanNear.toFixed(2)} м, доля квадранта ${(s.maxQuad * 100).toFixed(0)}%` : '—');
+      return [
+        chk('На титуле 16 крокодилов', demo === 16, `демо: ${demo}`),
+        chk('В игре крокодилов меньше, чем на титуле', lessThanDemo, `normal 1/12: ${c('normal', 1)}/${c('normal', 12)}, eggs: ${c('eggs', 1)}/${c('eggs', 12)}, selfie: ${c('selfie', 1)}/${c('selfie', 12)}, демо ${demo}`),
+        chk('Число крокодилов по режимам и сменам', capsOk, `normal 5→11, eggs 3→7, selfie 8→12; факт ${c('normal', 1)}/${c('normal', 12)}, ${c('eggs', 1)}/${c('eggs', 12)}, ${c('selfie', 1)}/${c('selfie', 12)}`),
+        chk('На титуле крокодилы расставлены равномерно', spOk(sDemo), fmt(sDemo)),
+        chk('В селфи крокодилы равномерно по вольеру, не толпой (1-я смена)', spOk(sS1), fmt(sS1)),
+        chk('В селфи крокодилы равномерно по вольеру, не толпой (12-я смена)', spOk(sS12), fmt(sS12)),
+      ];
+    },
+  },
+  {
+    id: 'truth-dig-anim', group: 'TRUTH', mode: 'normal', clipCam: 'operator',
+    title: 'TRUTH п.10: вскапывание в кадре оператора — живая анимация героя',
+    desc: 'С камеры оператора герой набирает песок и черпает кучку. Модель героя проигрывает цикл вскапывания: digT растёт и сбрасывается, лопата реально двигается, герой виден в кадре записи.',
+    view: 'orbit', cam: { yaw: 0.8, radius: 5.0, pitch: 0.32 }, dur: 3.4, expectRecord: true,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      spreadOthers(g);
+      for (const c of g.crocs || []) { c.attackCooldown = 999; c.noFlee = true; }
+      resetCombat(g);
+      const p = g.player;
+      p.x = 0; p.z = 9; p.yaw = 0; p.pitch = -0.6;
+      const st = rs.data;
+      st.phase = 'wait';
+      st.sandOk = false;
+      st.poopOk = false;
+      st.aimed = false;
+      const rec = () => ({ maxT: 0, maxProg: 0, reset: false, samples: 0, posMax: 0, rotMax: 0, p0: null, q0: null });
+      st.dig = { sand: rec(), poop: rec() };
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const p = g.player;
+      const st = rs.data;
+      const av = g.avatar && g.avatar.group;
+      const shovel = av ? av.getObjectByName('avatarShovel') : null;
+      const sampleMove = (rec) => {
+        if (!shovel) return;
+        if (!rec.p0) { rec.p0 = shovel.position.clone(); rec.q0 = shovel.quaternion.clone(); }
+        const dp = shovel.position.distanceTo(rec.p0);
+        const dot = Math.abs(shovel.quaternion.dot(rec.q0));
+        const ang = 2 * Math.acos(Math.min(1, dot));
+        if (dp > rec.posMax) rec.posMax = dp;
+        if (ang > rec.rotMax) rec.rotMax = ang;
+      };
+      if (st.phase === 'wait') {
+        if (rs.t >= 0.3) {
+          p.sandCooldown = 0;
+          p.sandLoaded = false;
+          p.pitch = -0.6;
+          st.sandOk = g.startSandDig();
+          if (st.sandOk) st.phase = 'sand';
+        }
+        return;
+      }
+      if (st.phase === 'sand') {
+        const rec = st.dig.sand;
+        if (p.digT >= 0) {
+          rec.samples++;
+          if (p.digT > rec.maxT) rec.maxT = p.digT;
+          if (p.digProgress > rec.maxProg) rec.maxProg = p.digProgress;
+          sampleMove(rec);
+        } else if (rec.samples > 0) {
+          rec.reset = true;
+          st.phase = 'toPoop';
+        }
+        return;
+      }
+      if (st.phase === 'toPoop') {
+        const piles = (g.poops || []).filter((pl) => pl.alive);
+        if (!piles.length) { st.phase = 'failed'; return; }
+        const pile = piles[0];
+        const len = Math.hypot(pile.x, pile.z) || 1;
+        p.x = pile.x - (pile.x / len) * 1.35;
+        p.z = pile.z - (pile.z / len) * 1.35;
+        p.vx = 0; p.vz = 0;
+        p.sandLoaded = false;
+        p.sandCooldown = 0;
+        p.pooped = false;
+        aimAt(g, pile.x, pile.z, 0.3);
+        st.aimed = !!g.getAimedPoop();
+        st.poopOk = g.startPoopScoop();
+        st.phase = st.poopOk ? 'poop' : 'failed';
+        return;
+      }
+      if (st.phase === 'poop') {
+        const rec = st.dig.poop;
+        if (p.digT >= 0) {
+          rec.samples++;
+          if (p.digT > rec.maxT) rec.maxT = p.digT;
+          if (p.digProgress > rec.maxProg) rec.maxProg = p.digProgress;
+          sampleMove(rec);
+        } else if (rec.samples > 0) {
+          rec.reset = true;
+          st.phase = 'done';
+        }
+      }
+    },
+    ended(rs) { return rs.data.phase === 'done' || rs.data.phase === 'failed' || rs.t >= 3.2; },
+    checks(rs) {
+      const d = rs.data;
+      const s = (d.dig && d.dig.sand) || {};
+      const q = (d.dig && d.dig.poop) || {};
+      const one = (rec, name) => [
+        chk(`${name}: вскапывание стартовало`, (rec.samples || 0) > 0, `сэмплов ${rec.samples || 0}`),
+        chk(`${name}: цикл анимации прошёл до конца и сбросился`, (rec.maxT || 0) >= 0.34 && (rec.maxT || 0) <= 0.45 && (rec.maxProg || 0) >= 0.85 && rec.reset === true, `digT до ${Number(rec.maxT || 0).toFixed(2)} с, прогресс до ${Number(rec.maxProg || 0).toFixed(2)}, сброс=${rec.reset ? 'да' : 'нет'}`),
+        chk(`${name}: лопата в руках героя реально двигается`, (rec.posMax || 0) > 0.03 || (rec.rotMax || 0) > 0.06, `смещение лопаты ${Number(rec.posMax || 0).toFixed(3)} м, поворот ${Number(rec.rotMax || 0).toFixed(3)} рад`),
+      ];
+      return [
+        chk('Песок набран, кучка зачерпнута', d.sandOk === true && d.poopOk === true, `песок=${d.sandOk ? 'да' : 'нет'}, кучка=${d.poopOk ? 'да' : 'нет'} (прицел ${d.aimed ? 'есть' : 'нет'}, фаза ${d.phase})`),
+        ...one(s, 'Песок'),
+        ...one(q, 'Кучка'),
+        chk('Запись с камеры оператора идёт, герой в кадре', rs.rec.frames > 0 && rs.probe.captures > 0 && rs.probe.avatarShown === true, `кадров записи ${rs.rec.frames}, захватов ${rs.probe.captures}, герой виден=${rs.probe.avatarShown}`),
+      ];
+    },
+  },
+  {
+    id: 'truth-clip-overlay', group: 'TRUTH', mode: 'normal', clipCam: 'operator',
+    title: 'TRUTH п.11: в ролике нет чёрных полос, надписи в верхней трети',
+    desc: 'На сильном ударе в ролике раньше появлялись чёрные полосы сверху и снизу. Теперь их нет: яркость кромок кадра не проваливается относительно середины. Стикеры «бдыщь»/«бах» и эмодзи-акценты подняты в верхнюю треть и не закрывают игру.',
+    view: 'orbit', cam: { yaw: 0.7, radius: 5.2, pitch: 0.3 }, dur: 1.4, expectRecord: true,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      spreadOthers(g);
+      for (const c of g.crocs || []) { c.attackCooldown = 999; c.noFlee = true; }
+      resetCombat(g);
+      setWeather(g, 'day');
+      const p = g.player;
+      p.x = 0; p.z = 9; p.yaw = 0; p.pitch = -0.1;
+      const st = rs.data;
+      st.pulse1 = false;
+      st.pulse2 = false;
+      st.sampled = false;
+      st.stampChecks = [];
+      st.edge = null;
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const rec = g.recorder;
+      const st = rs.data;
+      if (!rec || !rec.recording) return;
+      const readY = () => {
+        const arr = rec._stamps || [];
+        const em = rec._emojiBursts || [];
+        const s = arr.length ? arr[arr.length - 1] : null;
+        const e = em.length ? em[em.length - 1] : null;
+        st.stampChecks.push({ stampY: s ? s.y : null, emojiY: e ? e.y : null, stampX: s ? s.x : null });
+      };
+      if (!st.pulse1 && rs.t >= 0.35) {
+        st.pulse1 = true;
+        g.clipPulse(1.0, '#ffe600', 'crit');
+        readY();
+        // Просим захват кадра с сильным ударом на этом же шаге
+        rec._capAcc = rec.capInterval || 0.05;
+      }
+      if (st.pulse1 && !st.sampled && rec._hitT > 0.055 && rec._hitT < 0.16) {
+        try {
+          const c = rec.ctx;
+          const w = rec.w, h = rec.h;
+          const lum = (x0, y0, x1, y1) => {
+            const iw = Math.max(1, x1 - x0), ih = Math.max(1, y1 - y0);
+            const im = c.getImageData(x0, y0, iw, ih).data;
+            let sum = 0;
+            for (let i = 0; i < im.length; i += 4) sum += 0.299 * im[i] + 0.587 * im[i + 1] + 0.114 * im[i + 2];
+            return sum / (im.length / 4 || 1);
+          };
+          const band = Math.max(1, Math.round(h * 0.025));
+          const refT = lum(0, Math.round(h * 0.08), w, Math.round(h * 0.12));
+          const refB = lum(0, Math.round(h * 0.88), w, Math.round(h * 0.92));
+          const top = lum(0, 0, w, band);
+          const bot = lum(0, h - band, w, h);
+          st.edge = {
+            hitT: rec._hitT,
+            top: top / Math.max(1, refT),
+            bot: bot / Math.max(1, refB),
+            topLum: top, refT, botLum: bot, refB,
+          };
+        } catch (err) {
+          st.edge = { error: String(err && err.message ? err.message : err) };
+        }
+        st.sampled = true;
+      }
+      if (st.pulse1 && !st.pulse2 && rs.t >= 0.35 + 0.32) {
+        st.pulse2 = true;
+        g.clipPulse(0.9, '#ff9f1c', 'ko');
+        readY();
+      }
+    },
+    ended(rs) { return rs.t >= 1.2; },
+    checks(rs) {
+      const d = rs.data;
+      const e = d.edge || {};
+      const st = d.stampChecks || [];
+      const stampOk = st.length >= 2 && st.every((s) => s.stampY != null && s.stampY >= 0.08 && s.stampY <= 0.28);
+      const emojiOk = st.length >= 2 && st.every((s) => s.emojiY != null && s.emojiY >= 0.22 && s.emojiY <= 0.43);
+      const edgeOk = !e.error && e.top != null && e.top >= 0.55 && e.bot >= 0.55;
+      return [
+        chk('Импульсы и запись прошли', rs.rec.frames > 0 && d.pulse1 && d.pulse2, `кадров записи ${rs.rec.frames}, импульсов ${(d.pulse1 ? 1 : 0) + (d.pulse2 ? 1 : 0)}`),
+        chk('Надписи «бдыщь»/«бах» подняты в верхнюю треть кадра', stampOk, st.map((s) => (s.stampY == null ? '—' : s.stampY.toFixed(2))).join(', ')),
+        chk('Эмодзи-акценты тоже не закрывают центр кадра', emojiOk, st.map((s) => (s.emojiY == null ? '—' : s.emojiY.toFixed(2))).join(', ')),
+        chk('На сильном ударе нет чёрных полос сверху и снизу', edgeOk, e.error ? `ошибка: ${e.error}` : `яркость кромки к середине: верх ${Number(e.top || 0).toFixed(2)}, низ ${Number(e.bot || 0).toFixed(2)} (hitT ${Number(e.hitT || 0).toFixed(3)} с)`),
+      ];
+    },
+  },
+  {
+    id: 'truth-mode-stats', group: 'TRUTH', mode: 'normal', ui: 'title',
+    title: 'TRUTH п.12: статистика по режимам осмысленная и без дублей',
+    desc: 'Для каждого режима проверяем плитки на экране результата и гибели: обычный — заколочено; яйца — яиц украдено и заколочено; селфи — селфи сделано; песок — песочных попаданий; говно — говно-бонков и заколочено. В лиде результата нет повторов, а говно-бонки в подписи гибели — только в режиме говна.',
+    view: 'game', dur: 0.6,
+    setup(rs, S) {
+      const g = S.game;
+      const d = g.dom;
+      const modes = ['normal', 'eggs', 'selfie', 'sand', 'poop'];
+      const visibleStats = (screen) => Array.from(screen.querySelectorAll('[data-stat]'))
+        .filter((el) => !el.classList.contains('hidden'))
+        .map((el) => el.dataset.stat)
+        .sort()
+        .join(',');
+      rs.data.expect = { normal: 'bonks', eggs: 'bonks,eggs', selfie: 'selfies', sand: 'sand', poop: 'bonks,poops' };
+      const out = (rs.data.res = {});
+      const go = (rs.data.go = {});
+      g.ending = null;
+      for (const m of modes) {
+        g.gameMode = m;
+        g.streak = 0;
+        g.score = 0;
+        g.startShift(1, {});
+        g.resetClip();
+        g.operatorShutUp?.();
+        g.gameMode = m;
+        g.mode = 'playing';
+        g.stats = { time: 10, bonks: 3, crits: 2, sandHits: 5, sent: 1, hitsTaken: 1, maxCombo: 2, bonus: 0, score: 0, poops: 4, eggs: 2, selfies: 1 };
+        g.score = 100;
+        g.shiftStartScore = 0;
+        g.shift = 3;
+        g.finishShift();
+        out[m] = {
+          tiles: visibleStats(d.screenResult),
+          bonks: d.resBonks.textContent,
+          eggs: d.resEggs.textContent,
+          selfies: d.resSelfies.textContent,
+          poops: d.resPoops.textContent,
+          sand: d.resSand.textContent,
+          lead: d.resLead.textContent,
+        };
+        // Гибель: на экране «Эфир оборван» показываем накопленное за забег
+        g.ending = null;
+        g.operatorShutUp?.();
+        g.gameMode = m;
+        g.streak = 0;
+        g.deathStreak = 0;
+        Object.assign(g.run, { bonks: 12, eggs: 4, selfies: 5, poops: 7, sandHits: 6 });
+        g.score = 4321;
+        g.shift = 3;
+        g.showGameOver();
+        go[m] = {
+          tiles: visibleStats(d.screenGameover),
+          bonks: d.goBonks.textContent,
+          eggs: d.goEggs.textContent,
+          selfies: d.goSelfies.textContent,
+          poops: d.goPoops.textContent,
+          sand: d.goSand.textContent,
+          sub: d.goSub.textContent,
+        };
+      }
+      g.operatorShutUp?.();
+      g.ending = null;
+      g.toMenu();
+    },
+    ended(rs) { return rs.t >= 0.3; },
+    checks(rs) {
+      const res = rs.data.res || {};
+      const go = rs.data.go || {};
+      const ex = rs.data.expect || {};
+      const modes = ['normal', 'eggs', 'selfie', 'sand', 'poop'];
+      const names = { normal: 'Обычный', eggs: 'Яйца', selfie: 'Селфи', sand: 'Песок', poop: 'Говно' };
+      const tilesOk = modes.every((m) => res[m] && res[m].tiles === ex[m] && go[m] && go[m].tiles === ex[m]);
+      const valuesOk = modes.every((m) => res[m] && res[m].bonks === '3' && res[m].eggs === '2' && res[m].selfies === '1' && res[m].poops === '4' && res[m].sand === '5'
+        && go[m] && go[m].bonks === '12' && go[m].eggs === '4' && go[m].selfies === '5' && go[m].poops === '7' && go[m].sand === '6');
+      const dupWords = ['Яиц сдано', 'Селфи сделано', 'Говно-бонков'];
+      const leadClean = modes.every((m) => res[m] && dupWords.every((w) => !res[m].lead.includes(w)));
+      const subClean = modes.every((m) => go[m] && !go[m].sub.includes('Яиц сдано') && !go[m].sub.includes('Селфи сделано')
+        && (m === 'poop' ? go[m].sub.includes('Говно-бонков: 7') : !go[m].sub.includes('Говно-бонков')));
+      return [
+        chk('Плитки статистики зависят от режима (результат и гибель)', tilesOk, modes.map((m) => `${names[m]}: результат [${res[m] ? res[m].tiles : '—'}], гибель [${go[m] ? go[m].tiles : '—'}]`).join('; ')),
+        chk('Счётчики результата и гибели показывают реальные числа', valuesOk, modes.map((m) => `${names[m]}: ${res[m] ? `${res[m].bonks}/${res[m].eggs}/${res[m].selfies}/${res[m].poops}/${res[m].sand}` : '—'}`).join('; ')),
+        chk('В лиде результата нет дублей статистики', leadClean, modes.map((m) => (res[m] ? res[m].lead.slice(0, 48) : '—')).join(' | ')),
+        chk('В подписи гибели говно-бонки только в режиме говна', subClean, modes.map((m) => `${names[m]}: ${go[m] ? go[m].sub : '—'}`).join('; ')),
+      ];
+    },
+  },
+  {
+    id: 'truth-selfie-live', group: 'TRUTH', mode: 'selfie',
+    title: 'TRUTH п.13: в селфи живые руки и плавный выход из позы',
+    desc: 'В позе селфи кисти героя не заморожены статуей, а живут; после выхода из позы камера не прыгает рывком в первый взгляд, а плавно доезжает за ~0.42 с, герой всё это время остаётся в кадре.',
+    view: 'orbit', cam: { yaw: 0.5, radius: 5.2, pitch: 0.3 }, dur: 2.6,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      setupSelfie(rs, S);
+      const st = rs.data;
+      st.arm = { L: null, R: null, maxL: 0, maxR: 0, samples: 0 };
+      st.exit = { active: false, done: false, dur: 0, pts: [], path: 0, maxStep: 0, avatarHidden: 0, frames: 0 };
+      st.triggered = false;
+      st.heldAtTrigger = 0;
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const st = rs.data;
+      const av = g.avatar && g.avatar.group;
+      const sp = g.selfiePose;
+      const qAngle = (a, b) => 2 * Math.acos(Math.min(1, Math.abs(a.dot(b))));
+      const sampleArm = () => {
+        if (!av) return;
+        const wl = av.getObjectByName('armLWrist');
+        const wr = av.getObjectByName('armRWrist');
+        if (!wl || !wr) return;
+        if (!st.arm.L) { st.arm.L = wl.quaternion.clone(); st.arm.R = wr.quaternion.clone(); }
+        st.arm.samples++;
+        const al = qAngle(wl.quaternion, st.arm.L);
+        const ar = qAngle(wr.quaternion, st.arm.R);
+        if (al > st.arm.maxL) st.arm.maxL = al;
+        if (ar > st.arm.maxR) st.arm.maxR = ar;
+      };
+      if (!st.triggered) {
+        if (sp && !sp.done && rs.t >= 0.25 && rs.t <= 1.05) sampleArm();
+        if (sp && rs.t >= 1.1) {
+          st.triggered = true;
+          st.heldAtTrigger = sp.held || 0;
+          // Выход из позы без кадра: должен быть плавным, не рывком
+          g.endSelfiePose(false);
+          st.exit.active = true;
+          if (g.selfieExit) st.exit.dur = g.selfieExit.dur;
+        }
+        return;
+      }
+      if (st.exit.done) return;
+      const ex = g.selfieExit;
+      const cam = g.camera;
+      if (!ex) { st.exit.done = true; return; }
+      st.exit.frames++;
+      if (!av || av.visible === false) st.exit.avatarHidden++;
+      const p = { x: cam.position.x, y: cam.position.y, z: cam.position.z };
+      const prev = st.exit.pts[st.exit.pts.length - 1];
+      if (prev) {
+        const step = Math.hypot(p.x - prev.x, p.y - prev.y, p.z - prev.z);
+        st.exit.path += step;
+        if (step > st.exit.maxStep) st.exit.maxStep = step;
+      }
+      st.exit.pts.push(p);
+    },
+    ended(rs) { return rs.data.exit.done || rs.t >= 2.5; },
+    checks(rs) {
+      const st = rs.data;
+      const arm = st.arm || {};
+      const ex = st.exit || {};
+      const armOk = (arm.samples || 0) >= 20 && (arm.maxL || 0) > 0.02 && (arm.maxR || 0) > 0.02;
+      const stepsOk = (ex.frames || 0) >= 10 && (ex.path || 0) > 0.4 && (ex.maxStep || 0) / Math.max(0.001, ex.path || 1) <= 0.25;
+      return [
+        chk('Поза селфи включилась', st.triggered === true, `поза=${st.triggered ? 'да' : 'нет'}, удержание ${Number(st.heldAtTrigger || 0).toFixed(2)} с`),
+        chk('Кисти рук в позе живут, а не заморожены', armOk, `сэмплов ${arm.samples || 0}, поворот левой ${Number(arm.maxL || 0).toFixed(3)} рад, правой ${Number(arm.maxR || 0).toFixed(3)} рад`),
+        chk('Выход из позы плавный: много промежуточных кадров без рывка', stepsOk, `кадров ${ex.frames || 0}, путь ${Number(ex.path || 0).toFixed(2)} м, макс. шаг ${Number(ex.maxStep || 0).toFixed(3)} м (${(100 * (ex.maxStep || 0) / Math.max(0.001, ex.path || 1)).toFixed(0)}% пути)`),
+        chk('Герой остаётся в кадре, пока камера уезжает из позы', (ex.frames || 0) > 0 && (ex.avatarHidden || 0) === 0, `кадров ${ex.frames || 0}, скрыт в ${ex.avatarHidden || 0}`),
+        chk('Длительность перехода из позы — около 0.42 с', ex.dur >= 0.3 && ex.dur <= 0.7, `dur=${Number(ex.dur || 0).toFixed(2)} с`),
+      ];
+    },
+  },
+  {
+    id: 'truth-pier-worn', group: 'TRUTH', mode: 'normal', ui: 'title',
+    title: 'TRUTH п.14: мостик чуть потрёпанный, но ровный и без перил',
+    desc: 'Настил по-прежнему ровный, без щелей и перепадов, но доски слегка перекошены, отличаются оттенком дерева, на них есть потёртости и сколы. Выше настила по-прежнему ничего нет, ступеньки и сваи на месте.',
+    view: 'game', dur: 0.6,
+    setup(rs, S) {
+      const g = S.game;
+      g.toMenu();
+      rs.data.pier = measurePier(g, THREE);
+    },
+    ended(rs) { return rs.t >= 0.3; },
+    checks(rs) {
+      const p = rs.data.pier || {};
+      if (p.error) return [chk('Мостик найден в мире', false, p.error)];
+      const ok = (b) => (b ? 'да' : 'НЕТ');
+      return [
+        chk('Мостик на месте и по оси пруда', p.axisOk === true && p.originOk === true, `ось радиальная=${ok(p.axisOk)}, позиция=${ok(p.originOk)}`),
+        chk('Настил из 14 ровных досок без щелей и перепада', p.planks === 14 && p.plankGapsMax <= 0.025 && p.plankLevel === true && p.plankOverlap === false, `досок ${p.planks}, макс. щель ${Number(p.plankGapsMax || 0).toFixed(3)} м, один уровень=${ok(p.plankLevel)}`),
+        chk('Доски слегка перекошены и потёрты: лёгкая изношенность', (p.plankTilted || 0) >= 10 && (p.plankWearMax || 0) > 0.001 && (p.plankWearMax || 0) <= 0.03, `перекошено ${p.plankTilted || 0} из ${p.planks}, макс. наклон ${Number(p.plankWearMax || 0).toFixed(4)} рад`),
+        chk('Оттенки дерева разные, на досках есть потёртости и сколы', (p.plankColors || 0) >= 3 && (p.wearPatches || 0) >= 6 && p.hasMap === false, `оттенков ${p.plankColors || 0}, потёртостей и сколов ${p.wearPatches || 0}`),
+        chk('Ничего не торчит выше настила: нет перил, стоек и верёвок', p.maxTop <= 0.04 && p.otherTypes === 0, `макс. верх ${Number(p.maxTop || 0).toFixed(3)} м, посторонних тел ${p.otherTypes || 0}`),
+        chk('Ступеньки и сваи на месте, только дерево окружения', p.steps === 2 && p.stepEven === true && p.piles === 8 && p.pilesBelow === true && p.badMaterials === 0, `ступенек ${p.steps}, свай ${p.piles}, чужих материалов ${p.badMaterials}`),
+      ];
+    },
+  },
+  {
+    id: 'truth-qte-zone', group: 'TRUTH', mode: 'normal', ui: 'title',
+    title: 'TRUTH п.15: окно уворота и контратаки гуляет по шкале случайно',
+    desc: 'Окно успеха раньше стояло в конце шкалы. Теперь для уворота и контратаки оно каждый раз в новом месте: ширина прежняя, но окна разбросаны по всей рабочей части шкалы, и полоса QTE получает те же значения в CSS.',
+    view: 'game', dur: 0.6,
+    setup(rs, S) {
+      const g = S.game;
+      restartShift(g, 1);
+      resetCombat(g);
+      spreadOthers(g);
+      const data = rs.data;
+      const calc = (arr) => {
+        const cs = arr.map(([a, b]) => (a + b) / 2);
+        const mean = cs.reduce((s, v) => s + v, 0) / Math.max(1, cs.length);
+        const std = Math.sqrt(cs.reduce((s, v) => s + (v - mean) ** 2, 0) / Math.max(1, cs.length));
+        return {
+          n: arr.length,
+          minC: Math.min(...cs),
+          maxC: Math.max(...cs),
+          std,
+          low: cs.filter((c) => c < 0.45).length,
+          high: cs.filter((c) => c > 0.55).length,
+          minZ: Math.min(...arr.map(([a]) => a)),
+          maxZ: Math.max(...arr.map(([, b]) => b)),
+          widthMin: Math.min(...arr.map(([a, b]) => b - a)),
+          widthMax: Math.max(...arr.map(([a, b]) => b - a)),
+        };
+      };
+      g._qteZoneHist = [];
+      const p1 = [];
+      for (let i = 0; i < 80; i++) p1.push(g.rollQteZone(1));
+      g._qteZoneHist = [];
+      const p2 = [];
+      for (let i = 0; i < 80; i++) p2.push(g.rollQteZone(2));
+      data.phase1 = calc(p1);
+      data.phase2 = calc(p2);
+      data.expectW1 = SLOWMO.dodge.zone[1] - SLOWMO.dodge.zone[0];
+      data.expectW2 = SLOWMO.counter.zone[1] - SLOWMO.counter.zone[0];
+      // Настоящий запуск QTE: окно и CSS-переменные полосы должны совпадать
+      const c = g.crocs[0];
+      g.startQte(c);
+      const q = g.qte;
+      const ov = g.dom.qteOverlay;
+      const css = (name) => parseFloat(ov.style.getPropertyValue(name));
+      data.real1 = q ? { z0: q.z0, z1: q.z1, css0: css('--z0'), css1: css('--z1') } : null;
+      if (q) {
+        q.phase = 2;
+        g.qteShowPhase();
+        data.real2 = { z0: q.z0, z1: q.z1, css0: css('--z0'), css1: css('--z1') };
+      }
+      g.clearQte();
+      g.toMenu();
+    },
+    ended(rs) { return rs.t >= 0.3; },
+    checks(rs) {
+      const d = rs.data;
+      const one = (s, w, name) => {
+        const okWidth = s && s.widthMin >= w - 1e-6 && s.widthMax <= w + 1e-6;
+        const okBounds = s && s.minZ >= 0.16 - 1e-6 && s.maxZ <= 0.84 + 1e-6;
+        const okSpread = s && s.maxC - s.minC > 0.25 && s.std > 0.07 && s.low >= 3 && s.high >= 3;
+        return chk(`${name}: окно каждый раз в новом месте по всей шкале`, okWidth && okBounds && okSpread, s ? `центры ${s.minC.toFixed(2)}…${s.maxC.toFixed(2)} (разброс ${(s.maxC - s.minC).toFixed(2)}, σ ${s.std.toFixed(2)}), края окна ${s.minZ.toFixed(2)}…${s.maxZ.toFixed(2)}, ширина ${s.widthMin.toFixed(2)}…${s.widthMax.toFixed(2)}` : 'нет данных');
+      };
+      const r1 = d.real1 || {};
+      const r2 = d.real2 || {};
+      const realOk = r1.z0 >= 0.16 - 1e-6 && r1.z1 <= 0.84 + 1e-6 && Math.abs(r1.z0 - r1.css0) < 1e-4 && Math.abs(r1.z1 - r1.css1) < 1e-4
+        && Math.abs((r1.z1 - r1.z0) - d.expectW1) < 1e-4
+        && r2.z0 >= 0.16 - 1e-6 && r2.z1 <= 0.84 + 1e-6 && Math.abs(r2.z0 - r2.css0) < 1e-4 && Math.abs(r2.z1 - r2.css1) < 1e-4
+        && Math.abs((r2.z1 - r2.z0) - d.expectW2) < 1e-4;
+      return [
+        one(d.phase1, d.expectW1, 'Уворот'),
+        one(d.phase2, d.expectW2, 'Контратака'),
+        chk('Полоса QTE берёт случайное окно из игры', realOk, `уворот ${Number(r1.z0 || 0).toFixed(2)}…${Number(r1.z1 || 0).toFixed(2)} (CSS ${Number(r1.css0 || 0).toFixed(2)}…${Number(r1.css1 || 0).toFixed(2)}), контратака ${Number(r2.z0 || 0).toFixed(2)}…${Number(r2.z1 || 0).toFixed(2)}`),
+      ];
+    },
+  },
 ];
 
 // ============================================================
@@ -2496,7 +3090,7 @@ function fullShift(id, mode, shift, title, desc, opts = {}) {
       out.push(chk('Смена пройдена до экрана результата', F.endMode === 'result', 'итог: ' + (F.endMode || g.mode) + ', время ' + rs.t.toFixed(1) + ' с'));
       out.push(chk('Герой не получил укусов', (c.bites || 0) === 0 && (st.hitsTaken || 0) === 0 && (c.deaths || 0) === 0, 'укусов ' + (c.bites || 0) + ', hitsTaken ' + (st.hitsTaken || 0) + ', смертей ' + (c.deaths || 0) + ', HP ' + rs.player.hpStart + ' → ' + rs.player.hpLast));
       out.push(chk('Промахов QTE нет', (c.qteMiss || 0) === 0, 'QTE ' + (c.qteSeen || 0) + ', уворотов ' + (c.dodgeOk || 0) + ', контратак ' + (c.counterOk || 0) + ', промахов ' + (c.qteMiss || 0)));
-      out.push(chk('Начатые QTE учтены ботом', (c.qteSeen || 0) === (c.qteStart || 0), 'QTE начато ' + (c.qteStart || 0) + ', увидено ' + (c.qteSeen || 0) + ', уворотов ' + (c.dodgeOk || 0) + ', контратак ' + (c.counterOk || 0)));
+      out.push(chk('Начатые QTE учтены ботом', (c.qteSeen || 0) + (c.qteWinCleared || 0) === (c.qteStart || 0), 'QTE начато ' + (c.qteStart || 0) + ', увидено ' + (c.qteSeen || 0) + ', снято победой ' + (c.qteWinCleared || 0) + ', уворотов ' + (c.dodgeOk || 0) + ', контратак ' + (c.counterOk || 0)));
       if (mode === 'normal') out.push(chk('Бой с крокодилами был (бонки или броски)', (st.bonks || 0) + (st.sandHits || 0) > 0, 'bonks ' + (st.bonks || 0) + ', критов ' + (st.crits || 0) + ', попаданий броском ' + (st.sandHits || 0)));
       if (mode === 'eggs') out.push(chk('Яйца собраны и брошены, ни одно не разбито', (c.eggBreak || 0) === 0 && (c.eggPick || 0) > 0 && (c.eggThrow || 0) > 0, 'собрано ' + (c.eggPick || 0) + ', брошено ' + (c.eggThrow || 0) + ', разбито ' + (c.eggBreak || 0) + ', осталось ' + (g.eggsLeft ? g.eggsLeft() : '—')));
       if (mode === 'selfie') out.push(chk('Селфи-кадр снят, героя не съели', (c.selfieOk || 0) >= 1 && (c.selfieEaten || 0) === 0, 'кадров ' + (c.selfieOk || 0) + ', съеден ' + (c.selfieEaten || 0)));
@@ -3298,7 +3892,9 @@ export class RunStudio {
     const mode = sc.qteMode || 'normal';
     const center = (q.z0 + q.z1) / 2;
     if (q.phase === 1) {
-      if (mode === 'earlyLate' && !rs.qte.earlyTried && p >= 0.16) {
+      // Ранний клик — в самом начале полосы, заведомо до минимально возможного окна
+      // (z0 >= 0.16): лок 0.24 с успевает истечь внутри окна даже при самой ранней зоне
+      if (mode === 'earlyLate' && !rs.qte.earlyTried && p >= 0.02) {
         rs.qte.earlyTried = true;
         g.tryQte();
         rs.qte.earlyDone = !!(g.qte && g.qte.lock > 0);

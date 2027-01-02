@@ -2,7 +2,7 @@
 // Нужен dev-сервер (npm run dev, порт 5173).
 // Запуск: powershell -NoProfile -ExecutionPolicy Bypass -File tools/cdp/run_cdp.ps1 truth
 // Результат: tools/cdp/out/truth/report.json и скриншоты рядом.
-// Что проверяется в студии (npm run check:studio, группа TRUTH): п.2, п.3, п.4, п.5, п.6, формат п.7.
+// Что проверяется в студии (npm run check:studio, группа TRUTH): п.2, п.3, п.4, п.5, п.6, формат п.7, п.8–15.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

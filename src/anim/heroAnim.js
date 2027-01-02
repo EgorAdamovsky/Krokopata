@@ -2001,9 +2001,14 @@ export function createHeroAnimator(rig) {
         // Руки: цель кисти в координатах героя переводим в систему корпуса и решаем IK.
         // Кулак приходит точно в цель, локоть уходит в сторону полюса, рукава не ломаются.
         _sfInv.copy(upper.quaternion).invert();
-        const sfArm = (arm, target, pole, defPole) => {
+        const sfArm = (arm, target, pole, defPole, sign) => {
           if (!target) return;
-          _sfTarget.set(target[0], target[1] - 0.82, target[2]).applyQuaternion(_sfInv);
+          // Живые руки: кисть не застывает в позе, а чуть дышит и покачивается,
+          // цель руки тоже едва заметно гуляет - силуэт не выглядит манекеном
+          const gx = 0.02 * Math.sin(sfTime * 2.3 + sign * 1.3) + 0.008 * Math.sin(sfTime * 5.7 + sign);
+          const gy = 0.016 * Math.sin(sfTime * 1.9 + sign * 0.6);
+          const gz = 0.014 * Math.sin(sfTime * 2.7 + sign * 0.9);
+          _sfTarget.set(target[0] + gx, target[1] - 0.82 + gy, target[2] + gz).applyQuaternion(_sfInv);
           const p = pole || defPole;
           solveArm(arm, _sfTarget, p[0], p[1], p[2]);
           _avIkS.copy(arm.shoulder.quaternion);
@@ -2013,11 +2018,18 @@ export function createHeroAnimator(rig) {
           const skA = sk * sk;
           arm.shoulder.quaternion.slerp(_avIkS, skA);
           arm.elbow.quaternion.slerp(_avIkE, skA);
-          // Кисть без хвата смотрит вдоль предплечья: slerp к identity даёт расслабленную ладонь
-          arm.wrist.quaternion.slerp(_avIdQ, skA);
+          // Кисть живая: лёгкое покачивание и поворот ладони в такт позе, а не жёсткий кол
+          _avEuler.set(
+            0.16 * Math.sin(sfTime * 2.4 + sign * 0.8) + 0.05 * Math.sin(sfTime * 4.8 + sign * 1.9),
+            0.22 * Math.sin(sfTime * 1.8 + sign * 0.5),
+            sign * (0.12 + 0.14 * Math.sin(sfTime * 2.9 + sign * 0.3)),
+            'XYZ'
+          );
+          _avProcW.setFromEuler(_avEuler);
+          arm.wrist.quaternion.slerp(_avProcW, skA);
         };
-        sfArm(armL, pd.lh, pd.lp, [-0.45, -0.55, 0.5]);
-        sfArm(armR, pd.rh, pd.rp, [0.45, -0.55, 0.5]);
+        sfArm(armL, pd.lh, pd.lp, [-0.45, -0.55, 0.5], 1);
+        sfArm(armR, pd.rh, pd.rp, [0.45, -0.55, 0.5], -1);
         // В селфи-режиме лопату убираем из рук: герой позирует без неё
         shovel.visible = false;
         // Герой смотрит в камеру: голова доворачивается в сторону объектива.

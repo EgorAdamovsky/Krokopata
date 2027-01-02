@@ -70,6 +70,8 @@ const SELFIE_RANGE = 3.7;
 const SELFIE_CALM_DIST = 13.5;
 // Сколько держим вид со стороны и позу после кадра, чтобы игрок увидел вспышку, оператора и снимок
 const SELFIE_SHOT_HOLD = 0.9;
+// Сколько секунд у модели героя идёт анимация вскапывания после одного зачёрпа (лопата/корпус)
+const AVATAR_DIG_TIME = 0.42;
 // Сколько секунд держать нужную позу, прежде чем кадр засчитается: герой успевает в неё встать
 const SELFIE_HOLD = 0.6;
 // Передышка после удачного кадра: соседние спящие не просыпаются от шагов, пока герой не отойдёт
@@ -389,17 +391,20 @@ export class Game {
       resTime: document.getElementById('resTime'),
       resScore: document.getElementById('resScore'),
       resBonks: document.getElementById('resBonks'),
+      resEggs: document.getElementById('resEggs'),
+      resSelfies: document.getElementById('resSelfies'),
+      resPoops: document.getElementById('resPoops'),
       resSand: document.getElementById('resSand'),
-      resCombo: document.getElementById('resCombo'),
       resBonus: document.getElementById('resBonus'),
       resTotal: document.getElementById('resTotal'),
       goSub: document.getElementById('goSub'),
       goShift: document.getElementById('goShift'),
       goScore: document.getElementById('goScore'),
       goBonks: document.getElementById('goBonks'),
+      goEggs: document.getElementById('goEggs'),
+      goSelfies: document.getElementById('goSelfies'),
+      goPoops: document.getElementById('goPoops'),
       goSand: document.getElementById('goSand'),
-      goSent: document.getElementById('goSent'),
-      goCombo: document.getElementById('goCombo'),
     };
 
     this.app = this.dom.app;
@@ -430,6 +435,8 @@ export class Game {
     // Селфи-режим: одна финальная фотография за смену, герой встаёт в позу из задания
     this.selfiePose = null;
     this.selfieActive = null;
+    // Плавный возврат камеры из селфи-позы к первому взгляду (без жёсткого обрыва кадра)
+    this.selfieExit = null;
     this.selfiePoseIdx = 0;
     // Нужная поза этой смены (0..SELFIE_POSE_COUNT-1) и финальный снимок для экрана результата
     this.selfieTask = 0;
@@ -440,9 +447,9 @@ export class Game {
     this.combo = 0;
     this.comboTimer = 0;
     this.maxCombo = 0;
-    this.run = { bonks: 0, crits: 0, sandHits: 0, sent: 0, hitsTaken: 0, bestCombo: 0, time: 0, shifts: 0, poops: 0 };
+    this.run = { bonks: 0, crits: 0, sandHits: 0, sent: 0, hitsTaken: 0, bestCombo: 0, time: 0, shifts: 0, poops: 0, eggs: 0, selfies: 0 };
     this.runBest = false;
-    this.stats = { time: 0, bonks: 0, crits: 0, sandHits: 0, sent: 0, hitsTaken: 0, maxCombo: 0, bonus: 0, score: 0, poops: 0 };
+    this.stats = { time: 0, bonks: 0, crits: 0, sandHits: 0, sent: 0, hitsTaken: 0, maxCombo: 0, bonus: 0, score: 0, poops: 0, eggs: 0, selfies: 0 };
     this.best = this.loadBest();
 
     this.player = this.makePlayer();
@@ -1774,6 +1781,18 @@ export class Game {
     const sp = this.selfiePose;
     const shotDone = !!(sp && sp.done);
     if (sp && sp.croc) sp.croc.mouthOverride = null;
+    const exiting = this.mode === 'playing' && this.gameMode === 'selfie' && !!sp && !!this.camera;
+    // Возврат из позы не рывком: запоминаем кадр камеры и плавно уводим его в первый взгляд
+    if (exiting) {
+      const c = this.camera;
+      this.selfieExit = {
+        t: 0,
+        dur: shotDone ? 0.55 : 0.42,
+        pos: c.position.clone(),
+        quat: c.quaternion.clone(),
+        fov: c.fov || ARENA.baseFov,
+      };
+    }
     this.selfiePose = null;
     this.selfieActive = null;
     if (this.dom.selfieHud) this.dom.selfieHud.classList.add('hidden');
@@ -1782,7 +1801,8 @@ export class Game {
       // После удачного кадра даём передышку: соседний спящий не съедает героя в ту же секунду.
       if (shotDone) this.crocGrace = Math.max(this.crocGrace, SELFIE_GRACE);
       if (this.dom.crosshair) this.dom.crosshair.classList.remove('hidden');
-      this.showFirstPersonView();
+      // Модель героя и камера доезжают до первого взгляда плавно (см. updateCamera)
+      if (!this.selfieExit) this.showFirstPersonView();
       // Возвращаем захват мыши, если герой жив; если браузер не дал без клика - мышь и так работает
       if (relock && !this.player.dead) this.lockPointer();
     }
@@ -2015,7 +2035,7 @@ export class Game {
    *  держится зазор (сначала 3.4 м, в тесноте допустимо до 2.2 м). avoid — уже
    *  занятые точки (стражи гнезда), nest/nestR — круг вокруг гнезда, куда не лезем. */
   randomCrocPoints(count, opts = {}) {
-    const { avoid = [], nest = null, nestR = 4.4 } = opts;
+    const { avoid = [], nest = null, nestR = 4.4, tries = 36, minGap = 3.4 } = opts;
     const landOk = (x, z) =>
       Math.hypot(x, z) <= ARENA.crocBound - 1.6 &&
       Math.hypot(x - ARENA.pool.x, z - ARENA.pool.z) >= ARENA.pool.r + 1.7 &&
@@ -2025,8 +2045,8 @@ export class Game {
     for (let k = 0; k < count; k++) {
       let best = null;
       let bestScore = -1;
-      // Лучший из 36 случайных кандидатов: точки не сбиваются в кучу у бассейна
-      for (let att = 0; att < 36; att++) {
+      // Лучший из N случайных кандидатов: точки не сбиваются в кучу у бассейна
+      for (let att = 0; att < tries; att++) {
         const a = Math.random() * Math.PI * 2;
         const r = Math.sqrt(Math.random()) * (ARENA.crocBound - 1.8);
         const x = Math.sin(a) * r;
@@ -2039,7 +2059,7 @@ export class Game {
           bestScore = minD;
           best = { x, z };
         }
-        if (minD >= 3.4) break;
+        if (minD >= minGap) break;
       }
       if (!best) {
         // Совсем тесно (не должно случаться на арене): запасная точка с суши
@@ -2106,10 +2126,21 @@ export class Game {
     this.bossDef = bossDef;
     // Режим яиц: крокодилов заметно меньше, иначе гнездо не обокрасть —
     // стражи окружают и заваливают QTE один за другим
-    // В вольере всегда много крокодилов: от 9 на первой смене до 16 на поздних
-    const count = !demo && gm === 'eggs'
-      ? Math.min(5 + Math.floor((n - 1) / 2) + Math.floor(streak / 2), 9)
-      : Math.min(8 + n + Math.floor(streak / 2), 16);
+    // Много крокодилов — только в титуле (демо); в игре число умеренное, как раньше.
+    // В селфи-режиме крокодилов можно побольше, но расставляем их равномерно по вольеру.
+    let count;
+    let spread = null;
+    if (demo) {
+      count = 16;
+      spread = { tries: 96, minGap: 3.0 };
+    } else if (gm === 'eggs') {
+      count = Math.min(3 + Math.floor((n - 1) / 2) + Math.floor(streak / 2), 7);
+    } else if (gm === 'selfie') {
+      count = Math.min(7 + n + Math.floor(streak / 2), 12);
+      spread = { tries: 72, minGap: 3.2 };
+    } else {
+      count = Math.min(4 + n + Math.floor(streak / 2), 11);
+    }
     // Режим яиц: первые два крокодила — охрана гнезда, они дремлют у кладки
     const guardNest = !demo && gm === 'eggs' ? this.eggNestPos || (this.eggNestPos = this.pickEggNest()) : null;
     let points;
@@ -2129,7 +2160,7 @@ export class Game {
       ].slice(0, count);
     } else {
       // Каждая смена — новая расстановка: крокодилы не стоят по одним и тем же точкам
-      points = this.randomCrocPoints(count);
+      points = this.randomCrocPoints(count, spread || {});
     }
 
     const names = shuffled(CROC_NAMES);
@@ -2929,7 +2960,7 @@ export class Game {
   startNewGame(opts = {}) {
     this.closeGuide();
     this.resetClip();
-    this.run = { bonks: 0, crits: 0, sandHits: 0, sent: 0, hitsTaken: 0, bestCombo: 0, time: 0, shifts: 0, poops: 0 };
+    this.run = { bonks: 0, crits: 0, sandHits: 0, sent: 0, hitsTaken: 0, bestCombo: 0, time: 0, shifts: 0, poops: 0, eggs: 0, selfies: 0 };
     this.score = 0;
     this.runBest = false;
     this.streak = 0;
@@ -3020,13 +3051,14 @@ export class Game {
 
     this.player = this.makePlayer();
     this.shiftStartScore = this.score;
-    this.stats = { time: 0, bonks: 0, crits: 0, sandHits: 0, sent: 0, hitsTaken: 0, maxCombo: 0, bonus: 0, score: 0, poops: 0 };
+    this.stats = { time: 0, bonks: 0, crits: 0, sandHits: 0, sent: 0, hitsTaken: 0, maxCombo: 0, bonus: 0, score: 0, poops: 0, eggs: 0, selfies: 0 };
     this.pooped = false;
     this.viewmodel.setPoopLoaded(false);
     this.clearPoops();
     this.clearEggs();
     this.eggNestPos = gm === 'eggs' ? this.pickEggNest() : null;
     if (this.selfiePose) this.endSelfiePose();
+    this.selfieExit = null;
     this.selfieActive = null;
     this.selfieFlash = 0;
     if (this.flashLight) {
@@ -3195,6 +3227,7 @@ export class Game {
     this.climbCutscene = null;
     this.clearEggs();
     if (this.selfiePose) this.endSelfiePose();
+    this.selfieExit = null;
     this.selfieActive = null;
     if (this.world.setWeather) this.world.setWeather('sunset');
     else if (this.world.setNight) this.world.setNight(false);
@@ -3224,6 +3257,17 @@ export class Game {
     this.updateTitleCamera(0);
   }
 
+  /** Какие счётчики показывать на экранах результата и гибели для каждого режима. */
+  modeStatsShown(mode) {
+    switch (mode) {
+      case 'eggs': return { eggs: true, bonks: true };
+      case 'selfie': return { selfies: true };
+      case 'sand': return { sand: true };
+      case 'poop': return { poops: true, bonks: true };
+      default: return { bonks: true };
+    }
+  }
+
   commitShiftStats(completed) {
     this.run.poops += this.stats.poops || 0;
     this.run.bonks += this.stats.bonks;
@@ -3233,6 +3277,8 @@ export class Game {
     this.run.hitsTaken += this.stats.hitsTaken;
     this.run.bestCombo = Math.max(this.run.bestCombo, this.stats.maxCombo);
     this.run.time += this.stats.time;
+    this.run.eggs += this.stats.eggs || 0;
+    this.run.selfies += this.stats.selfies || 0;
     if (completed) this.run.shifts += 1;
   }
 
@@ -3242,6 +3288,7 @@ export class Game {
     this.streak = (this.streak || 0) + 1;
     this.clearEggs();
     if (this.selfiePose) this.endSelfiePose();
+    this.selfieExit = null;
     this.selfieActive = null;
     this.clipPulse(0.95, '#50fa7b', 'win');
     // Если в момент победы другая пасть была в прыжке, QTE снимаем: иначе полоса и слоу-мо остались бы поверх финала
@@ -3286,13 +3333,21 @@ export class Game {
     this.sound.play('win', { vol: 0.85, minGap: 0 });
 
     const d = this.dom;
+    // Статистика по режимам: всегда время, просмотры и бонус; остальное — только главное для режима
     d.resTime.textContent = formatTime(this.stats.time);
     d.resScore.textContent = formatScore(this.stats.score);
-    d.resBonks.textContent = formatScore(this.stats.bonks);
-    d.resSand.textContent = formatScore(this.stats.sandHits);
-    d.resCombo.textContent = `×${Math.max(1, this.stats.maxCombo)}`;
     d.resBonus.textContent = `+${formatScore(bonus)}`;
     d.resTotal.textContent = formatScore(this.score);
+    d.resBonks.textContent = formatScore(this.stats.bonks);
+    d.resEggs.textContent = formatScore(this.stats.eggs || 0);
+    d.resSelfies.textContent = formatScore(this.stats.selfies || 0);
+    d.resPoops.textContent = formatScore(this.stats.poops || 0);
+    d.resSand.textContent = formatScore(this.stats.sandHits);
+    const modeStats = this.modeStatsShown(this.gameMode);
+    for (const k of ['bonks', 'eggs', 'selfies', 'poops', 'sand']) {
+      const on = !!modeStats[k];
+      d.screenResult?.querySelectorAll(`[data-stat="${k}"]`).forEach((el) => el.classList.toggle('hidden', !on));
+    }
     const res = TEXTS.death.result;
     d.resStamp.textContent = this.runBest ? res.newBest : res.top;
     d.resStamp.classList.toggle('is-record', this.runBest);
@@ -3310,9 +3365,7 @@ export class Game {
       lead = res.leads.sand;
     }
     if (this.stats.hitsTaken === 1) lead += ` ${res.leads.oneBite}`;
-    if (this.stats.poops > 0) lead += ` ${res.poopsSuffix(this.stats.poops)}`;
-    if (this.gameMode === 'eggs') lead += ` ${res.eggsSuffix(this.stats.eggs || 0)}`;
-    if (this.gameMode === 'selfie') lead += ` ${res.selfiesSuffix(this.stats.selfies || 0)}`;
+    // Цифры режима уже в плитках выше — лид остаётся коротким, без повторов
     if (this.streak >= 2) lead += ` ${TEXTS.modes.streakLead(this.streak)}`;
     d.resLead.textContent = lead;
 
@@ -3369,6 +3422,7 @@ export class Game {
     this.streak = 0;
     this.clearEggs();
     if (this.selfiePose) this.endSelfiePose(false);
+    this.selfieExit = null;
     this.selfieActive = null;
     this.clipPulse(1.0, '#ff4d6d', 'death');
     this.operatorShutUp();
@@ -3739,15 +3793,21 @@ export class Game {
     this.endClip('gameover');
 
     const d = this.dom;
-    let goLead = TEXTS.death.gameoverLead(this.shift, SHIFT_NAMES[(this.shift - 1) % SHIFT_NAMES.length], this.run.poops);
+    let goLead = TEXTS.death.gameoverLead(this.shift, SHIFT_NAMES[(this.shift - 1) % SHIFT_NAMES.length], this.gameMode === 'poop' ? this.run.poops : 0);
     if (this.deathStreak > 0) goLead += ` ${TEXTS.death.result.streakSuffix(this.deathStreak)}`;
     d.goSub.textContent = goLead;
     d.goShift.textContent = String(this.shift);
     d.goScore.textContent = formatScore(this.score);
     d.goBonks.textContent = formatScore(this.run.bonks);
+    d.goEggs.textContent = formatScore(this.run.eggs || 0);
+    d.goSelfies.textContent = formatScore(this.run.selfies || 0);
+    d.goPoops.textContent = formatScore(this.run.poops);
     d.goSand.textContent = formatScore(this.run.sandHits);
-    d.goSent.textContent = formatScore(this.run.sent);
-    d.goCombo.textContent = `×${Math.max(1, this.run.bestCombo)}`;
+    const goStats = this.modeStatsShown(this.gameMode);
+    for (const k of ['bonks', 'eggs', 'selfies', 'poops', 'sand']) {
+      const on = !!goStats[k];
+      d.screenGameover?.querySelectorAll(`[data-stat="${k}"]`).forEach((el) => el.classList.toggle('hidden', !on));
+    }
     d.btnWatchGo?.classList.toggle('hidden', !(this.clip && this.clip.url));
   }
 
@@ -4590,6 +4650,9 @@ export class Game {
         if (this.selfiePose) {
           if (this.avatar) this.avatar.group.visible = true;
           this.updateSelfieCamera(dt, time);
+        } else if (this.selfieExit) {
+          // Плавный выход из позы: герой ещё виден, пока камера доезжает до первого взгляда
+          if (this.avatar) this.avatar.group.visible = true;
         } else if (this.avatar) {
           this.avatar.group.visible = false;
         }
@@ -4749,7 +4812,8 @@ export class Game {
       this.modeBlocked('onlySelfie');
       return false;
     }
-    p.digT = -1;
+    // Модель героя в кадре оператора тоже копает: от третьего лица видно, как он орудует лопатой
+    p.digT = 0;
     p.digProgress = 0;
     p.poopDigT = -1;
     p.poopProgress = 0;
@@ -4872,6 +4936,9 @@ export class Game {
     }
     const pile = this.getAimedPoop();
     if (!pile) return false;
+    // Зачёрпывание кучки тоже проигрывает у модели героя анимацию вскапывания
+    p.digT = 0;
+    p.digProgress = 0;
     p.poopDigT = -1;
     p.poopProgress = 0;
     p.poopPuff = 0;
@@ -5644,6 +5711,25 @@ export class Game {
     return true;
   }
 
+  /** Случайное положение окна успеха на шкале QTE: каждый раз новое и не рядом с прошлым. */
+  rollQteZone(phase) {
+    const cfg = phase === 2 ? SLOWMO.counter : SLOWMO.dodge;
+    const width = Math.max(0.08, cfg.zone[1] - cfg.zone[0]);
+    // Окно гуляет по всей рабочей части шкалы: от раннего участка до позднего
+    const lo = 0.16;
+    const hi = 0.84 - width;
+    const hist = this._qteZoneHist || (this._qteZoneHist = []);
+    let z0 = lo + Math.random() * (hi - lo);
+    for (let k = 0; k < 10; k++) {
+      const center = z0 + width / 2;
+      if (hist.every((c) => Math.abs(center - c) > 0.14)) break;
+      z0 = lo + Math.random() * (hi - lo);
+    }
+    hist.push(z0 + width / 2);
+    if (hist.length > 6) hist.shift();
+    return [z0, z0 + width];
+  }
+
   /** Показать фазу QTE: 1 это уворот, 2 это контратака. */
   qteShowPhase() {
     const q = this.qte;
@@ -5656,8 +5742,10 @@ export class Game {
     const cfg = q.phase === 2 ? SLOWMO.counter : SLOWMO.dodge;
     q.delay = cfg.delay;
     q.window = cfg.window;
-    q.z0 = cfg.zone[0];
-    q.z1 = cfg.zone[1];
+    // Окно уворота/контрудара каждый раз в случайном месте шкалы, а не в фиксированных 0.6..0.8
+    const zone = this.rollQteZone(q.phase);
+    q.z0 = zone[0];
+    q.z1 = zone[1];
     // Полоса идёт по своим часам, а крокодил на время уворота замирает на выпаде
     // (holdLunge): укус не приходит раньше, чем бегунок дойдёт до зоны
     // Каждая фаза начинается с чистого таймера: иначе вторая полоса стартует уже за серединой
@@ -6303,6 +6391,15 @@ export class Game {
       }
     }
     if (p.sandCooldown > 0) p.sandCooldown = Math.max(0, p.sandCooldown - dt);
+    // Анимация вскапывания у модели героя: короткий цикл лопатой после зачёрпа
+    if (p.digT >= 0) {
+      p.digT += dt;
+      p.digProgress = clamp(p.digT / AVATAR_DIG_TIME, 0, 1);
+      if (p.digT >= AVATAR_DIG_TIME) {
+        p.digT = -1;
+        p.digProgress = 0;
+      }
+    }
     if (this.comboTimer > 0) {
       this.comboTimer -= dt;
       if (this.comboTimer <= 0) this.combo = 0;
@@ -6945,6 +7042,24 @@ export class Game {
           cam.rotateX(Math.sin(time * 71.0 + 0.4) * 0.03 * kick);
         }
       }
+    }
+    // Плавный возврат из селфи-позы к первому взгляду: кадр не обрывается рывком
+    if (this.selfieExit && !dying) {
+      const e = this.selfieExit;
+      e.t += realDt;
+      const k = easeInOut(clamp(e.t / e.dur, 0, 1));
+      _qteCamPos2.copy(cam.position);
+      cam.position.lerpVectors(e.pos, _qteCamPos2, k);
+      _qteObjB.quaternion.copy(cam.quaternion);
+      cam.quaternion.copy(e.quat).slerp(_qteObjB.quaternion, k);
+      cam.fov = lerp(e.fov, cam.fov, k);
+      cam.updateProjectionMatrix();
+      if (k >= 1) {
+        this.selfieExit = null;
+        this.showFirstPersonView();
+      }
+    } else if (this.selfieExit && dying) {
+      this.selfieExit = null;
     }
   }
 

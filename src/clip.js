@@ -358,8 +358,9 @@ export class ClipRecorder {
       color: STAMP_COLORS[kind] || color || '#ffe600',
       t: 0,
       dur: kind === 'win' ? 1.7 : kind === 'death' ? 1.4 : 0.95,
+      // Надписи живут в верхней трети кадра и не заслоняют то, что происходит в игре
       x: 0.5 + side * (0.04 + Math.abs(jitter) * 0.06),
-      y: (seq % 2 ? 0.29 : 0.4) + jitter * 0.05,
+      y: (seq % 2 ? 0.13 : 0.22) + jitter * 0.04,
       rot: side * (0.07 + Math.abs(jitter) * 0.1),
       big: kind === 'win' || kind === 'death' || kind === 'crit' || kind === 'ko' || amount >= 0.85,
       emoji: STAMP_EMOJI[kind] || '',
@@ -379,7 +380,7 @@ export class ClipRecorder {
       this._emojiBursts.push({
         emoji: em,
         x: 0.5 + side * (0.22 + Math.abs(jitter) * 0.12),
-        y: 0.5 + jitter * 0.16,
+        y: 0.33 + jitter * 0.1,
         vx: side * 0.05,
         vy: -0.1,
         rot: side * 0.22,
@@ -2422,16 +2423,6 @@ export class ClipRecorder {
       ctx.globalAlpha = 0.88;
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, w, h);
-      ctx.restore();
-    }
-
-    // Кинематографичные полосы на сильном ударе: кадр на миг сжимается, как при переходе
-    if (glitchK > 0.01) {
-      const bh = h * 0.055 * glitchK;
-      ctx.save();
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.92)';
-      ctx.fillRect(0, 0, w, bh);
-      ctx.fillRect(0, h - bh, w, bh);
       ctx.restore();
     }
 
