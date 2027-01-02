@@ -4140,99 +4140,130 @@ a.title-kicker:hover {
     top: calc(86px + env(safe-area-inset-top, 0px));
   }
 
-  /* Альбомный телефон: меню титула такое же, как на компьютере — тот же порядок строк,
-     подпись «кто держит съёмку», три кнопки в ряд, язык рядом с рекордом. Ужат только
-     логотип по высоте, а кнопки меню чуть крупнее под палец. */
+  /* Альбомный телефон: меню титула — то же самое, что на компьютере. Колонка та же
+     (640px): крупная надпись «КРОКО/ПАТА» с плеером у правого края, те же строки меню
+     в том же порядке. Вся колонка целиком уменьшается под высоту экрана через cqw
+     (1cqw = 1% ширины колонки), поэтому надпись и интерфейс сохраняют те же пропорции,
+     что на десктопе. Кнопки лишь чуть крупнее — под палец. */
   #app.is-mobile .screen--title {
-    padding: calc(8px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) 8px calc(16px + env(safe-area-inset-left, 0px));
-    justify-content: center;
+    padding: calc(8px + env(safe-area-inset-top, 0px)) calc(5vw + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(5vw + env(safe-area-inset-left, 0px));
+    justify-content: flex-start;
+    background: linear-gradient(
+      90deg,
+      rgba(18, 9, 6, 0.84) 0%,
+      rgba(18, 9, 6, 0.58) 30%,
+      rgba(18, 9, 6, 0.08) 60%,
+      rgba(18, 9, 6, 0.16) 100%
+    );
   }
+  /* Ширина колонки: по ширине экрана, но так, чтобы вся колонка (её высота при таких
+     пропорциях ≈ ширине) поместилась по высоте; максимум — десктопные 640px */
   #app.is-mobile .screen--title .title-content {
-    width: min(640px, 100%);
-    gap: 6px;
-  }
-  #app.is-mobile .screen--title .logo {
-    --logo-size: clamp(34px, 11vh, 52px);
-  }
-  #app.is-mobile .screen--title .logo__line {
-    font-size: var(--logo-size);
+    width: min(100%, calc((100vh - 16px) / 1.02), 640px);
+    gap: calc((100vh - 16px) * 0.0217);
+    margin: auto 0;
   }
   #app.is-mobile .screen--title .title-kicker {
-    padding: 4px 10px 3px;
-    font-size: 10.5px;
+    gap: 1.25cqw;
+    padding: 0.95cqw 1.9cqw 0.95cqw 1.55cqw;
+    font-size: 2.1cqw;
+  }
+  #app.is-mobile .screen--title .title-kicker__ava {
+    width: 4.1cqw;
+    height: 4.1cqw;
+    margin: -0.78cqw 0 -0.78cqw -0.78cqw;
+  }
+  #app.is-mobile .screen--title .tt-live-dot {
+    width: 1.4cqw;
+    height: 1.4cqw;
   }
   #app.is-mobile .screen--title .mode-panel {
-    padding: 6px 8px 7px;
-    gap: 5px;
-    border-radius: 12px;
+    gap: 1.1cqw;
+    padding: 1.25cqw 1.56cqw 1.4cqw;
+    border-radius: 2.2cqw;
   }
   #app.is-mobile .screen--title .mode-picker {
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 5px;
+    gap: 0.94cqw;
   }
   #app.is-mobile .screen--title .mode-chip {
-    padding: 9px 4px 8px;
-    border-radius: 10px;
-    font-size: 12px;
-    letter-spacing: 0.03em;
-    gap: 4px;
+    gap: 0.8cqw;
+    padding: 1.45cqw 0.94cqw 1.3cqw;
+    border-radius: 1.72cqw;
+    font-size: 2.5cqw;
   }
   #app.is-mobile .screen--title .mode-desc {
-    font-size: 12px;
-    line-height: 1.3;
+    font-size: 2.35cqw;
+    line-height: 1.32;
   }
   #app.is-mobile .screen--title .clip-cam-row {
-    gap: 4px 8px;
-    margin-top: 0;
+    gap: 0.8cqw 1.25cqw;
+    margin-top: 0.6cqw;
   }
   #app.is-mobile .screen--title .clip-cam-label {
-    display: inline;
-    font-size: 11px;
+    font-size: 1.95cqw;
+  }
+  #app.is-mobile .screen--title .clip-cam-picker {
+    gap: 0.78cqw;
   }
   #app.is-mobile .screen--title .clip-cam-chip {
-    padding: 7px 10px 6px;
-    border-radius: 9px;
-    font-size: 11.5px;
-    letter-spacing: 0.03em;
-    gap: 4px;
+    gap: 0.63cqw;
+    padding: 1.25cqw 1.56cqw 1.1cqw;
+    border-radius: 1.4cqw;
+    font-size: 2.25cqw;
   }
   #app.is-mobile .screen--title .title-actions {
-    width: 100%;
-    gap: 8px;
-    margin-top: 0;
+    gap: 1.56cqw;
+    margin-top: 0.3cqw;
   }
   #app.is-mobile .screen--title .title-secondary {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
-    width: 100%;
+    gap: 1.56cqw;
   }
   #app.is-mobile .screen--title .title-actions .title-help-btn {
-    padding: 9px 6px 8px;
-    font-size: 12.5px;
-    letter-spacing: 0.04em;
-    min-height: 0;
+    padding: 1.95cqw 1.5cqw 1.8cqw;
+    border-radius: 2cqw;
+    font-size: 2.55cqw;
+    letter-spacing: 0.05em;
+  }
+  #app.is-mobile .screen--title .controls-panel {
+    gap: 1.56cqw;
+    padding: 2.2cqw;
+    border-radius: 2.2cqw;
+  }
+  #app.is-mobile .screen--title .controls-grid {
+    gap: 1.25cqw;
+  }
+  #app.is-mobile .screen--title .control-card {
+    gap: 1.25cqw;
+    min-height: 7.5cqw;
+    padding: 1.4cqw 1.56cqw;
+    border-radius: 1.72cqw;
+    font-size: 2.3cqw;
+  }
+  #app.is-mobile .screen--title .control-card kbd {
+    font-size: 2cqw;
+    padding: 0.8cqw 1.1cqw 0.6cqw;
   }
   #app.is-mobile .screen--title .title-best {
-    padding: 5px 10px 4px;
-    font-size: 12px;
+    gap: 0.95cqw;
+    padding: 0.9cqw 1.88cqw 0.8cqw;
+    font-size: 2.2cqw;
   }
   #app.is-mobile .screen--title .title-meta-row {
+    gap: 0.8cqw 1.25cqw;
     flex-wrap: nowrap;
-    gap: 4px 8px;
   }
   #app.is-mobile .screen--title .lang-switch {
-    padding: 3px;
+    gap: 0.63cqw;
+    padding: 0.47cqw;
   }
   #app.is-mobile .screen--title .lang-btn {
-    gap: 4px;
-    padding: 5px 8px 4px 6px;
-    font-size: 11px;
+    gap: 0.78cqw;
+    padding: 0.9cqw 1.4cqw 0.75cqw 1.25cqw;
+    font-size: 2.2cqw;
   }
   #app.is-mobile .screen--title .lang-flag {
-    width: 15px;
-    height: 10px;
+    width: 2.8cqw;
+    height: 1.88cqw;
   }
 
   #app.is-mobile .mobile-btn,
