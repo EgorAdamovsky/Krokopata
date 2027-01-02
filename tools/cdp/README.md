@@ -18,7 +18,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/cdp/run_cdp.ps1 studio
 
 # Кадры пирса в tools/cdp/out/pier/
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/cdp/run_cdp.ps1 pier
+
+# Проверка TRUTH.md: мобильное меню (п.1) и реальная запись MP4/WebM (п.7);
+# отчёт и скриншоты в tools/cdp/out/truth/
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/cdp/run_cdp.ps1 truth
 ```
+
+Проверки п.2–п.6 и формат п.7 живут в студийных сценариях группы `TRUTH` (`npm run check:studio`).
 
 Свой сценарий — положить файл `tools/cdp/имя.mjs` с `export default async function (ctx) { ... }` и вызвать `run_cdp.ps1 имя`.
 Профиль Chrome создаётся во временной папке `%TEMP%\krokopata_cdp_<имя>` и удаляется после прогона; результаты и логи — в `tools/cdp/out/` (папка в `.gitignore`).

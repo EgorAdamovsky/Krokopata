@@ -2854,6 +2854,7 @@ export function buildWorld(scene, renderer) {
     // Торцевая планка по краю настила у воды: закрывает торцы досок и держит ровную линию
     addBox(deckW, 0.05, 0.07, 0, -0.01, deckLen + 0.02, pWoodDark);
     scene.add(g);
+    world.pier = g;
   }
   // Спасательный круг на стойке у бассейна
   {
@@ -3353,6 +3354,9 @@ export function buildWorld(scene, renderer) {
   for (const tree of world.trees) batchStatic(tree.top);
   for (const cloud of world.clouds) mergeRigid(cloud.group);
   const moving = [sky, sunDisc, halo, dust, fireflies, water.mesh, world.grass, rainFx];
+  // Мостик не склеиваем: он из дерева окружения и должен остаться разборным по деталям
+  // (доски, ступеньки, сваи) — так его геометрию проверяют автотесты TRUTH
+  if (world.pier) moving.push(world.pier);
   for (const palm of world.palms) moving.push(palm.group);
   for (const tree of world.trees) moving.push(tree.group);
   for (const cloud of world.clouds) moving.push(cloud.group);

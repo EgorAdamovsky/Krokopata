@@ -159,8 +159,21 @@ function mp4aBox(channels, sampleRate, asc) {
   );
 }
 
-function trakBox({ trackId, kind, timescale, durationTicks, width = 0, height = 0, volume = 0, handlerName, stbl }) {
-  const movieDur = Math.round((durationTicks / timescale) * 1000);
+function trakBox({ trackId, kind, timescale, durationTicks, startTicks = 0, width = 0, height = 0, volume = 0, handlerName, stbl }) {
+  // Стартовая задержка (метка первого сэмпла): пустая правка elst ставит дорожку
+  // в нужное место таймлайна, иначе плеер начинает её с нуля и звук уезжает
+  const delay = Math.max(0, Math.min(durationTicks, Math.round(startTicks)));
+  const playTicks = durationTicks - delay;
+  const delayMs = Math.round((delay / timescale) * 1000);
+  const playMs = Math.round((playTicks / timescale) * 1000);
+  const movieDur = delayMs + playMs;
+  let edts = null;
+  if (delayMs > 0) {
+    edts = box(
+      'edts',
+      fullbox('elst', 0, 0, u32(2), u32(delayMs), u32(0xffffffff), u16(1), u16(0), u32(playMs), u32(0), u16(1), u16(0)),
+    );
+  }
   const tkhd = fullbox(
     'tkhd',
     0,
@@ -180,11 +193,11 @@ function trakBox({ trackId, kind, timescale, durationTicks, width = 0, height = 
     u32(width * 65536),
     u32(height * 65536),
   );
-  const mdhd = fullbox('mdhd', 0, 0, u32(0), u32(0), u32(timescale), u32(durationTicks), u16(0x55c4), u16(0));
+  const mdhd = fullbox('mdhd', 0, 0, u32(0), u32(0), u32(timescale), u32(Math.max(0, playTicks)), u16(0x55c4), u16(0));
   const hdlr = fullbox('hdlr', 0, 0, u32(0), str(kind), new Uint8Array(12), str(handlerName), u8(0));
   const mhd = kind === 'vide' ? fullbox('vmhd', 0, 1, u16(0), u16(0), u16(0), u16(0)) : fullbox('smhd', 0, 0, u16(0), u16(0));
   const minf = box('minf', mhd, dinfBox(), stbl);
-  return box('trak', tkhd, box('mdia', mdhd, hdlr, minf));
+  return box('trak', tkhd, edts, box('mdia', mdhd, hdlr, minf));
 }
 
 /**
@@ -251,6 +264,7 @@ export function muxMp4({ video, audio = null, fps = 20 }) {
       kind: 'vide',
       timescale: vTs,
       durationTicks: vT.total,
+      startTicks: vT.ticks[0] || 0,
       width: video.width,
       height: video.height,
       handlerName: 'VideoHandler',
@@ -271,6 +285,7 @@ export function muxMp4({ video, audio = null, fps = 20 }) {
         kind: 'soun',
         timescale: aTs,
         durationTicks: aT.total,
+        startTicks: aT.ticks[0] || 0,
         volume: 0x0100,
         handlerName: 'SoundHandler',
         stbl: aStbl,

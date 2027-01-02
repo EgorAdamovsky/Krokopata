@@ -15,7 +15,8 @@
     "i18n:check": "node scripts/i18n-sync.mjs --check",
     "i18n:export": "node scripts/i18n-sync.mjs --export",
     "i18n:import": "node scripts/i18n-sync.mjs --import",
-    "check:studio": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/cdp/run_cdp.ps1 studio"
+    "check:studio": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/cdp/run_cdp.ps1 studio",
+    "check:truth": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/cdp/run_cdp.ps1 truth"
   },
   "dependencies": {
     "@fontsource/rubik": "^5.2.5",

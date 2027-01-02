@@ -4,6 +4,7 @@ import { ARENA, SLOWMO, SHOVEL, SAND, clamp, wrapAngle, isNightWeather, ALL_WEAT
 import { OP_MIN_DIST } from './friend.js';
 import { createRunBot } from './runBot.js';
 import { TEXTS } from './texts.js';
+import { MIME_CANDIDATES, pickMime } from './clip.js';
 
 const FIXED = 1 / 60;
 
@@ -283,6 +284,171 @@ const dodgeOnlyChecks = (rs, S) => {
     chk('QTE закрыто', !g.qte, g.qte ? `фаза ${g.qte.phase}, stage ${g.qte.stage}` : 'закрыто'),
   ];
 };
+
+
+// Замер шва неба: смотрим камерой точно в направление шва азимута (atan(d.x,d.z) = ±π),
+// солнце для замера уводим в сторону. Шум облаков непрерывен, но не симметричен,
+// поэтому сравниваем скачок между соседними колонками прямо на шве с обычным
+// скачком между соседними колонками по кадру: у шва он не должен выделяться.
+function measureSkySeam(g) {
+  const sky = g.world && g.world.sky;
+  if (!sky || !sky.material || !sky.material.uniforms) return { error: 'нет неба' };
+  const u = sky.material.uniforms;
+  const prev = { sun: u.uSunDir.value.clone(), night: u.uNight.value, day: u.uDay.value, over: u.uOver.value, time: u.uTime.value };
+  const parent = sky.parent;
+  const W = 256, H = 96;
+  let rt = null;
+  let tmp = null;
+  try {
+    u.uSunDir.value.set(1, 0.45, 0).normalize();
+    u.uNight.value = 0; u.uDay.value = 1; u.uOver.value = 0; u.uTime.value = 0;
+    tmp = new THREE.Scene();
+    if (parent) parent.remove(sky);
+    tmp.add(sky);
+    const cam = new THREE.PerspectiveCamera(60, W / H, 0.1, 400);
+    cam.position.set(0, 0, 0);
+    cam.lookAt(0, Math.sin(0.55), -Math.cos(0.55));
+    rt = new THREE.WebGLRenderTarget(W, H);
+    const renderer = g.renderer;
+    const prevTarget = renderer.getRenderTarget();
+    renderer.setRenderTarget(rt);
+    renderer.clear();
+    renderer.render(tmp, cam);
+    const buf = new Uint8Array(W * H * 4);
+    renderer.readRenderTargetPixels(rt, 0, 0, W, H, buf);
+    renderer.setRenderTarget(prevTarget);
+    // Скачок между каждой парой соседних колонок
+    const dCol = [];
+    for (let x = 0; x < W - 1; x++) {
+      let s = 0, n = 0;
+      for (let y = 0; y < H; y++) {
+        const i = (y * W + x) * 4;
+        const j = (y * W + x + 1) * 4;
+        for (let c = 0; c < 3; c++) {
+          s += Math.abs(buf[i + c] - buf[j + c]);
+          n++;
+        }
+      }
+      dCol.push(s / n);
+    }
+    let lumMin = 255, lumMax = 0;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x += 2) {
+        const i = (y * W + x) * 4;
+        const l = (buf[i] + buf[i + 1] + buf[i + 2]) / 3;
+        if (l < lumMin) lumMin = l;
+        if (l > lumMax) lumMax = l;
+      }
+    }
+    // Пара колонок ровно на шве (между W/2-1 и W/2); соседей ±1 исключаем, чтобы не ловить край
+    const seamIdx = W / 2 - 1;
+    const seamDiff = dCol[seamIdx];
+    const others = dCol.filter((_, i) => Math.abs(i - seamIdx) > 1).sort((a, b) => a - b);
+    const med = others.length ? others[Math.floor(others.length / 2)] : 0;
+    const p90 = others.length ? others[Math.floor(others.length * 0.9)] : 0;
+    const mx = others.length ? others[others.length - 1] : 0;
+    return { seamDiff, colMedian: med, colP90: p90, colMax: mx, contrast: lumMax - lumMin, w: W, h: H };
+  } catch (err) {
+    return { error: String(err && err.message ? err.message : err) };
+  } finally {
+    try { u.uSunDir.value.copy(prev.sun); u.uNight.value = prev.night; u.uDay.value = prev.day; u.uOver.value = prev.over; u.uTime.value = prev.time; } catch { /* небо уже не то */ }
+    try { if (tmp && sky.parent === tmp) tmp.remove(sky); if (parent && !sky.parent) parent.add(sky); } catch { /* сцена уже собрана */ }
+    try { if (rt) rt.dispose(); } catch { /* цель уже удалена */ }
+  }
+}
+
+// Разбор геометрии мостика: доски настила, ступеньки, сваи, высоты и материалы.
+function measurePier(g) {
+  const pier = g.world && g.world.pier;
+  if (!pier) return { error: 'world.pier не задан' };
+  const pool = ARENA.pool;
+  const pos = pier.position;
+  const expZ = pool.z + pool.r + 1.9;
+  const originOk = Math.abs(pos.x - pool.x) < 0.02 && Math.abs(pos.z - expZ) < 0.02 && Math.abs(pos.y - 0.34) < 0.02;
+  const axX = Math.sin(pier.rotation.y);
+  const axZ = Math.cos(pier.rotation.y);
+  const toX = pool.x - pos.x;
+  const toZ = pool.z - pos.z;
+  const toLen = Math.hypot(toX, toZ) || 1;
+  const axisDot = axX * (toX / toLen) + axZ * (toZ / toLen);
+  const axisOk = axisDot > 0.9999;
+  const wood = new Set([0x8a5a34, 0x5c3b22]);
+  const planks = [];
+  const steps = [];
+  let piles = 0;
+  let pilesBelow = true;
+  let maxTop = -99;
+  let otherTypes = 0;
+  let badMaterials = 0;
+  let hasMap = false;
+  let deckTop = null;
+  for (const ch of pier.children) {
+    if (!ch.isMesh) continue;
+    const geo = ch.geometry || {};
+    const prm = geo.parameters || {};
+    const type = geo.type || '';
+    const p = ch.position;
+    const mat = ch.material || {};
+    if (mat.map) hasMap = true;
+    const col = mat.color ? mat.color.getHex() : -1;
+    if (!wood.has(col)) badMaterials++;
+    let top = p.y;
+    if (type === 'BoxGeometry') {
+      top = p.y + (prm.height || 0) / 2;
+      const w = prm.width || 0, h = prm.height || 0, d = prm.depth || 0;
+      if (Math.abs(h - 0.06) < 0.004 && Math.abs(w - 1.52) < 0.004) {
+        planks.push({ x: p.x, y: p.y, z: p.z, d });
+      } else if (Math.abs(h - 0.06) < 0.004 && Math.abs(w - 1.34) < 0.004) {
+        steps.push({ x: p.x, y: p.y, z: p.z, d });
+      }
+      if (Math.abs(h - 0.06) < 0.004 && Math.abs(w - 1.52) < 0.004) deckTop = p.y + h / 2;
+    } else if (type === 'CylinderGeometry') {
+      const h = prm.height || 0;
+      top = p.y + h / 2;
+      if (Math.abs(h - 1.9) < 0.02) {
+        piles++;
+        if (p.y + h / 2 > 0) pilesBelow = false;
+      } else {
+        otherTypes++;
+      }
+    } else {
+      otherTypes++;
+    }
+    if (top > maxTop) maxTop = top;
+  }
+  planks.sort((a, b) => a.z - b.z);
+  let plankGapsMax = 0;
+  let plankOverlap = false;
+  for (let i = 1; i < planks.length; i++) {
+    const gap = (planks[i].z - planks[i].d / 2) - (planks[i - 1].z + planks[i - 1].d / 2);
+    if (gap > plankGapsMax) plankGapsMax = gap;
+    if (gap < -0.002) plankOverlap = true;
+  }
+  const deckLen = planks.length ? (planks[planks.length - 1].z + planks[planks.length - 1].d / 2) - (planks[0].z - planks[0].d / 2) : 0;
+  const plankLevel = planks.length > 0 && planks.every((pl) => Math.abs(pl.y + 0.03 - (planks[0].y + 0.03)) < 0.001 && Math.abs(pl.x) < 0.001);
+  steps.sort((a, b) => a.y - b.y);
+  let stepGapsMax = 0;
+  let stepEven = false;
+  let stepRises = [];
+  if (steps.length === 2 && planks.length) {
+    const firstPlankZ0 = planks[0].z - planks[0].d / 2;
+    const gDeck = firstPlankZ0 - (steps[1].z + steps[1].d / 2);
+    const gSteps = (steps[1].z - steps[1].d / 2) - (steps[0].z + steps[0].d / 2);
+    stepGapsMax = Math.max(gDeck, gSteps);
+    // Подъём с песка (локальный y = -position.y) на настил через две ступеньки:
+    // три шага по высоте должны быть близки между собой
+    const t0 = steps[0].y + 0.03, t1 = steps[1].y + 0.03, tD = (deckTop == null ? 0.03 : deckTop);
+    const ground = -pos.y;
+    stepRises = [t0 - ground, t1 - t0, tD - t1];
+    stepEven = stepRises.every((r) => r > 0.05) && Math.max(...stepRises) - Math.min(...stepRises) <= 0.04;
+  }
+  return {
+    originOk, axisDot, axisOk,
+    planks: planks.length, plankGapsMax, plankLevel, plankOverlap, deckLen,
+    steps: steps.length, stepGapsMax, stepEven, stepRises,
+    piles, pilesBelow, maxTop, otherTypes, badMaterials, hasMap,
+  };
+}
 
 const SCENARIOS = [
   // ---------------- QTE ----------------
@@ -1999,6 +2165,294 @@ const SCENARIOS = [
       return out;
     },
   },
+  // ---------------- Истина (TRUTH.md) ----------------
+  {
+    id: 'truth-photo-cam', group: 'TRUTH', mode: 'normal', ui: 'title',
+    title: 'TRUTH п.2: в «Фото» выбор камеры недоступен',
+    desc: 'В режиме «Фото» (селфи) запись не ведётся, поэтому все кнопки выбора того, кто держит съёмку, отключены и не переключают камеру. В обычном режиме выбор снова доступен.',
+    view: 'game', dur: 1.4,
+    setup(rs, S) {
+      const g = S.game;
+      g.toMenu();
+      rs.data = { origCam: g.clipCam, origMode: g.gameMode, ph: 'selfie' };
+      g.gameMode = 'selfie';
+      g.renderModePicker();
+    },
+    tick(rs, dt, S) {
+      const g = S.game;
+      const st = rs.data;
+      const box = g.dom && g.dom.clipCamPicker;
+      const btns = box ? Array.from(box.querySelectorAll('.clip-cam-chip')) : [];
+      if (st.ph === 'selfie' && rs.t >= 0.2) {
+        st.chips = btns.length;
+        st.allDisabled = btns.length > 0 && btns.every((b) => b.disabled === true && b.getAttribute('aria-disabled') === 'true' && b.classList.contains('is-disabled'));
+        st.noneActive = btns.every((b) => !b.classList.contains('is-active') && b.getAttribute('aria-checked') === 'false');
+        st.availInSelfie = ['operator', 'head', 'cctv', 'cinema'].filter((id) => g.isClipCamAvailable(id));
+        const before = g.clipCam;
+        const target = btns.find((b) => b.dataset.clipCam && b.dataset.clipCam !== before) || btns[0];
+        if (target) target.click();
+        st.camBeforeClick = before;
+        st.camAfterClick = g.clipCam;
+        st.clickTarget = target ? target.dataset.clipCam : '';
+        g.gameMode = 'normal';
+        g.renderModePicker();
+        st.ph = 'normal';
+      } else if (st.ph === 'normal' && rs.t >= 0.7) {
+        const b2 = box ? Array.from(box.querySelectorAll('.clip-cam-chip')) : [];
+        st.normalEnabled = b2.length > 0 && b2.every((b) => b.disabled === false && b.getAttribute('aria-disabled') === 'false');
+        st.normalAvail = ['operator', 'head', 'cctv', 'cinema'].every((id) => g.isClipCamAvailable(id));
+        g.gameMode = st.origMode || 'normal';
+        g.renderModePicker();
+        g.clipCam = st.origCam || 'operator';
+        if (g.recorder && typeof g.recorder.setClipCam === 'function') { try { g.recorder.setClipCam(g.clipCam); } catch { /* нет рекордера */ } }
+        if (typeof g.updateClipCamBtn === 'function') g.updateClipCamBtn();
+        st.ph = 'done';
+      }
+    },
+    ended(rs) { return rs.data.ph === 'done' && rs.t >= 1.0; },
+    checks(rs) {
+      const st = rs.data;
+      return [
+        chk('4 кнопки выбора камеры в «Фото» отключены', st.allDisabled === true && st.chips === 4, `кнопок ${st.chips}, disabled=${st.allDisabled}`),
+        chk('В «Фото» ни одна камера не подсвечена', st.noneActive === true, `активных нет=${st.noneActive}`),
+        chk('В «Фото» выбор камеры запрещён в логике', Array.isArray(st.availInSelfie) && st.availInSelfie.length === 0, `доступно: ${(st.availInSelfie || []).join(',') || 'ничего'}`),
+        chk('Клик по кнопке камеры в «Фото» не переключает камеру', !!st.camBeforeClick && st.camAfterClick === st.camBeforeClick, `камера ${st.camBeforeClick} → ${st.camAfterClick} (клик по ${st.clickTarget})`),
+        chk('В обычном режиме выбор камеры снова доступен', st.normalEnabled === true && st.normalAvail === true, `кнопки активны=${st.normalEnabled}, логика=${st.normalAvail}`),
+      ];
+    },
+  },
+  {
+    id: 'truth-default-cam', group: 'TRUTH', mode: 'normal', ui: 'title',
+    title: 'TRUTH п.3: по умолчанию снимает кореш',
+    desc: 'Без сохранённого выбора камера ролика — «кореш» (operator): пустое или битое значение в localStorage даёт operator, сохранённый выбор уважается, на титуле подсвечен именно «кореш».',
+    view: 'game', dur: 0.8,
+    setup(rs, S) {
+      const g = S.game;
+      const key = 'krokopata.clipcam.v1';
+      let saved = null;
+      try { saved = localStorage.getItem(key); } catch { /* приватный режим */ }
+      const st = rs.data = { saved, key, ph: 'done' };
+      try { localStorage.removeItem(key); } catch {}
+      st.loadEmpty = g.loadClipCam();
+      try { localStorage.setItem(key, 'что-попало'); } catch {}
+      st.loadGarbage = g.loadClipCam();
+      try { localStorage.setItem(key, 'cctv'); } catch {}
+      st.loadCctv = g.loadClipCam();
+      try { localStorage.setItem(key, 'head'); } catch {}
+      st.loadHead = g.loadClipCam();
+      try { if (saved === null) localStorage.removeItem(key); else localStorage.setItem(key, saved); } catch {}
+      st.origCam = g.clipCam;
+      g.clipCam = 'operator';
+      if (g.recorder && typeof g.recorder.setClipCam === 'function') { try { g.recorder.setClipCam('operator'); } catch { /* нет рекордера */ } }
+      if (typeof g.updateClipCamBtn === 'function') g.updateClipCamBtn();
+      const box = g.dom && g.dom.clipCamPicker;
+      const btns = box ? Array.from(box.querySelectorAll('.clip-cam-chip')) : [];
+      const active = btns.filter((b) => b.classList.contains('is-active'));
+      const opBtn = btns.find((b) => b.dataset.clipCam === 'operator');
+      st.activeCount = active.length;
+      st.activeCam = active[0] ? active[0].dataset.clipCam : '';
+      st.opLabel = opBtn ? opBtn.textContent.trim() : '';
+      st.expectOpLabel = TEXTS.title.clipCamOperator;
+      st.recCam = g.recorder ? g.recorder.clipCam : '';
+    },
+    ended(rs) { return rs.t >= 0.3; },
+    checks(rs) {
+      const st = rs.data;
+      return [
+        chk('Без сохранённого выбора камера — «кореш» (operator)', st.loadEmpty === 'operator', `loadClipCam() = ${st.loadEmpty}`),
+        chk('Битое значение в localStorage не ломает выбор — «кореш»', st.loadGarbage === 'operator', `loadClipCam('что-попало') = ${st.loadGarbage}`),
+        chk('Сохранённый выбор игрока не перетирается', st.loadCctv === 'cctv' && st.loadHead === 'head', `cctv → ${st.loadCctv}, head → ${st.loadHead}`),
+        chk('На титуле подсвечен «кореш»', st.activeCount === 1 && st.activeCam === 'operator', `активных ${st.activeCount}, выбран ${st.activeCam || '—'}`),
+        chk('Подпись активной камеры — «Кореш»', st.opLabel === st.expectOpLabel && /Кореш/.test(st.opLabel || ''), `кнопка: «${st.opLabel}», ожидалось «${st.expectOpLabel}»`),
+        chk('Рекордер по умолчанию снимает с камеры кореша', st.recCam === 'operator', `recorder.clipCam = ${st.recCam}`),
+      ];
+    },
+  },
+  {
+    id: 'truth-sky-seam', group: 'TRUTH', mode: 'normal', ui: 'title',
+    title: 'TRUTH п.4: небо бесшовное (шов азимута)',
+    desc: 'Небо — цельная сфера без текстур. Рендерим небо камерой точно в направлении шва азимута (atan(d.x, d.z) = ±π), солнце для замера уводим в сторону, и сравниваем скачок между соседними колонками прямо на шве с обычным скачком между колонками по кадру: шов не должен выделяться.',
+    view: 'game', dur: 0.6,
+    setup(rs, S) {
+      const g = S.game;
+      g.toMenu();
+      const sky = g.world && g.world.sky;
+      const geo = sky && sky.geometry;
+      const mat = sky && sky.material;
+      rs.data.skyGeo = geo ? geo.type : '';
+      rs.data.hasMap = !!(mat && mat.map);
+      rs.data.seam = measureSkySeam(g);
+    },
+    ended(rs) { return rs.t >= 0.3; },
+    checks(rs) {
+      const d = rs.data;
+      const m = d.seam || {};
+      const okM = m.error == null;
+      return [
+        chk('Небо — цельная сфера без текстурных швов', d.skyGeo === 'SphereGeometry' && d.hasMap === false, `геометрия ${d.skyGeo || '—'}, текстура=${d.hasMap ? 'есть' : 'нет'}`),
+        chk('Небо отрисовалось для замера', okM && m.w === 256 && m.h === 96, okM ? `кадр ${m.w}×${m.h}` : `ошибка: ${m.error}`),
+        chk('Колонки по обе стороны шва азимута сходятся без скачка', okM && m.seamDiff <= Math.max(m.colMax, 0.4) + 0.3, okM ? `скачок на шве ${m.seamDiff.toFixed(2)} из 255, типичный между колонками ${m.colMedian.toFixed(2)}, макс. ${m.colMax.toFixed(2)}` : '—'),
+        chk('На небе есть облачный рисунок, а не ровная заливка', okM && m.contrast > 8, okM ? `контраст ${m.contrast.toFixed(0)} из 255` : '—'),
+      ];
+    },
+  },
+  {
+    id: 'truth-crocs-roam', group: 'TRUTH', mode: 'normal', ui: 'title',
+    title: 'TRUTH п.5: крокодилы заняты делом и не топчутся на месте',
+    desc: 'На титуле в вольере много крокодилов. За 12 секунд каждый реально переползает на новое место к достижимой цели (не в пруд и не за забор), нет кадров «шага на месте» и залипания дольше 0.8 с, цели иногда достигаются.',
+    view: 'game', dur: 12,
+    setup(rs, S) {
+      const g = S.game;
+      g.toMenu();
+      rs.data.track = (g.crocs || []).map((c) => ({ c, x0: c.x, z0: c.z, px: c.x, pz: c.z, movingFrames: 0, fakeFrames: 0, goalT: 0, maxGoalStill: 0, invalidGoalFrames: 0, reach: 0, hadGoal: false, gx: null, gz: null, arrived: false }));
+    },
+    tick(rs, dt, S) {
+      const st = rs.data;
+      if (!st.track) return;
+      const pool = ARENA.pool;
+      const bound = ARENA.crocBound != null ? ARENA.crocBound : 18.2;
+      for (const t of st.track) {
+        const c = t.c;
+        const step = Math.hypot(c.x - t.px, c.z - t.pz);
+        t.px = c.x;
+        t.pz = c.z;
+        if (c.moving) {
+          t.movingFrames++;
+          if (step < 0.0006) t.fakeFrames++;
+        }
+        const hasGoal = c.roamX != null && c.roamZ != null;
+        if (hasGoal) {
+          t.hadGoal = true;
+          if (c.roamX !== t.gx || c.roamZ !== t.gz) {
+            t.gx = c.roamX;
+            t.gz = c.roamZ;
+            t.arrived = false;
+            t.goalT = 0;
+          }
+          const inPool = Math.hypot(c.roamX - pool.x, c.roamZ - pool.z) < pool.r + 0.5;
+          const outBound = Math.hypot(c.roamX, c.roamZ) > bound + 0.01;
+          if (inPool || outBound) t.invalidGoalFrames++;
+          // Залипание считаем только когда крокодил уже смотрит на цель:
+          // разворот на месте — это не «топчется», а подготовка к ходу
+          const want = Math.atan2(c.roamX - c.x, c.roamZ - c.z);
+          const aligned = Math.cos(want - c.yaw) > 0.25;
+          if (!c.moving && aligned) t.goalT += dt; else t.goalT = 0;
+          if (t.goalT > t.maxGoalStill) t.maxGoalStill = t.goalT;
+          // Дошёл до цели: игра бросает её при расстоянии меньше 0.3 м
+          if (!t.arrived && Math.hypot(c.roamX - c.x, c.roamZ - c.z) < 0.36) {
+            t.reach++;
+            t.arrived = true;
+          }
+        } else {
+          t.goalT = 0;
+          t.gx = null;
+          t.gz = null;
+          t.arrived = false;
+        }
+      }
+    },
+    ended(rs, S) {
+      return rs.t >= 12 || !S.game.crocs || S.game.crocs.length === 0;
+    },
+    checks(rs) {
+      const tr = rs.data.track || [];
+      const n = tr.length;
+      const moved = tr.map((t) => Math.hypot(t.c.x - t.x0, t.c.z - t.z0));
+      const minMoved = moved.length ? Math.min(...moved) : 0;
+      const maxMoved = moved.length ? Math.max(...moved) : 0;
+      const moved08 = moved.filter((m) => m > 0.8).length;
+      const fake = tr.reduce((s, t) => s + t.fakeFrames, 0);
+      const movingSum = tr.reduce((s, t) => s + t.movingFrames, 0);
+      const maxStill = tr.length ? Math.max(...tr.map((t) => t.maxGoalStill)) : 0;
+      const invalid = tr.reduce((s, t) => s + t.invalidGoalFrames, 0);
+      const reaches = tr.reduce((s, t) => s + t.reach, 0);
+      const goals = tr.filter((t) => t.hadGoal).length;
+      return [
+        chk('В вольере много крокодилов', n >= 9, `крокодилов ${n}`),
+        chk('Каждый крокодил реально переполз на новое место', n > 0 && minMoved > 0.4 && moved08 >= Math.min(n, 8), `смещения ${minMoved.toFixed(2)}…${maxMoved.toFixed(2)} м, больше 0.8 м у ${moved08} из ${n}`),
+        chk('Нет кадров «шага на месте»', movingSum > 0 && fake === 0, `кадров движения ${movingSum}, шагов без продвижения ${fake}`),
+        chk('Крокодил не упирается в препятствие дольше 0.8 с', goals > 0 && maxStill <= 0.85, `цели были у ${goals} из ${n}, макс. упор ${maxStill.toFixed(2)} с`),
+        chk('Все цели прогулок достижимы (не в пруду и не за забором)', invalid === 0, `недостижимых целей ${invalid}`),
+        chk('Цели прогулок реально достигаются', reaches >= 1, `достигнуто целей: ${reaches}`),
+      ];
+    },
+  },
+  {
+    id: 'truth-pier', group: 'TRUTH', mode: 'normal', ui: 'title',
+    title: 'TRUTH п.6: мостик ровный, по оси, без перил и верёвок',
+    desc: 'Проверяем геометрию мостика у пруда: настил из ровных досок без щелей и перепадов, по радиальной оси пруда, ступеньки без разрывов, сваи только под настилом, ни одного объекта выше настила (перил, стоек, верёвок) и только деревянные материалы окружения.',
+    view: 'game', dur: 0.6,
+    setup(rs, S) {
+      const g = S.game;
+      g.toMenu();
+      rs.data.pier = measurePier(g, THREE);
+    },
+    ended(rs) { return rs.t >= 0.3; },
+    checks(rs) {
+      const p = rs.data.pier || {};
+      if (p.error) return [chk('Мостик найден в мире', false, p.error)];
+      const ok = (b) => (b ? 'да' : 'НЕТ');
+      return [
+        chk('Мостик на месте и по оси пруда', p.axisOk === true && p.originOk === true, `ось радиальная=${ok(p.axisOk)} (косинус ${p.axisDot == null ? '—' : p.axisDot.toFixed(4)}), позиция=${ok(p.originOk)}`),
+        chk('Настил из 14 ровных досок без щелей и перепада', p.planks === 14 && p.plankGapsMax <= 0.025 && p.plankLevel === true && p.plankOverlap === false, `досок ${p.planks}, макс. щель ${p.plankGapsMax == null ? '—' : p.plankGapsMax.toFixed(3)} м, один уровень=${ok(p.plankLevel)}`),
+        chk('Ступеньки вплотную к настилу, подъём разбит на три почти равных шага', p.steps === 2 && p.stepGapsMax <= 0.03 && p.stepEven === true, `ступенек ${p.steps}, макс. разрыв ${p.stepGapsMax == null ? '—' : p.stepGapsMax.toFixed(3)} м, подъёмы ${(p.stepRises || []).map((r) => r.toFixed(3)).join(' / ')} м`),
+        chk('Сваи только под настилом', p.piles === 8 && p.pilesBelow === true, `свай ${p.piles}, все ниже настила=${ok(p.pilesBelow)}`),
+        chk('Ничего не торчит выше настила: нет перил, стоек и верёвок', p.maxTop <= 0.04 && p.otherTypes === 0, `макс. верх ${p.maxTop == null ? '—' : p.maxTop.toFixed(3)} м (настил 0.03), посторонних тел ${p.otherTypes}`),
+        chk('Только дерево окружения, без лишних материалов', p.badMaterials === 0 && p.hasMap === false, `чужих материалов ${p.badMaterials}, текстур ${p.hasMap ? 'есть' : 'нет'}`),
+      ];
+    },
+  },
+  {
+    id: 'truth-clip-format', group: 'TRUTH', mode: 'normal', ui: 'title',
+    title: 'TRUTH п.7: MP4 основным, WebM запасным',
+    desc: 'Проверяем выбор формата записи: в списке сначала все MP4 (H.264 + AAC), затем WebM (VP9/VP8 + Opus); если MP4 не поддерживается, выбирается WebM; если не поддерживается ничего — пусто; основной путь записи даёт MP4.',
+    view: 'game', dur: 0.6,
+    setup(rs, S) {
+      const g = S.game;
+      const st = rs.data = {};
+      st.list = MIME_CANDIDATES.slice();
+      const mr = typeof MediaRecorder !== 'undefined' ? MediaRecorder : null;
+      st.hasMR = !!(mr && typeof mr.isTypeSupported === 'function');
+      if (st.hasMR) {
+        const orig = mr.isTypeSupported;
+        try {
+          mr.isTypeSupported = (m) => /^video\/mp4/i.test(String(m));
+          st.onlyMp4 = pickMime();
+          mr.isTypeSupported = (m) => /^video\/webm/i.test(String(m));
+          st.onlyWebm = pickMime();
+          mr.isTypeSupported = () => false;
+          st.none = pickMime();
+        } finally {
+          mr.isTypeSupported = orig;
+        }
+        st.pickNow = pickMime();
+      }
+      st.rec = g.recorder || null;
+      st.mimeRec = st.rec ? st.rec.mime : '';
+      st.wcAvail = !!(st.rec && st.rec._wcAvailable);
+      st.supported = !!(st.rec && st.rec.supported);
+    },
+    ended(rs) { return rs.t >= 0.3; },
+    checks(rs) {
+      const st = rs.data;
+      const list = st.list || [];
+      const firstWebm = list.findIndex((m) => /^video\/webm/i.test(m));
+      const lastMp4 = list.map((m, i) => (/^video\/mp4/i.test(m) ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
+      const mp4 = list.filter((m) => /^video\/mp4/i.test(m));
+      const webm = list.filter((m) => /^video\/webm/i.test(m));
+      const mp4First = list.length > 0 && /^video\/mp4/i.test(list[0]) && mp4.some((m) => /avc1/i.test(m) && /mp4a/i.test(m)) && firstWebm > lastMp4 && lastMp4 >= 0;
+      const webmOk = webm.includes('video/webm;codecs=vp9,opus') && webm.includes('video/webm') && webm.some((m) => /opus/i.test(m));
+      const mp4Primary = st.wcAvail || /^video\/mp4/i.test(st.mimeRec || '');
+      return [
+        chk('В списке форматов MP4 идёт первым, WebM — после него', mp4First, `MP4: ${mp4.length}, WebM: ${webm.length}, первый WebM на позиции ${firstWebm}, последний MP4 ${lastMp4}`),
+        chk('MP4-кандидаты — H.264 + AAC, WebM-кандидаты — VP9/VP8 + Opus', mp4.some((m) => /avc1/i.test(m) && /mp4a/i.test(m)) && webmOk, `WebM: ${webm.join(' | ')}`),
+        chk('Если MP4 недоступен, выбирается WebM', !st.hasMR || (st.onlyMp4 === list[0] && st.onlyWebm === list.find((m) => /^video\/webm/i.test(m)) && st.none === ''), st.hasMR ? `только MP4 → ${st.onlyMp4}; только WebM → ${st.onlyWebm}; ничего → «${st.none}»` : 'MediaRecorder недоступен'),
+        chk('Рекордер выбирает тот же формат и поддерживает запись', !st.hasMR || (st.pickNow === st.mimeRec && st.supported === true), `pickMime=${st.pickNow}, recorder.mime=${st.mimeRec}, supported=${st.supported}`),
+        chk('Основной путь записи — MP4 (WebCodecs/H.264+AAC или MediaRecorder MP4)', mp4Primary && st.supported === true, `WebCodecs=${st.wcAvail ? 'да' : 'нет'}, MediaRecorder MP4=${/^video\/mp4/i.test(st.mimeRec || '') ? 'да' : 'нет'}`),
+      ];
+    },
+  },
+
 ];
 
 // ============================================================

@@ -110,7 +110,7 @@ function easeOutBack(t) {
 // Запасной путь для браузеров без WebCodecs — MediaRecorder: сначала пробуем MP4,
 // если он недоступен — WebM (VP9/VP8 + Opus). Кадры в него отдаёт канвас-«насос»
 // (_startPump) ровно 20 раз в секунду.
-const MIME_CANDIDATES = [
+export const MIME_CANDIDATES = [
   'video/mp4;codecs=avc1.4D401F,mp4a.40.2',
   'video/mp4;codecs=avc1.640028,mp4a.40.2',
   'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
@@ -136,7 +136,7 @@ function hasWebCodecs() {
   );
 }
 
-function pickMime() {
+export function pickMime() {
   if (typeof MediaRecorder === 'undefined') return '';
   if (typeof MediaRecorder.isTypeSupported !== 'function') return '';
   for (const m of MIME_CANDIDATES) {
@@ -472,8 +472,9 @@ export class ClipRecorder {
     const sound = this.sound;
     if (!wc || !sound || typeof sound.beginPcmCapture !== 'function') return;
     try {
-      // Время аудиоконтекста в момент старта записи: от него считается положение звука на таймлайне
+      // Захват включаем сразу, без ожиданий: startShift может надолго занять поток
       const startCtx = sound.ctx ? sound.ctx.currentTime : 0;
+      const startWall = this._elapsed();
       const capture = await sound.beginPcmCapture({ cctv: this.clipCam === 'cctv' }, (block) => this._onWcPcm(block));
       if (this._wc !== wc || !this._wcMode) {
         // Запись уже отменили, пока грузился модуль
@@ -489,6 +490,7 @@ export class ClipRecorder {
       if (!capture) return;
       wc.sampleRate = capture.sampleRate || 48000;
       wc.audioCtx0 = startCtx || (typeof capture.ctxTime0 === 'number' ? capture.ctxTime0 : 0);
+      wc.audioWall0 = startWall;
       wc.audioBaseUs = null;
       this._wcAudioCapture = capture;
       let ae = null;
@@ -547,14 +549,19 @@ export class ClipRecorder {
     const rate = wc.sampleRate;
     const t0 = block.t || 0;
     const intervals = wc.pauseIntervals;
-    // Привязка звука к часам записи: если контекст стартовал позже (спал до жеста),
-    // звук начнётся в ролике там же по времени, а не с нуля
+    // Привязка звука к часам записи. Часы контекста могут стоять, пока он просыпается
+    // после первого жеста, поэтому момент рождения блока ищем через пару «сейчас»:
+    // время контекста и время записи. Ответвитель шлёт блоки с задержкой в очередь,
+    // но она одинакова для обоих часов, а подвисание потока сдвигает их вместе.
     if (wc.audioBaseUs == null) {
       let pausedBefore = 0;
       for (const p of intervals) {
         if (t0 > p.a) pausedBefore += Math.max(0, Math.min(t0, p.b) - p.a);
       }
-      const base = (t0 - (wc.audioCtx0 || 0) - pausedBefore) * 1e6;
+      const ctxNow = this.sound && this.sound.ctx ? this.sound.ctx.currentTime : wc.audioCtx0 || 0;
+      const wallNow = typeof this._elapsed === 'function' ? this._elapsed() : wc.audioWall0 || 0;
+      const wallAtBlock = wallNow + (t0 - ctxNow);
+      const base = (wallAtBlock - pausedBefore) * 1e6;
       wc.audioBaseUs = Math.max(0, Math.round(base));
     }
     let samples = data;

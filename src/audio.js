@@ -761,47 +761,49 @@ export class AudioManager {
       };
       this.capture = capture;
       if (opts && opts.cctv) this.setCaptureCctv(true);
-      // Модуль ворклета: если ещё не загружен, догружаем и подключаем ответвитель
-      this.preparePcmTap()
-        .then((loaded) => {
-          if (!loaded || this.capture !== capture || this._captureToken !== token) return;
-          // Не ждём resume(): если контекст ещё спит, ворклет начнёт слать сэмплы,
-          // как только контекст разбудят (первый звук или жест игрока)
-          if (ctx.state === 'suspended' && ctx.resume) {
-            try {
-              const p = ctx.resume();
-              if (p && p.catch) p.catch(() => {});
-            } catch {
-              /* контекст разбудит первый звук */
-            }
-          }
+      const connectTap = () => {
+        if (this.capture !== capture || this._captureToken !== token) return;
+        // Не ждём resume(): если контекст ещё спит, ворклет начнёт слать сэмплы,
+        // как только контекст разбудят (первый звук или жест игрока)
+        if (ctx.state === 'suspended' && ctx.resume) {
           try {
-            const tap = new AudioWorkletNode(ctx, 'krok-pcm-tap', {
-              numberOfInputs: 1,
-              numberOfOutputs: 1,
-              outputChannelCount: [1],
-              channelCount: 2,
-              channelCountMode: 'explicit',
-              channelInterpretation: 'speakers',
-            });
-            // Тянуть граф должен выход к destination; он беззвучный, в колонки этот тракт не идёт
-            const silent = ctx.createGain();
-            silent.gain.value = 0;
-            capture.gate.connect(tap);
-            tap.connect(silent);
-            silent.connect(ctx.destination);
-            capture.tap = tap;
-            capture.silent = silent;
-            tap.port.onmessage = (e) => {
-              if (this.capture !== capture) return;
-              const d = e.data;
-              if (d && d.data && capture.onBlock) capture.onBlock(d);
-            };
+            const p = ctx.resume();
+            if (p && p.catch) p.catch(() => {});
           } catch {
-            /* без ответвителя запишется только видео */
+            /* контекст разбудит первый звук */
           }
-        })
-        .catch(() => {});
+        }
+        try {
+          const tap = new AudioWorkletNode(ctx, 'krok-pcm-tap', {
+            numberOfInputs: 1,
+            numberOfOutputs: 1,
+            outputChannelCount: [1],
+            channelCount: 2,
+            channelCountMode: 'explicit',
+            channelInterpretation: 'speakers',
+          });
+          // Тянуть граф должен выход к destination; он беззвучный, в колонки этот тракт не идёт
+          const silent = ctx.createGain();
+          silent.gain.value = 0;
+          capture.gate.connect(tap);
+          tap.connect(silent);
+          silent.connect(ctx.destination);
+          capture.tap = tap;
+          capture.silent = silent;
+          tap.port.onmessage = (e) => {
+            if (this.capture !== capture) return;
+            const d = e.data;
+            if (d && d.data && capture.onBlock) capture.onBlock(d);
+          };
+        } catch {
+          /* без ответвителя запишется только видео */
+        }
+      };
+      // Модуль ворклета уже предзагружен при первом звуке — подключаем ответвитель синхронно,
+      // иначе тяжёлый startShift (компиляция шейдеров) задержит микротаск и начало ролика
+      // останется без звука. Если модуль ещё грузится, подключим его по готовности.
+      if (ctx.__krokPcmTap) connectTap();
+      else this.preparePcmTap().then((loaded) => { if (loaded) connectTap(); }).catch(() => {});
       return capture;
     } catch {
       this.capture = null;
